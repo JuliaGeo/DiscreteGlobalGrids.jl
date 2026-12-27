@@ -129,14 +129,14 @@ fig
 # | rule | cells kept | spelling |
 # |---|---|---|
 # | `Covering` | a cell set containing the outline, possibly with an outer rim | `field[Cells(Covering(geom))]` |
-# | `CentroidCovered` | every cell whose centre is inside | `field[Cells(CentroidCovered(geom))]` |
+# | `CentroidIn` | every cell whose centre is inside | `field[Cells(CentroidIn(geom))]` |
 # | `Within` | every cell wholly inside the outline | `field[Cells(Within(geom))]` |
 
 #
-# `CentroidCovered` is the centre-in-zone rule the raster operations spell
+# `CentroidIn` is the centre-in-zone rule the raster operations spell
 # `boundary=:center`; see the [raster APIs](../api/raster-work.md).
 
-centred = field[DGG.Cells(DGG.CentroidCovered(texas))]
+centred = field[DGG.Cells(DGG.CentroidIn(texas))]
 inside = field[DGG.Cells(DGG.Within(texas))]
 
 #
@@ -187,7 +187,7 @@ DGG.localindex(cells, -97.74, 30.27)
 
 # ## Extract values and labelled slices
 #
-# Extraction returns named-tuple rows, including local cell-axis positions.
+# Extraction returns named-tuple rows, including local cell-axis indices.
 
 texas_rows = DGG.extract(field, texas; index=true, skipmissing=true)
 first(texas_rows, 5)

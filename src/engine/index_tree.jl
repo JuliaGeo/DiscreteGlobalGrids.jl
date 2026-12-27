@@ -6,7 +6,7 @@ const XYZExtent = Extents.Extent{(:X, :Y, :Z),NTuple{3,Tuple{Float64,Float64}}}
 # Cells per leaf, the same trade `QUERY_BUCKET_SIZE` makes for the cursor.
 const INDEX_TREE_LEAF_SIZE = 16
 
-const CellTree = GO.FlexibleRTrees.RTree{GO.FlexibleRTrees.STR,XYZExtent,Base.OneTo{Int},Vector{Int}}
+const CellTree = GO.FlexibleRTrees.RTree{GO.FlexibleRTrees.STR,XYZExtent,Base.OneTo{Int},Vector{Int},GOCore.Planar}
 const CellNode = GO.FlexibleRTrees.RTreeNode{CellTree,XYZExtent}
 
 """
@@ -18,7 +18,7 @@ memory. [`treeify`](@ref) uses it only for grids without a hierarchy.
 - `caps[i]` is the cap of grid index `i`; `rtree` is a
   `GeometryOps.FlexibleRTrees.RTree` over their boxes in STR order, and leaf
   slot `k` holds grid index `rtree.indices[k]`.
-- [`node_extent`](@ref) is the cap bounding a node's box and a leaf lists its
+- [`node_extent`](@ref GeometryOps.SpatialTreeInterface.node_extent) is the cap bounding a node's box and a leaf lists its
   cells with their stored caps, so every consumer sees caps.
 """
 struct IndexTree{G<:AbstractGrid}
@@ -43,7 +43,7 @@ IndexTreeNode(tree::IndexTree) = IndexTreeNode(tree, _root_node(tree.rtree))
 
 function IndexTree(grid::AbstractGrid; leafsize::Integer=INDEX_TREE_LEAF_SIZE)
     n = ncells(grid)
-    caps = Cap[cell_cap(grid, cellindex(grid, i)) for i in 1:n]
+    caps = Cap[cell_extent(grid, cell_id(grid, i)) for i in 1:n]
     rtree = n == 0 ? _empty_cell_tree() :
             GO.FlexibleRTrees.RTree(GO.FlexibleRTrees.STR(), Base.OneTo(n);
                 nodecapacity=max(2, Int(leafsize)),
@@ -54,7 +54,7 @@ end
 # One empty leaf: `RTree` refuses an empty collection, and a search over an
 # empty grid must find nothing rather than throw.
 _empty_cell_tree() = CellTree(GO.FlexibleRTrees.STR(), INDEX_TREE_LEAF_SIZE,
-    Extents.Extent(X=(0.0, 0.0), Y=(0.0, 0.0), Z=(1.0, 1.0)), [XYZExtent[]], Int[], Base.OneTo(0))
+    Extents.Extent(X=(0.0, 0.0), Y=(0.0, 0.0), Z=(1.0, 1.0)), [XYZExtent[]], Int[], Base.OneTo(0), GOCore.Planar())
 
 _root_node(tree::GO.FlexibleRTrees.RTree) =
     GO.FlexibleRTrees.RTreeNode(tree, 0, 1, Extents.extent(tree))
@@ -123,12 +123,8 @@ end
 GOCore.best_manifold(node::IndexTreeNode) = GOCore.best_manifold(node.tree.grid)
 GOCore.best_manifold(tree::IndexTree) = GOCore.best_manifold(tree.grid)
 
-# Leaf indices are grid indices here, at every node — see the file header.
-getcell(node::IndexTreeNode, i::Int) = getcell(node.tree.grid, i)
-getcell(node::IndexTreeNode) = getcell(node.tree.grid)
-
 # The node's leaf run is exact, and the grid indices in those slots are the
-# positions its leaves emit: a view of the packed index vector, not a copy.
+# indices its leaves emit: a view of the packed index vector, not a copy.
 split_weight(node::IndexTreeNode) = length(_leaf_range(node.node))
 subtree_indices(node::IndexTreeNode) =
     view(node.tree.rtree.indices, _leaf_range(node.node))

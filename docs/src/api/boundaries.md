@@ -25,11 +25,11 @@ These operations return cells or their indices; cell geometry comes from the
 functions below, and [Neighbours and stencils](neighbors.md) covers neighbours
 around individual cells and adjacency tables.
 
-- [`cell_polygon`](@ref) gives one cell as a closed unit-sphere `GI.Polygon`,
+- [`cell_geometry`](@ref) gives one cell as a closed unit-sphere `GI.Polygon`,
   [`cell_boundary`](@ref) its vertices.
-- [`cell_polygons`](@ref) collects the polygons of a `MultiOrderCellSet`; a
-  `CellVector`, `PartialGrid`, or `CellLookup` maps `cell_polygon` over its own
-  cells.
+- `[cell_geometry(set, i) for i in 1:ncells(set)]` collects the polygons of a
+  `MultiLevelSet` or a `PartialGrid`; a `CellVector` or `CellLookup` maps
+  `cell_geometry(grid, c)` over its own cells.
 
 ## Find the inside and outside of an edge
 
@@ -62,8 +62,8 @@ indices in ascending order; `cells = true` requests cell ids.
 
 | Operation | Default index space |
 |---|---|
-| `border(region)` and `interior(region)` | Local positions in the region's data array |
-| `halo(region)` | Positions in the complete level grid, where the outside cells live |
+| `border(region)` and `interior(region)` | Local indices in the region's data array |
+| `halo(region)` | Indices in the complete level grid, where the outside cells live |
 
 Use local border indices to read or update values stored on the region. Use
 halo indices to fetch context from the complete grid. For data on disk,
@@ -90,7 +90,7 @@ grown = DGG.grow(region, 1)
 length(grown) == DGG.ncells(region) + length(outside)
 ```
 
-Growth uses a single level. Expand a [`MultiOrderCellSet`](@ref) to the desired
+Growth uses a single level. Expand a [`MultiLevelSet`](@ref) to the desired
 level with [`expand`](@ref) before applying it.
 
 ```@docs

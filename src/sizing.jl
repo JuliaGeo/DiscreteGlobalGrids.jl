@@ -149,11 +149,11 @@ function _mediancellarea(grid::AbstractGrid, over, samples::Int)
     # Without a system there is no hierarchy to sample an area of interest
     # through, so such a grid takes the probe route every grid has.
     over === nothing || (system(grid) !== nothing && level(grid) !== nothing) ||
-        return invoke(_mediancellarea, Tuple{Any,Any,Int}, grid, over, samples)  # positions
+        return invoke(_mediancellarea, Tuple{Any,Any,Int}, grid, over, samples)  # indices
     n = ncells(grid)
     n > 0 || throw(ArgumentError("an empty grid has no cell size"))
     over === nothing && return _median!(
-        [cell_area(grid, cellindex(grid, i)) for i in _sampleindices(n, samples)])
+        [cell_area(grid, cell_id(grid, i)) for i in _sampleindices(n, samples)])
     return _median!([cell_area(grid, c) for c in _aoicells(grid, over, samples)])
 end
 
@@ -165,12 +165,13 @@ end
 function _aoicells(grid::AbstractGrid, over, samples::Int)
     sys = system(grid)
     l = level(grid)
-    # No system, no hierarchy: the probe route, which answers positions.
+    # No system, no hierarchy: the probe route, which answers indices.
     (sys === nothing || l === nothing) &&
         return invoke(_aoicells, Tuple{Any,Any,Int}, grid, over, samples)
     lq, probe, sampled = _aoiprobe(sys, l, over, samples, grid)
     lq == l && return sampled
-    return _locate(c -> cellat(grid, c), probe, sampled,
+    return _locate(p -> (i = cellat(grid, p); i === nothing ? nothing : cell_id(grid, i)),
+        probe, sampled,
         "no cell of the grid meets the area of interest")
 end
 
@@ -179,17 +180,17 @@ end
 function _aoicells(grid::PartialGrid, over, samples::Int)
     target = Engine._query_target(over)
     k = min(max(samples, 1), ncells(grid))
-    out = cellindextype(system(grid))[]
+    out = first(cellidtypes(system(grid)))[]
     pred = Intersects(nothing)
     indices = unique!(_sampleindices(ncells(grid), k))
     for i in indices
-        c = cellindex(grid, i)
+        c = cell_id(grid, i)
         Engine._matches(pred, target, grid, c) && push!(out, c)
     end
     if length(out) < k && length(indices) < ncells(grid)
         seen = Set(out)
         STI.depth_first_search(Base.Fix1(Extents.intersects, target.cap), treeify(grid)) do i
-            c = cellindex(grid, i)
+            c = cell_id(grid, i)
             c in seen && return nothing
             if Engine._matches(pred, target, grid, c)
                 push!(out, c)

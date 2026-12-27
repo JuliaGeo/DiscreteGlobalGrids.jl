@@ -25,7 +25,7 @@ GridInterface.vertex_numbering_is_analytic(::HEALPixLevelGrid) = true
     return nested_neighbors(Int(i) - 1, g.level)
 end
 
-# The positions in the given compass slots, skipping absent ones and `i`.
+# The indices in the given compass slots, skipping absent ones and `i`.
 @inline function _hp_pick(::Val{C}, nb, i::Int, slots::NTuple{K,Int}) where {C,K}
     out = SmallVector{C,Int}()
     for m in slots
@@ -52,7 +52,7 @@ end
 
 @inline _d2(a, b) = (a[1] - b[1])^2 + (a[2] - b[2])^2 + (a[3] - b[3])^2
 
-# The key of corner k of cell i: owned by the lowest position of its fan, as
+# The key of corner k of cell i: owned by the lowest index of its fan, as
 # that cell's corner — found on the lattice on the same face, by the nearest
 # corner across a face edge.
 function GridInterface.vertex_key(g::HEALPixLevelGrid, i::Integer, k::Integer)

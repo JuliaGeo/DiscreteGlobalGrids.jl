@@ -3,7 +3,7 @@
 # One destination sample site at a time: find the dual cell of source sample
 # sites that contains it, then weight that cell's nodes with the coordinates its
 # basis names. Nothing here knows about chunks. A row carries the source grid's
-# positions and whoever asked for it partitions them.
+# indices and whoever asked for it partitions them.
 
 """
     BasisKind
@@ -388,7 +388,7 @@ end
 
 The polygon of source sample sites a destination point falls in.
 
-`indices` names its nodes' cells by the source grid's position and `nodes`
+`indices` names its nodes' cells by the source grid's index and `nodes`
 gives their coordinates in one two-dimensional chart, both in cyclic order.
 `kind` names the coordinates that weight them, which is the cell's own
 statement and not a reading of its node count.
@@ -439,7 +439,7 @@ end
 """
     samplesites(grid) -> AbstractVector
 
-The point each source cell's value is taken to sit at, by position:
+The point each source cell's value is taken to sit at, by index:
 `samplesites(grid)[i] == GridInterface.cell_centroid(grid, i)` for every grid.
 
 Reads `cell_centroid` on demand and holds nothing: a pure vector that computes
@@ -565,7 +565,7 @@ The row is cleared on entry, and is left empty for every status but
 `WeightsMapped`. The default locates [`dualcellat`](@ref) and weights its nodes
 with the coordinates the cell's kind names; a state with a fused algorithm of
 its own replaces this method. Nothing here reads source values, and nothing
-here is told about chunks: `row.indices` are the source grid's positions,
+here is told about chunks: `row.indices` are the source grid's indices,
 `1:ncells(grid)`.
 """
 function weightsat!(row::WeightRow, s::Sampler, p)
@@ -745,7 +745,7 @@ end
 """
     DualState(grid)
 
-What a conforming grid's dual sampler reads: the grid, whose positions name the
+What a conforming grid's dual sampler reads: the grid, whose indices name the
 row, and the grid its rings and sample sites are read on. A subset of a grid
 (`gridrelation` is `ParentGrid`) reads them on its parent, so a cell the subset
 does not hold is a missing node — a rim — rather than a ring silently one cell
@@ -846,12 +846,12 @@ function weightsat!(row::WeightRow, s::_DualSampler, p)
     return dualweights!(row, cell, (0.0, 0.0))
 end
 
-# A position of the sampled grid as a position of its topology grid, and back.
-_topoposition(grid, topo, i::Int) =
-    topo === grid ? i : Int(GridInterface.parentpositions(grid)[i])
-function _gridposition(grid, topo, q)
+# An index of the sampled grid as an index of its topology grid, and back.
+_topoindex(grid, topo, i::Int) =
+    topo === grid ? i : Int(GridInterface.parentindices(grid)[i])
+function _gridindex(grid, topo, q)
     topo === grid && return Int(q)
-    i = GridInterface.localindex(grid, GridInterface.cellindex(topo, Int(q)))
+    i = GridInterface.localindex(grid, GridInterface.cell_id(topo, Int(q)))
     return i === nothing ? nothing : Int(i)
 end
 
@@ -895,17 +895,17 @@ function _locatedual(s::_DualSampler, p)
     if host === nothing
         # A point the topology covers but the collection does not: every dual
         # cell around it needs the host's own site, which this grid has no
-        # position for, so it is a rim rather than a cell built from someone else's.
+        # index for, so it is a rim rather than a cell built from someone else's.
         outside = topo === grid || GridInterface.cellat(topo, p) === nothing
         return (NO_GRID_DUALCELL, outside ? WeightsOutside : WeightsRim)
     end
     host = Int(host)
-    hostpos = _topoposition(grid, topo, host)
+    hostindex = _topoindex(grid, topo, host)
     chart = TangentChart(p)
-    hostsite = chartpoint(chart, GridInterface.cell_centroid(topo, hostpos))
+    hostsite = chartpoint(chart, GridInterface.cell_centroid(topo, hostindex))
     hostsite === nothing && return (NO_GRID_DUALCELL, WeightsDegenerate)
 
-    fan = GridInterface.neighbors(topo, hostpos; connectivity = GridInterface.Vertex())
+    fan = GridInterface.neighbors(topo, hostindex; connectivity = GridInterface.Vertex())
     m = length(fan)
     m <= MAX_DUAL_RING || return (NO_GRID_DUALCELL, WeightsDegenerate)
     sites = DualRing()
@@ -919,7 +919,7 @@ function _locatedual(s::_DualSampler, p)
     # Where one vertex's fan ends and the next begins: the cells sharing a whole
     # edge with the host, in the positions the vertex ring already put them in.
     cuts = zero(UInt16)
-    edges = GridInterface.neighbors(topo, hostpos; connectivity = GridInterface.Edge())
+    edges = GridInterface.neighbors(topo, hostindex; connectivity = GridInterface.Edge())
     for k in 1:m
         _inring(edges, @inbounds fan[k]) && (cuts = _set(cuts, k))
     end
@@ -949,8 +949,8 @@ function _locatedual(s::_DualSampler, p)
         indices = SmallCollections.push(indices, host)
         k = a
         while true
-            i = _gridposition(grid, topo, @inbounds fan[k])
-            # A node the collection does not hold has no position at all, so
+            i = _gridindex(grid, topo, @inbounds fan[k])
+            # A node the collection does not hold has no index at all, so
             # this cell cannot be weighted here and nothing stands in for it.
             i === nothing && return (NO_GRID_DUALCELL, WeightsRim)
             indices = SmallCollections.push(indices, i)

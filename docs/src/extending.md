@@ -5,13 +5,13 @@ CurrentModule = DiscreteGlobalGrids
 ```
 
 To add a grid system and reuse the package's algorithms, define methods on two
-types: a cell id (`<: AbstractCellIndex`) and a system
+types: a cell id (`<: AbstractCellID`) and a system
 (`<: AbstractHierarchicalGridSystem`). Point location, neighbourhoods, queries,
 regridding, and plotting then use the shared grid interface. Store I/O also
 requires the optional encoding and metadata hooks described below.
 
 Thirteen methods are required. Three describe the cell id, an immutable
-`isbits` struct subtyping `AbstractCellIndex`:
+`isbits` struct subtyping `AbstractCellID`:
 
 | method | contract |
 |---|---|
@@ -23,10 +23,10 @@ Ten describe the system:
 
 | method | contract |
 |---|---|
-| `cellindextype(sys)` | the id type the system hands out |
+| `cellidtypes(sys)` | the id types the system hands out, as a tuple, canonical first |
 | `levels(sys)` | a `UnitRange`, coarsest level first |
 | `ncells(sys, l)` | how many cells level `l` has |
-| [`cellindex`](@ref)`(sys, l, i)` | dense index → id |
+| [`cell_id`](@ref)`(sys, l, i)` | dense index → id |
 | [`globalindex`](@ref DiscreteGlobalGrids.globalindex)`(sys, c)` | id → dense index, or `nothing` for a cell outside the level |
 | `cell_boundary(sys, c)` | the cell's ring, closed and counter-clockwise, as unit-sphere points |
 | `cell_centroid(sys, c)` | a point strictly inside the cell |
@@ -39,12 +39,12 @@ falls into three groups:
 
 | group | methods | what writing them buys |
 |---|---|---|
-| declarations | `has_congruent_refinement`, [`has_sorted_subtrees`](@ref), [`has_direct_location`](@ref), [`maxneighbors`](@ref), `maxring`, `winding`, `cap_inflation`, [`node_extent`](@ref) | the engines take a faster route once a system promises the property holds |
+| declarations | `has_congruent_refinement`, [`has_sorted_subtrees`](@ref), [`location_is_analytic`](@ref) (on the level grid), [`maxneighbors`](@ref), `maxring`, `winding`, `cap_inflation`, [`descendant_extent`](@ref) | the engines take a faster route once a system promises the property holds |
 | store I/O | `idrank`, `idselect`, `idvalid`, `idcell`, `register_grid!` | `dggwrite` and `dggread` |
-| fast paths | `cellat`, `localindex`, `neighbors`, `ring`, `cell_area`, `cell_extent`, `getcell`, `ancestor`, `descendants` | speed; the generic implementations already answer every one of them |
+| fast paths | `cellat`, `localindex`, `neighbors`, `ring`, `cell_area`, `cell_extent`, `cell_geometry`, `ancestor`, `descendants` | speed; the generic implementations already answer every one of them |
 
 Trees need no method of their own: `treeify` builds the system's hierarchy
-cursor from `children` and [`node_extent`](@ref), and GridInterface's
+cursor from `children` and [`descendant_extent`](@ref), and GridInterface's
 `subtree(grid, cells)` restricts it to any subset; see
 [Trees](architecture.md#Trees).
 
@@ -63,7 +63,7 @@ fine — the canonical order the interface asks for.
 import DiscreteGlobalGrids as DGG
 import GeometryOps as GO
 
-struct LonLatCell <: DGG.AbstractCellIndex
+struct LonLatCell <: DGG.AbstractCellID
     level::Int
     row::Int
     col::Int
@@ -86,17 +86,17 @@ Julia's defaults and already agree with `isless`.
 ## Define the system
 
 The system carries no state because the lattice is fixed by the level, so it is
-an empty struct. These methods tie an id to a position in the level:
+an empty struct. These methods tie an id to an index in the level:
 
 ```@example extending
 struct LonLatSystem <: DGG.AbstractHierarchicalGridSystem end
 
-DGG.cellindextype(::LonLatSystem) = LonLatCell
+DGG.cellidtypes(::LonLatSystem) = (LonLatCell,)
 DGG.levels(::LonLatSystem) = 0:12
 
 DGG.ncells(::LonLatSystem, l::Integer) = ncolumns(l) * nrows(l)
 
-function DGG.cellindex(::LonLatSystem, l::Integer, i::Integer)
+function DGG.cell_id(::LonLatSystem, l::Integer, i::Integer)
     row, col = fldmod1(Int(i), ncolumns(l))
     return LonLatCell(Int(l), row, col)
 end
@@ -105,7 +105,7 @@ DGG.globalindex(::LonLatSystem, c::LonLatCell) =
     (1 <= c.row <= nrows(c.level) && 1 <= c.col <= ncolumns(c.level)) ?
         DGG.rawid(c) : nothing
 
-DGG.cellindex(LonLatSystem(), 4, 5000)
+DGG.cell_id(LonLatSystem(), 4, 5000)
 ```
 
 ### Draw a cell on the unit sphere
@@ -182,15 +182,17 @@ DGG.children(LonLatSystem(), LonLatCell(0, 3, 8))
 
 The grid verbs this page implemented are GridInterface's, so GridInterface's
 conformance package, `GridInterfaceConformance` (in the GridInterface.jl
-repository under `lib/`), checks two things.
+repository under `lib/`), checks the grids; the hierarchy laws on top of it are
+the generic hierarchy layer's ([`Hierarchy`](@ref "The generic hierarchy layer")), in this repository's
+`DiscreteGlobalGridsConformanceTesting` package under `lib/`. Together they check two things.
 
-**That the interface works.** `cellindex` and `localindex` are inverses; every
+**That the interface works.** `cell_id` and `localindex` are inverses; every
 boundary ring is closed and winds counter-clockwise; every centroid lies inside
 its own cell; `parent` and `children` are inverses and throw at both ends of the
 hierarchy; every descendant's boundary lies inside every ancestor's extent.
 
-**That what the system declares about itself is true.** `levels` ends where
-`maxlevel` says it does; `cap_inflation` is at least 1; a system declaring
+**That what the system declares about itself is true.** `levels` is ascending
+and every level's grid names its system and level; `cap_inflation` is at least 1; a system declaring
 [`has_sorted_subtrees`](@ref) answers [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range); a declared
 [`maxneighbors`](@ref) is a real ceiling; a declared `winding` matches the order
 the boundaries actually run in.
@@ -210,10 +212,11 @@ sys = LonLatSystem()
 grid = DGG.levelgrid(sys, 4)
 ```
 
-`test_system` checks the hierarchy, one level grid and a sample multi-level
-set, at the levels given:
+`test_system` (from `DiscreteGlobalGridsConformanceTesting`) checks the hierarchy, one
+level grid and a sample multi-level set, at the levels given:
 
 ```julia
+using DiscreteGlobalGridsConformanceTesting
 test_system(sys; levels = (2, 3))
 ```
 
@@ -229,10 +232,11 @@ implementations underneath them.
 ## Locate a point, measure a cell, draw the grid
 
 `cellat` is answered by the generic fallback, which descends the hierarchy from
-the root cells:
+the root cells, and names the cell by its index; `cell_id` turns that into the
+typed id:
 
 ```@example extending
-DGG.cellat(grid, 10.5, 46.5)
+DGG.cell_id(grid, DGG.cellat(grid, 10.5, 46.5))
 ```
 
 `cell_area` is answered too, by taking the spherical area of the ring
@@ -333,7 +337,7 @@ fig2
 out to it:
 
 ```@example extending
-c = DGG.cellat(grid, 10.5, 46.5)
+c = DGG.cell_id(grid, DGG.cellat(grid, 10.5, 46.5))
 length(DGG.neighbors(grid, c)),
     length(DGG.ring(grid, c, 2)),
     length(DGG.neighbors(grid, c, 2))
@@ -372,7 +376,8 @@ where a DGGS such as IGeo7 keeps every cell's neighbour count bounded.
 
 The lattice inverts analytically: longitude and latitude give the column and row
 directly. Writing `cellat` on the level grid replaces the tree descent, and
-[`has_direct_location`](@ref) tells the engines that the closed form exists.
+[`location_is_analytic`](@ref) on the level grid tells the engines that the
+closed form exists.
 
 ```@example extending
 const LonLatGrid = DGG.HierarchicalLevelGrid{LonLatSystem}
@@ -383,12 +388,12 @@ function DGG.cellat(g::LonLatGrid, p::DGG.UnitSphericalPoint)
     l = DGG.level(g)
     col = clamp(floor(Int, (lon + 180) * ncolumns(l) / 360) + 1, 1, ncolumns(l))
     row = clamp(floor(Int, (lat + 90) * nrows(l) / 180) + 1, 1, nrows(l))
-    return LonLatCell(l, row, col)
+    return DGG.localindex(g, LonLatCell(l, row, col))     # `cellat` answers an index
 end
 
-DGG.has_direct_location(::LonLatSystem) = true
+DGG.location_is_analytic(::LonLatGrid) = true
 
-DGG.cellat(grid, 10.5, 46.5)
+DGG.cell_id(grid, DGG.cellat(grid, 10.5, 46.5))
 ```
 
 An optional method must return what the generic implementation returns, and the
@@ -428,7 +433,7 @@ The four methods go on the level grid, and each is a one-liner here because
 DGG.idrank(g::LonLatGrid, id::Integer)  = clamp(Int(id) - 1, 0, DGG.ncells(g))
 DGG.idselect(g::LonLatGrid, r::Integer) = Int(r) + 1
 DGG.idvalid(g::LonLatGrid, id::Integer) = 1 <= id <= DGG.ncells(g)
-DGG.idcell(g::LonLatGrid, id::Integer)  = DGG.cellindex(g, Int(id))
+DGG.idcell(g::LonLatGrid, id::Integer)  = DGG.cell_id(g, Int(id))
 
 DGG.register_grid!("lonlat",
     DGG.GridReference("lonlat", LonLatSystem(), :linear, (:linear,)))
@@ -463,7 +468,7 @@ Four groups are still generic on this system, roughly in order of payoff:
     place of scanning a level. Row-major order scatters a subtree across rows;
     a Morton or Hilbert index would make it contiguous, so this system keeps
     [`has_sorted_subtrees`](@ref) at `false`.
-  - **[`node_extent`](@ref)** — a tight bound per cell, replacing the inflated
+  - **[`descendant_extent`](@ref)** — a tight bound per cell, replacing the inflated
     bounding cap the default computes.
   - **`ancestor` and `descendants`** — arithmetic on the row and column,
     replacing a walk up `parent` or down `children`.

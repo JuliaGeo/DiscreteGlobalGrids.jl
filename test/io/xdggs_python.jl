@@ -10,7 +10,7 @@ module DGGSIOXdggsPythonTests
 using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: HEALPixSystem, CellVector, CellLookup, Cells, LevelIndex,
-    levelgrid, ncells, cellindex, cell_centroid
+    levelgrid, ncells, cell_id, cell_centroid
 import DimensionalData as DD
 using CondaPkg: CondaPkg, PkgSpec
 
@@ -68,7 +68,7 @@ else
     @testset "xdggs opens a target = :xdggs store" begin
         sys = HEALPixSystem()
         grid = levelgrid(sys, 3)
-        cells = [cellindex(grid, i) for i in 1:ncells(grid)]
+        cells = [cell_id(grid, i) for i in 1:ncells(grid)]
         tas = DD.DimArray(Float32.(1:length(cells)),
             (Cells(CellLookup(CellVector(sys, 3, cells))),); name=:tas)
         path = DGG.dggwrite(joinpath(mktempdir(), "healpix.zarr"), tas;
@@ -92,7 +92,7 @@ else
         # axis, and xdggs's own convention finds no `cell_ids` there.
         sys = HEALPixSystem()
         grid = levelgrid(sys, 2)
-        cells = [cellindex(grid, i) for i in 1:ncells(grid)]
+        cells = [cell_id(grid, i) for i in 1:ncells(grid)]
         tas = DD.DimArray(Float32.(1:length(cells)),
             (Cells(CellLookup(CellVector(sys, 2, cells))),); name=:tas)
         path = DGG.dggwrite(joinpath(mktempdir(), "ranges.zarr"), tas; chunks=64)

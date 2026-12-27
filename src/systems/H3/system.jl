@@ -47,7 +47,7 @@ end
 # Required system interface
 # ===========================================================================
 
-cellindextype(::H3System) = H3Cell
+cellidtypes(::H3System) = (H3Cell,)
 
 levels(::H3System) = 0:MAX_RESOLUTION
 
@@ -100,7 +100,7 @@ end
 has_sorted_subtrees(::H3System) = true
 
 # `latLngToCell` is libh3's own inverse, so location reads the point.
-has_direct_location(::H3System) = true
+GridInterface.location_is_analytic(::H3LevelGrid) = true
 
 """
     cap_inflation(::H3System) -> Float64
@@ -108,7 +108,7 @@ has_direct_location(::H3System) = true
 `1.2`, the generic default.
 
 Children overhang their parents, so
-[`node_extent`](@ref DGG.node_extent) must be inflated. The
+[`descendant_extent`](@ref DGG.descendant_extent) must be inflated. The
 measured maximum ratio of a descendant *boundary vertex*'s distance from an
 ancestor's cell-cap centre to that cap's radius is `1.0522`; `1.2` preserves the
 covering invariant. Descendant caps are not the quantity bounded and may exceed
@@ -148,12 +148,12 @@ function ncells(::H3System, l::Integer)
 end
 
 """
-    cellindex(::H3System, l::Integer, i::Int) -> H3Cell
+    cell_id(::H3System, l::Integer, i::Int) -> H3Cell
 
 The id at index `i` of resolution `l`, computed from the base-cell prefix
 sums and libh3's `childPosToCell`. The grid must bounds-check `i` first.
 """
-function cellindex(::H3System, l::Integer, i::Int)
+function cell_id(::H3System, l::Integer, i::Int)
     r = Int(l)
     ends = @inbounds _H3_ROOT_ENDS[r+1]
     # First base cell whose cumulative count reaches `i`; counts are strictly

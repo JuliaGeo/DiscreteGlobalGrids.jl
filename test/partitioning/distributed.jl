@@ -17,11 +17,13 @@ const Fixtures = Main.PartitionWorkerFixtures
 
 @testset "Copernicus regridding partition metadata" begin
     system = DGG.CopernicusDEMSystem(90)
-    tile = DGG.cellat(DGG.levelgrid(system, 0), 0.5, 0.5)
-    source = GrI.mockchunks(DGG.subtree(system, tile, 1), GrI.LevelChunks(0))
+    tilegrid = DGG.levelgrid(system, 0)
+    tile = DGG.cell_id(tilegrid, DGG.cellat(tilegrid, 0.5, 0.5))
+    source = GrI.mockchunks(DGG.subtree(system, tile, 1), DGG.Hierarchy.LevelChunks(0))
     targetsystem = DGG.IGeo7System()
-    root = DGG.cellat(DGG.levelgrid(targetsystem, 4), 0.5, 0.5)
-    destination = GrI.mockchunks(DGG.subtree(targetsystem, root, 6), GrI.LevelChunks(5))
+    rootgrid = DGG.levelgrid(targetsystem, 4)
+    root = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, 0.5, 0.5))
+    destination = GrI.mockchunks(DGG.subtree(targetsystem, root, 6), DGG.Hierarchy.LevelChunks(5))
     plan = GR.ChunkedPlan(GR.NearestCell(), GR.Weighted(1.0), destination, source;
         dependencies=true)
     relation = GR.dependencies(plan)

@@ -50,15 +50,16 @@ const CONFIG = (
 "The exact grids and spaces used by the harness, without building their trees."
 function build_spaces()
     source_system = DGG.CopernicusDEMSystem(CONFIG.source_resolution)
-    source_tile = DGG.cellat(
-        DGG.levelgrid(source_system, 0), CONFIG.longitude, CONFIG.latitude)
+    tilegrid = DGG.levelgrid(source_system, 0)
+    source_tile = DGG.cell_id(tilegrid,
+        DGG.cellat(tilegrid, CONFIG.longitude, CONFIG.latitude))
     source_grid = DGG.subtree(source_system, source_tile, 1)
     source_space = DGG.DGGSpace(source_grid; chunklevel = 0)
 
     destination_system = DGG.IGeo7System()
-    destination_root = DGG.cellat(
-        DGG.levelgrid(destination_system, CONFIG.destination_ancestor),
-        CONFIG.longitude, CONFIG.latitude)
+    rootgrid = DGG.levelgrid(destination_system, CONFIG.destination_ancestor)
+    destination_root = DGG.cell_id(rootgrid,
+        DGG.cellat(rootgrid, CONFIG.longitude, CONFIG.latitude))
     destination_grid = DGG.subtree(
         destination_system, destination_root, CONFIG.destination_level)
     destination_space = DGG.DGGSpace(
@@ -92,7 +93,8 @@ end
 function build_multi_spaces()
     source_system = DGG.CopernicusDEMSystem(CONFIG.source_resolution)
     source_tiles = map(CONFIG.multi_source_longitudes) do longitude
-        DGG.cellat(DGG.levelgrid(source_system, 0), longitude, CONFIG.latitude)
+        tilegrid = DGG.levelgrid(source_system, 0)
+        DGG.cell_id(tilegrid, DGG.cellat(tilegrid, longitude, CONFIG.latitude))
     end
     @assert allunique(source_tiles)
     source_grids = map(source_tiles) do tile

@@ -31,7 +31,7 @@ import GridInterface
 import GridInterface: ncells
 using GridInterface.Structured: AbstractStructuredGrid, TopDownQuadtreeCursor, TileIndices
 import GridInterface.Structured: isstructured
-import GridInterface.Structured: nfaces, facesize, facevertex, faceposition, facecell, blockextent
+import GridInterface.Structured: nfaces, facesize, facevertex, faceindex, facecell, blockextent
 import GridInterface.Structured: hasfaceaxes, faceaxes, facecoords, faceperiod, facelocalindex
 import GridInterface.Structured: facecross, facefan
 # Dual-cell answers are fixed-capacity, as GridInterface's rings are.

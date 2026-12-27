@@ -57,7 +57,7 @@
 # the same margin is unmeasured.
 
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: Vertex, levelgrid, cellindex, level
+using DiscreteGlobalGrids: Vertex, levelgrid, cell_id, level
 
 const RUNS = 9
 
@@ -95,7 +95,7 @@ end
 # A hexagon and a pentagon root, so the deleted-digit path is measured too.
 function roots(sys, pentagon)
     grid = levelgrid(sys, 1)
-    hex = cellindex(grid, DGG.ncells(grid) ÷ 2)
+    hex = cell_id(grid, DGG.ncells(grid) ÷ 2)
     return (("hex", hex), ("pentagon", pentagon))
 end
 

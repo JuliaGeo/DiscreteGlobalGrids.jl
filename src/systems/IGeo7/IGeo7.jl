@@ -13,7 +13,7 @@ module IGeo7
 import ..DiscreteGlobalGrids as DGG
 # Interface methods qualify package-level generics with `DGG.`.
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
-    AbstractCellIndex, Connectivity, Vertex, Edge, level, rawid
+    AbstractCellID, Connectivity, Vertex, Edge, level, rawid
 import ..Helpers
 using ..ISEA
 

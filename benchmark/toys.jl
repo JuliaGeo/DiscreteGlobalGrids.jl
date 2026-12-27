@@ -18,7 +18,7 @@ const AnyOctant = Union{OctantDeclared,OctantBare}
 
 # --- identity & levels ------------------------------------------------------
 
-DGG.cellindextype(::AnyOctant) = DGG.LevelIndex
+DGG.cellidtypes(::AnyOctant) = (DGG.LevelIndex,)
 DGG.levels(::AnyOctant) = 0:6
 DGG.rootcells(::OctantDeclared) = [DGG.LevelIndex(0, i) for i in 0:7]
 DGG.rootcells(::OctantBare) = [DGG.LevelIndex(0, i) for i in 0:7]
@@ -34,7 +34,7 @@ end
 
 function DGG.children(sys::AnyOctant, c::DGG.LevelIndex)
     l = DGG.level(c)
-    l == DGG.maxlevel(sys) &&
+    l == last(DGG.levels(sys)) &&
         throw(ArgumentError("cells at maxlevel have no children"))
     i4 = DGG.rawid(c) << 2
     [DGG.LevelIndex(l + 1, i4 + d) for d in 0:3]
@@ -44,7 +44,7 @@ end
 
 DGG.ncells(::AnyOctant, l::Integer) = 8 * 4^Int(l)
 
-DGG.cellindex(::AnyOctant, l::Integer, i::Int) = DGG.LevelIndex(l, i - 1)
+DGG.cell_id(::AnyOctant, l::Integer, i::Int) = DGG.LevelIndex(l, i - 1)
 
 function DGG.globalindex(sys::AnyOctant, c::DGG.LevelIndex)
     r = DGG.rawid(c)

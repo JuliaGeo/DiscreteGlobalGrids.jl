@@ -125,7 +125,8 @@ function uncovered(sys, set, leaf, samples)
     emitted = Set(collect(set))
     misses = Tuple{Float64,Float64}[]
     for (lon, lat) in samples
-        c = DGG.cellat(grid, lon, lat)
+        i = DGG.cellat(grid, lon, lat)
+        c = i === nothing ? nothing : DGG.cell_id(grid, i)
         if c === nothing
             push!(misses, (lon, lat))
             continue
@@ -174,9 +175,9 @@ expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
     target = prepare(MAINLAND)
     set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level=leaf)
 
-    @test set isa DGG.MultiOrderCellSet
+    @test set isa DGG.MultiLevelSet
     @test DGG.system(set) === sys
-    @test eltype(set) === DGG.cellindextype(sys)
+    @test eltype(set) === first(DGG.cellidtypes(sys))
     @test !isempty(set)
     cells = collect(set)
     @test allunique(cells)
@@ -245,14 +246,14 @@ expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
     end
 
     @testset "geometry of a mixed-level set" begin
-        polys = DGG.cell_polygons(set)
+        polys = [DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)]
         @test length(polys) == length(set)
         for i in (1, length(set) ÷ 2, length(set))
             c = set[i]
             g = DGG.levelgrid(sys, DGG.level(c))
             @test DGG.cell_boundary(set, c) == DGG.cell_boundary(g, c)
             @test DGG.cell_centroid(set, c) == DGG.cell_centroid(g, c)
-            @test GI.coordinates(DGG.cell_polygon(set, c)) == GI.coordinates(polys[i])
+            @test GI.coordinates(DGG.cell_geometry(set, c)) == GI.coordinates(polys[i])
         end
     end
 
@@ -408,7 +409,8 @@ end
     @test isempty(uncovered(sys, set, coarse, samples))
 
     # And the equatorial band, which is outside the target, is not covered.
-    equator = [DGG.cellat(DGG.levelgrid(sys, coarse), lon, 0.0) for lon in -180.0:10.0:170.0]
+    coarsegrid = DGG.levelgrid(sys, coarse)
+    equator = [DGG.cell_id(coarsegrid, DGG.cellat(coarsegrid, lon, 0.0)) for lon in -180.0:10.0:170.0]
     emitted = Set(collect(set))
     for c in equator
         c === nothing && continue
@@ -426,11 +428,11 @@ end
     # compares, on the two systems whose refinements are furthest apart.
     function unpruned(sys, geom, maxlevel)
         target = EN._query_target(geom)
-        cells = DGG.cellindextype(sys)[]
+        cells = first(DGG.cellidtypes(sys))[]
         top = first(DGG.levels(sys))
         grids = [DGG.levelgrid(sys, l) for l in top:maxlevel]
         function visit(c)
-            GO.Extents.intersects(target.cap, DGG.node_extent(sys, c)) || return nothing
+            GO.Extents.intersects(target.cap, DGG.descendant_extent(sys, c)) || return nothing
             lc = DGG.level(c)
             grid = grids[lc-top+1]
             meets = EN._matches(DGG.Intersects(nothing), target, grid, c)
@@ -461,15 +463,17 @@ end
     # And it really does prune: the node extent of a cell on the far side of the
     # planet is provably outside California.
     target = EN._query_target(MAINLAND)
-    far = DGG.cellat(DGG.levelgrid(DGG.S2System(), 3), 60.0, 20.0)
-    @test EN._subtree_outside(target, DGG.node_extent(DGG.S2System(), far))
-    near = DGG.cellat(DGG.levelgrid(DGG.S2System(), 6), -120.0, 37.0)
-    @test !EN._subtree_outside(target, DGG.node_extent(DGG.S2System(), near))
+    s2grid3 = DGG.levelgrid(DGG.S2System(), 3)
+    far = DGG.cell_id(s2grid3, DGG.cellat(s2grid3, 60.0, 20.0))
+    @test EN._subtree_outside(target, DGG.descendant_extent(DGG.S2System(), far))
+    s2grid6 = DGG.levelgrid(DGG.S2System(), 6)
+    near = DGG.cell_id(s2grid6, DGG.cellat(s2grid6, -120.0, 37.0))
+    @test !EN._subtree_outside(target, DGG.descendant_extent(DGG.S2System(), near))
     # A cap target carries no boundary arcs, so no proof is available and the
     # traversal keeps its cap prune alone.
     cap = GO.UnitSpherical.SphericalCap(FB.unit_point(0.0, 0.0), 0.1)
     @test !EN._subtree_outside(EN._query_target(cap),
-        DGG.node_extent(DGG.S2System(), far))
+        DGG.descendant_extent(DGG.S2System(), far))
 end
 
 end # module MultiOrderPolygonTests

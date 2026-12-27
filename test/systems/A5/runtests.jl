@@ -67,7 +67,7 @@ function ordinal_sample(l::Int, n::Int)
     grid = DGG.levelgrid(S, l)
     total = DGG.ncells(grid)
     step = max(1, (total - 1) ÷ max(1, n - 1))
-    return [DGG.cellindex(grid, i) for i in 1:step:total]
+    return [DGG.cell_id(grid, i) for i in 1:step:total]
 end
 
 # The lon/lat probe grid for `cellat`, avoiding the poles' coordinate
@@ -251,17 +251,17 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
     end
 
     # =======================================================================
-    @testset "dense order: cellindex/globalindex" begin
+    @testset "dense order: cell_id/globalindex" begin
         # The hierarchy-built complete levels, against the ordinal arithmetic.
         for (l, cells) in ((0, ROOTS), (1, RES1), (2, RES2), (3, RES3), (4, RES4))
             grid = DGG.levelgrid(S, l)
             @test DGG.ncells(grid) == length(cells)
             @test issorted(cells)
             @test allunique(cells)
-            @test [DGG.cellindex(grid, i) for i in 1:length(cells)] == cells
+            @test [DGG.cell_id(grid, i) for i in 1:length(cells)] == cells
             @test [DGG.globalindex(grid, c) for c in cells] == collect(1:length(cells))
-            @test_throws BoundsError DGG.cellindex(grid, 0)
-            @test_throws BoundsError DGG.cellindex(grid, length(cells) + 1)
+            @test_throws BoundsError DGG.cell_id(grid, 0)
+            @test_throws BoundsError DGG.cell_id(grid, length(cells) + 1)
         end
         @test DGG.ncells(DGG.levelgrid(S, 29)) == 60 * Int64(4)^28
 
@@ -273,7 +273,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             step = (total - 1) ÷ 17
             indices = sort!(unique!(vcat([1, 2, total - 1, total],
                 [1 + k * step for k in 1:16])))
-            cells = [DGG.cellindex(grid, i) for i in indices]
+            cells = [DGG.cell_id(grid, i) for i in indices]
             @test all(c -> DGG.level(c) == l, cells)
             @test issorted(cells)
             @test [DGG.globalindex(grid, c) for c in cells] == indices
@@ -339,7 +339,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
 
         # Error contract at the two ends of the hierarchy.
         @test_throws ArgumentError parent(S, ROOTS[1])
-        @test_throws ArgumentError DGG.children(S, DGG.cellindex(DGG.levelgrid(S, 29), 1))
+        @test_throws ArgumentError DGG.children(S, DGG.cell_id(DGG.levelgrid(S, 29), 1))
         @test_throws ArgumentError DGG.ancestor(S, RES2[1], 3)
         @test_throws ArgumentError DGG.descendants(S, RES2[1], 1)
         @test_throws ArgumentError DGG.descendants(S, RES2[1], 30)
@@ -394,7 +394,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             @test centroid[3] ≈ sin(deg2rad(lat)) atol = 1e-14
             @test atan(centroid[2], centroid[1]) ≈ deg2rad(lon) atol = 1e-12
 
-            polygon = DGG.cell_polygon(grid, c)
+            polygon = DGG.cell_geometry(grid, c)
             @test GI.trait(polygon) isa GI.PolygonTrait
             @test ring_points(polygon) == vcat(ring, ring[1:1])
         end
@@ -427,7 +427,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # this system may build a tangent frame from local east/north.
         polar = [c for c in ROOTS if abs(abs(DGG.cell_centroid(DGG.levelgrid(S, 0), c)[3]) - 1) < 1e-12]
         @test length(polar) == 2
-        ext = DGG.cell_extent(DGG.levelgrid(S, 0), polar[1])
+        ext = DGG.Fallbacks._lonlat_extent(DGG.levelgrid(S, 0), polar[1])
         @test ext.X == (-180.0, 180.0)
         @test 90.0 in ext.Y || -90.0 in ext.Y
     end
@@ -449,9 +449,9 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             grid = DGG.levelgrid(S, l)
             for (lon, lat) in PROBE_LONLAT
                 expected = A5.A5Cell(A5N.lonlat_to_cell(lon, lat, l))
-                @test DGG.cellat(grid, lon, lat) == expected
+                @test DGG.cellat(grid, lon, lat) == DGG.localindex(grid, expected)
                 # The unit-sphere primitive agrees with the lon/lat wrapper.
-                @test DGG.cellat(grid, DGG.Fallbacks.unit_point(lon, lat)) == expected
+                @test DGG.cellat(grid, DGG.Fallbacks.unit_point(lon, lat)) == DGG.localindex(grid, expected)
             end
         end
         # Round trip, and the interior probe that a nearest-centroid lookup
@@ -460,8 +460,9 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             grid = DGG.levelgrid(S, l)
             for c in ordinal_sample(l, 12)
                 centroid = DGG.cell_centroid(grid, c)
-                @test DGG.cellat(grid, centroid) == c
-                @test all(v -> DGG.cellat(grid, GO.UnitSpherical.slerp(centroid, v, 0.5)) == c,
+                i = DGG.localindex(grid, c)          # `cellat` answers the index
+                @test DGG.cellat(grid, centroid) == i
+                @test all(v -> DGG.cellat(grid, GO.UnitSpherical.slerp(centroid, v, 0.5)) == i,
                     DGG.cell_boundary(grid, c))
             end
         end
@@ -598,14 +599,14 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             # Validity without a level to enumerate: the index round trip,
             # which only closes for an id that really is a cell of `l`.
             @test all(c -> all(n ->
-                    DGG.cellindex(grid, DGG.globalindex(grid, n)) == n, table[c]), cells)
+                    DGG.cell_id(grid, DGG.globalindex(grid, n)) == n, table[c]), cells)
             @test all(c -> all(n -> !(n in patch) || (c in table[n]), table[c]), cells)
         end
 
         # k = 0 is empty and has the same concrete type as k = 1, which is what
         # keeps a neighbour sweep type-stable across the `k` boundary.
         grid = DGG.levelgrid(S, 5)
-        c = DGG.cellindex(grid, 1000)
+        c = DGG.cell_id(grid, 1000)
         @test isempty(DGG.neighbors(grid, c, 0))
         @test typeof(DGG.neighbors(grid, c, 0)) === SmallVector{11,A5.A5Cell}
         @test typeof(DGG.neighbors(grid, c, 1)) === SmallVector{11,A5.A5Cell}
@@ -625,7 +626,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # delta-table rows and previously boxed their heterogeneous tuples.
         for (l, i) in ((0, 1), (1, 1), (2, 2), (5, 1000)), conn in CONNECTIVITIES
             probe_grid = DGG.levelgrid(S, l)
-            probe = DGG.cellindex(probe_grid, i)
+            probe = DGG.cell_id(probe_grid, i)
             DGG.neighbors(probe_grid, probe, 1; connectivity = conn)
             @test neighbor_bytes(probe_grid, probe, conn) == 0 skip =
                 Base.JLOptions().check_bounds == 1
@@ -643,7 +644,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
     @testset "rotational order: winding, shells and the disc" begin
         for l in (0, 1, 2, 3, 5, 9)
             grid = DGG.levelgrid(S, l)
-            cells = l <= 1 ? [DGG.cellindex(grid, i) for i in 1:DGG.ncells(grid)] :
+            cells = l <= 1 ? [DGG.cell_id(grid, i) for i in 1:DGG.ncells(grid)] :
                     ordinal_sample(l, 40)
             for conn in CONNECTIVITIES, c in cells
                 @test DGG.ring(grid, c, 0; connectivity=conn) == [c]
@@ -688,7 +689,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # transcribed from the native walk, which sorts by id throughout and is
         # exactly what this module replaces.
         grid = DGG.levelgrid(S, 2)
-        c = DGG.cellindex(grid, 100)
+        c = DGG.cell_id(grid, 100)
         @test string(DGG.rawid(c); base=16) == "6380000000000000"
         @test [string(DGG.rawid(x); base=16) for x in DGG.neighbors(grid, c, 1)] ==
               ["b80000000000000", "c80000000000000", "6180000000000000",
@@ -700,7 +701,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
 
         # The res-1 regime, where the two connectivities are furthest apart.
         g1 = DGG.levelgrid(S, 1)
-        c1 = DGG.cellindex(g1, 7)
+        c1 = DGG.cell_id(g1, 7)
         @test string(DGG.rawid(c1); base=16) == "1900000000000000"
         @test [string(DGG.rawid(x); base=16) for x in DGG.neighbors(g1, c1, 1)] ==
               ["100000000000000", "ed00000000000000", "dd00000000000000",
@@ -773,7 +774,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             of_cap = 0.0
             grid = DGG.levelgrid(S, l)
             for c in cells
-                cap = DGG.Fallbacks.cell_cap(grid, c)
+                cap = DGG.cell_extent(grid, c)
                 raw = maximum(SD(cap.point, p) for p in DGG.cell_boundary(grid, c))
                 for (k, delta) in enumerate(deltas)
                     leaf = l + delta
@@ -784,7 +785,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
                         distance > worst && (worst = distance)
                     end
                     ratios[k] = max(ratios[k], worst / raw)
-                    of_cap = max(of_cap, worst / DGG.node_extent(S, c).radius)
+                    of_cap = max(of_cap, worst / DGG.descendant_extent(S, c).radius)
                 end
             end
             return ratios, of_cap
@@ -845,13 +846,13 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
     end
 
     # =======================================================================
-    @testset "node_extent covers the subtree" begin
+    @testset "descendant_extent covers the subtree" begin
         # The covering law itself, checked directly and all the way down: a
         # cell's node extent contains every vertex of every descendant on a
         # chain to maxlevel. This is the property `cap_inflation` exists to
         # buy, and the one a sampled ratio can only be evidence for.
         for c in vcat(ROOTS, RES1[1:11:end], RES2[1:53:end])
-            cap = DGG.node_extent(S, c)
+            cap = DGG.descendant_extent(S, c)
             @test cap isa GO.UnitSpherical.SphericalCap
             @test cap.radius <= pi / 2        # convex, so vertices imply arcs
             current = c
@@ -868,14 +869,14 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
 
     # =======================================================================
     @testset "traits" begin
-        @test DGG.cellindextype(S) === A5.A5Cell
+        @test first(DGG.cellidtypes(S)) === A5.A5Cell
         @test DGG.levels(S) === 0:29
-        @test DGG.maxlevel(S) == 29
+        @test last(DGG.levels(S)) == 29
         @test !DGG.has_sorted_subtrees(S)
         # No `descendant_range` is offered, and asking is a MethodError rather
         # than a wrong answer.
         @test_throws MethodError DGG.descendant_range(S, ROOTS[1], 2)
-        @test DGG.cellindextypes(S) === (A5.A5Cell,)
+        @test DGG.cellidtypes(S) === (A5.A5Cell,)
         @test DGG.cap_inflation(S) == 1.75
         for l in 0:29
             g = DGG.levelgrid(S, l)
@@ -895,7 +896,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         documented = Set(b.var for b in keys(Docs.meta(A5)))
         for name in (:A5, :A5Cell, :A5System,
                      # the four required grid primitives
-                     :cellindex, :cell_boundary, :cell_centroid,
+                     :cell_id, :cell_boundary, :cell_centroid,
                      # index, adjacency, hierarchy
                      :globalindex, :cellat, :neighbors, :ring,
                      :parent, :children, :ancestor, :descendants, :rootcells,
@@ -916,7 +917,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
     # SELECTION MODE. A5 is the first real system with
     # `has_sorted_subtrees == false`, so everything below runs on the generic
     # substrate's fallback paths: a `HierarchicalGridCursor` that materialises
-    # the indices each node owns, and a `MultiOrderCellSet` ordered by
+    # the indices each node owns, and a `MultiLevelSet` ordered by
     # `(level, index)` rather than by curve interval.
     # =======================================================================
     @testset "treeify takes the selection-mode cursor" begin
@@ -929,10 +930,9 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             # Full leaf coverage, exactly once each, and leaf index i is
             # index i of the grid.
             @test sort(STI.depth_first_search(Returns(true), tree)) == collect(1:DGG.ncells(grid))
-            @test all(i -> ring_points(DGG.getcell(tree, i)) ==
-                           ring_points(DGG.cell_polygon(grid, DGG.cellindex(grid, i))),
+            @test all(i -> ring_points(DGG.cell_geometry(grid, i)) ==
+                           ring_points(DGG.cell_geometry(grid, DGG.cell_id(grid, i))),
                 1:min(DGG.ncells(grid), 40))
-            @test_throws BoundsError DGG.getcell(tree, DGG.ncells(grid) + 1)
         end
 
         # A partial grid — the shape the selection cursor actually exists for.
@@ -975,10 +975,10 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             # Sandwich: every cell with a boundary vertex strictly inside the
             # cap must be in the answer, and every cell in the answer must have
             # its own cap meet the target. Pruning never appears in the answer.
-            inside = [c for c in [DGG.cellindex(grid, i) for i in 1:DGG.ncells(grid)]
+            inside = [c for c in [DGG.cell_id(grid, i) for i in 1:DGG.ncells(grid)]
                       if any(p -> SD(cap.point, p) < cap.radius, DGG.cell_boundary(grid, c))]
             @test issubset(Set(inside), Set(hits))
-            @test all(c -> GO.Extents.intersects(cap, DGG.Fallbacks.cell_cap(grid, c)), hits)
+            @test all(c -> GO.Extents.intersects(cap, DGG.cell_extent(grid, c)), hits)
             # The system-level form answers the same without a grid in hand.
             @test DGG.query(S, DGG.Intersects(cap); level=l) == hits
         end
@@ -989,10 +989,10 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         @test issorted(hits)
     end
 
-    @testset "MultiOrderCellSet takes the (level, index) fallback sort" begin
+    @testset "MultiLevelSet takes the (level, index) fallback sort" begin
         cap = GO.UnitSpherical.SphericalCap(GO.UnitSphericalPoint(0.0, 0.0, 1.0), 0.5)
         set = DGG.query(S, DGG.MultiOrderCoverage(cap); level=4)
-        @test set isa DGG.MultiOrderCellSet
+        @test set isa DGG.MultiLevelSet
         @test !isempty(set)
         cells = collect(set)
         @test allunique(cells)
@@ -1023,7 +1023,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # multi-level set over A5 (no sorted subtrees) locates points by the
         # generic tree walk, which disagrees with the curved edges in the
         # 1 % band near them.
-        # The allocating `cell_cap` is the one gap: a sweep over extents
+        # The allocating `cell_extent` is the one gap: a sweep over extents
         # allocates, and so does re-reading a one-cell leaf's extent at res 0,
         # where the law's budget is 64 bytes per cell.
         known = ["forwarding sweep over extent allocates nothing", "cellat(p) contains p, sampled near edges",

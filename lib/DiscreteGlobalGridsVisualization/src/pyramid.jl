@@ -78,7 +78,7 @@ function CellPyramid(cs::CellSet; samples::Integer = 4096)
     n = length(cs.cells)
     n > 0 || throw(ArgumentError("cannot build a pyramid over an empty cell set"))
 
-    # The leaf level is read off the ids: every cell index carries its own.
+    # The leaf level is read off the ids: every cell id carries its own.
     step = max(1, cld(n, Int(samples)))
     picks = 1:step:n
     leaf = maximum(DGG.level(cs.cells[i]) for i in picks)
@@ -117,7 +117,7 @@ function _samplecap(sys, cell, points)
         radius = max(radius, _angle(centre, p))
     end
     # One cell's worth of slack, so a sampled centroid stands in for its cell.
-    radius += DGG.node_extent(sys, cell).radius
+    radius += DGG.descendant_extent(sys, cell).radius
     return centre, min(radius, Float64(pi))
 end
 
@@ -128,12 +128,12 @@ end
 
 Whether the subtree under `cell` can hold any of the pyramid's cells.
 
-`node_extent` covers every descendant of `cell` at every depth, so two caps that
+`descendant_extent` covers every descendant of `cell` at every depth, so two caps that
 miss each other rule the whole subtree out — which is what keeps the descent's
 cost proportional to what is on screen rather than to the size of the world.
 """
 function holdsdata(pyr::CellPyramid, cell)
-    cap = DGG.node_extent(pyr.system, cell)
+    cap = DGG.descendant_extent(pyr.system, cell)
     return _angle(pyr.capcentre, cap.point) <= cap.radius + pyr.capradius
 end
 
@@ -149,7 +149,8 @@ it does: one point location per *drawn* cell, whatever the level below holds.
 """
 function nearest(pyr::CellPyramid, cell)
     centre = DGG.cell_centroid(pyr.system, cell)
-    return pyr.locate(DGG.cellat(pyr.leafgrid, centre))
+    i = DGG.cellat(pyr.leafgrid, centre)
+    return i === nothing ? 0 : pyr.locate(DGG.cell_id(pyr.leafgrid, i))
 end
 
 # # Every leaf under a drawn cell

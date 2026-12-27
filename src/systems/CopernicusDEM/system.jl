@@ -7,11 +7,11 @@ const CopernicusDEMLevelGrid{N} = DGG.HierarchicalLevelGrid{CopernicusDEMSystem{
 # System interface
 # ===========================================================================
 
-DGG.cellindextype(::CopernicusDEMSystem) = DGG.LevelIndex
+DGG.cellidtypes(::CopernicusDEMSystem) = (DGG.LevelIndex,)
 DGG.levels(::CopernicusDEMSystem) = 0:1
 DGG.has_sorted_subtrees(::CopernicusDEMSystem) = true
 # Location is a latitude-band lookup and two floors; see `cellat` below.
-DGG.has_direct_location(::CopernicusDEMSystem) = true
+GridInterface.location_is_analytic(::CopernicusDEMLevelGrid) = true
 
 """
     maxneighbors(CopernicusDEMSystem{N}(), connectivity) -> Int
@@ -53,7 +53,7 @@ DGG.ncells(sys::CopernicusDEMSystem, l::Integer) =
     throw(ArgumentError("level $l is outside $(DGG.levels(sys))"))
 
 # The grid bounds-checks `i`, so this is the bijection and nothing else.
-DGG.cellindex(::CopernicusDEMSystem, l::Integer, i::Int) = DGG.LevelIndex(l, i - 1)
+DGG.cell_id(::CopernicusDEMSystem, l::Integer, i::Int) = DGG.LevelIndex(l, i - 1)
 
 """
     globalindex(CopernicusDEMSystem(...), c) -> Union{Int,Nothing}
@@ -133,8 +133,8 @@ function DGG.descendant_range(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex,
     index = _checked_index(sys, c)          # also rejects a level outside 0:1
     target >= lc || throw(ArgumentError(
         "descendant level $target is above the cell's own level $lc"))
-    target <= DGG.maxlevel(sys) || throw(ArgumentError(
-        "descendant level $target is past maxlevel $(DGG.maxlevel(sys))"))
+    target <= last(DGG.levels(sys)) || throw(ArgumentError(
+        "descendant level $target is past maxlevel $(last(DGG.levels(sys)))"))
     if target == lc
         pos = Int(index + 1)
         return pos:pos
@@ -267,24 +267,20 @@ function DGG.cell_area(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex)
     return deg2rad(east - west) * (sind(north) - sind(south))
 end
 
-"""
-    cell_extent(grid, c) -> Extents.Extent{(:X, :Y)}
-
-The cell's [`cell_box`](@ref), not the bowed ring's extent.
-"""
-function DGG.cell_extent(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex)
+# The lon/lat box is the cell's `cell_box`, not the bowed ring's extent.
+function DGG.Fallbacks._lonlat_extent(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex)
     _checked_index(g, c)
     west, east, south, north = cell_box(g.system, c)
     return DGG.Extents.Extent(X = (west, east), Y = (south, north))
 end
 
 """
-    node_extent(CopernicusDEMSystem(...), c) -> SphericalCap
+    descendant_extent(CopernicusDEMSystem(...), c) -> SphericalCap
 
 A cap covering the cell's boundary and every descendant's boundary, padded for
 edge bow and rounding. Descendant *caps* are not covered and need not be.
 """
-function DGG.node_extent(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function DGG.descendant_extent(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
     centre = DGG.cell_centroid(sys, c)
     ring = DGG.cell_boundary(sys, c)
     rmax = maximum(US.spherical_distance(centre, p) for p in ring)
@@ -298,16 +294,19 @@ end
 # ===========================================================================
 
 """
-    cellat(grid, p::UnitSphericalPoint) -> LevelIndex
+    cellat(grid, p::UnitSphericalPoint) -> Int
 
-The cell containing `p`. Complete level grids cover the sphere, so this never
+The index of the cell containing `p`. Complete level grids cover the sphere, so this never
 returns `nothing`.
 
 Boundary ownership is `[west, east) x [south, north)`; an interior raster-row
 boundary belongs to the southern row. At a pole, signed zeros determine the
 longitude and therefore which pole-row tile is returned.
 """
-function DGG.cellat(g::CopernicusDEMLevelGrid{N}, p::GO.UnitSphericalPoint) where {N}
+DGG.cellat(g::CopernicusDEMLevelGrid, p::GO.UnitSphericalPoint) = DGG.localindex(g, _cellid_at(g, p))
+
+# The cell itself, from the latitude-band lookup and two floors.
+function _cellid_at(g::CopernicusDEMLevelGrid{N}, p::GO.UnitSphericalPoint) where {N}
     sys = g.system
     g.level == 0 || g.level == 1 || throw(ArgumentError(
         "level $(g.level) is outside $(DGG.levels(sys))"))

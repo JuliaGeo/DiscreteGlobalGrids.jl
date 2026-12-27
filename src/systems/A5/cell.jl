@@ -29,7 +29,7 @@ const NativeCell = A5Native.A5Cell
 const MAX_LEVEL = A5Native.MAX_GRID_RESOLUTION      # 29
 
 """
-    A5Cell(id::UInt64) <: AbstractCellIndex
+    A5Cell(id::UInt64) <: AbstractCellID
 
 Upstream a5's `UInt64` cell encoding. [`level`](@ref) reads its marker bit and
 [`rawid`](@ref) returns the interoperable value. Within a level, raw order is
@@ -37,7 +37,7 @@ Upstream a5's `UInt64` cell encoding. [`level`](@ref) reads its marker bit and
 level-major. Encoded levels include the world cell at `-1` and partial level
 30, while [`isvalid`](@ref) accepts only complete system levels.
 """
-struct A5Cell <: AbstractCellIndex
+struct A5Cell <: AbstractCellID
     id::UInt64
 end
 

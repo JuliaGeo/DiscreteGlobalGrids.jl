@@ -63,7 +63,7 @@ for (sys, _) in panels
     println(rpad(chopsuffix(String(nameof(typeof(sys))), "System"), 10),
             lpad(string(DGG.levels(sys)), 8),
             lpad(DGG.ncells(DGG.levelgrid(sys, 3)), 18),
-            "   ", nameof(DGG.cellindextype(sys)))
+            "   ", nameof(first(DGG.cellidtypes(sys))))
 end
 ```
 

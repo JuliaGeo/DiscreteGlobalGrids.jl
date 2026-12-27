@@ -58,7 +58,7 @@ Base.show(io::IO, ::MIME"text/plain", t::AdjacencyTable) = show(io, t)
 
 """
     haloindices(t::AdjacencyTable) -> Vector{Int}
-    halocells(t::AdjacencyTable) -> Vector{<:AbstractCellIndex}
+    halocells(t::AdjacencyTable) -> Vector{<:AbstractCellID}
 
 The second half of the buffer `t`'s entries address, as complete-level global
 indices or as cell ids: slot `length(t) + j` of a row is element `j` of these,
@@ -72,7 +72,7 @@ resolves ids from the indices on each call.
 haloindices(t::AdjacencyTable) = t.halo
 
 @doc (@doc haloindices)
-halocells(t::AdjacencyTable) = [cellindex(t.grid, p) for p in t.halo]
+halocells(t::AdjacencyTable) = [cell_id(t.grid, p) for p in t.halo]
 
 # ===========================================================================
 # The three row shapes
@@ -201,7 +201,7 @@ function _adjacency_chunk(cv::CellVector, conn::Connectivity, r::UnitRange{Int},
     sizehint!(loc, length(r) * _hint_degree(cap))
     for k in r
         wj = _advance(w, wj, k)
-        c = cellindex(cv.grid, _leaf_at(w, wj, k))
+        c = cell_id(cv.grid, _leaf_at(w, wj, k))
         for nb in neighbors(cv.grid, c, 1; connectivity = conn)
             # Cannot be `nothing`: `nb` is a cell OF the complete level, which
             # is the grid it came from.

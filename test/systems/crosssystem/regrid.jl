@@ -52,7 +52,7 @@ const SRC = GR.RasterGrid(RASTER)
 
 # A grid chunked by the ancestor level `a`, or by the ancestor level holding
 # about `n` cells per chunk (the sizing the default `chunks(grid)` uses).
-bylevel(g, a) = GrI.mockchunks(g, GrI.LevelChunks(a))
+bylevel(g, a) = GrI.mockchunks(g, DGG.Hierarchy.LevelChunks(a))
 bycells(g, n) = bylevel(g,
     DGG._chunklevel(DGG.system(g), DGG.level(g), DGG.ncells(g), n))
 # The DGG grid under a chunking wrapper.
@@ -65,7 +65,7 @@ chunkcells(space) = reduce(vcat,
 capscover(space) = all(DGG.Fallbacks.cap_contains(GR._chunkextents(space)[c], p)
     for c in 1:GR._nchunks(space)
     for i in GR._ownedindices(space, c)
-    for p in DGG.cell_boundary(gridof(space), DGG.cellindex(gridof(space), i)))
+    for p in DGG.cell_boundary(gridof(space), DGG.cell_id(gridof(space), i)))
 
 const REGION = DGG.covering(DGG.CellVector(GRID),
     Extents.Extent(X = (-140.0, 40.0), Y = (-20.0, 60.0)))
@@ -103,20 +103,21 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
         # it resolves that membership once. What it has to agree with is the
         # two-step form — locate, then look the located cell up — at points
         # inside a cell, on a cell's boundary, and off the collection
-        # altogether. `localindex` on the grid is the same question.
-        let twostep = function (p)
-                c = DGG.cellat(grid, p)
-                return c === nothing ? nothing : DGG.localindex(grid, c)
+        # altogether. `cellat` on the grid is the same question.
+        let complete = grid isa DGG.PartialGrid ? grid.complete : grid,
+            twostep = function (p)
+                j = DGG.cellat(complete, p)
+                return j === nothing ? nothing : DGG.localindex(grid, DGG.cell_id(complete, j))
             end,
             probes = vcat(
                 [GrI.cell_centroid(space, j) for j in (1, i, DGG.ncells(space))],
-                collect(DGG.cell_boundary(grid, DGG.cellindex(grid, i))),
-                collect(DGG.cell_boundary(grid, DGG.cellindex(grid, 1))),
+                collect(DGG.cell_boundary(grid, DGG.cell_id(grid, i))),
+                collect(DGG.cell_boundary(grid, DGG.cell_id(grid, 1))),
                 [DGG.Fallbacks.unit_point(lon, lat)
                  for (lon, lat) in ((170.0, -85.0), (0.0, 0.0), (-179.0, 12.0))])
 
             @test all(GrI.cellat(space, p) == twostep(p) for p in probes)
-            @test all(DGG.localindex(grid, p) == twostep(p) for p in probes)
+            @test all(DGG.cellat(grid, p) == twostep(p) for p in probes)
             @test (@inferred Union{Nothing,Int} GrI.cellat(space, first(probes))) ==
                   twostep(first(probes))
             # A subset does not cover the sphere, so some of those points are
@@ -186,7 +187,7 @@ end
 
     # `chunks(grid, a)` is the level-`a` frontier of the grid's own hierarchy:
     # one rooted chunk per non-empty ancestor, rooted at that ancestor and
-    # owning its descendant positions, in frontier order.
+    # owning its descendant indices, in frontier order.
     for grid in (DGG.levelgrid(DGG.IGeo7System(), 3), DGG.PartialGrid(REGION))
         space = bylevel(grid, 2)
         ch = GrI.chunks(space)
@@ -194,7 +195,7 @@ end
         ranges = AbstractVector{Int}[]
         frontier!(ids, ranges, DGG.HierarchicalGridCursor(grid; bucket_size = 0), 2)
         @test ids == [c.root for c in ch]
-        @test ranges == [GrI.parentpositions(c) for c in ch]
+        @test ranges == [GrI.parentindices(c) for c in ch]
         @test GR._nchunks(space) == length(ids)
     end
 
@@ -283,7 +284,7 @@ end
         chunks = ([lo:min(lo + 6, 36) for lo in 1:7:36],
             [lo:min(lo + 4, 18) for lo in 1:5:18]))
     rooted = bylevel(
-        DGG.subtree(sys7, DGG.cellindex(DGG.levelgrid(sys7, 1), 20), 4), 2)
+        DGG.subtree(sys7, DGG.cell_id(DGG.levelgrid(sys7, 1), 20), 4), 2)
     sparse = bylevel(DGG.PartialGrid(REGION), 2)
 
     cases = (
@@ -336,15 +337,15 @@ end
     # has to be the one the same cells give unrooted, ancestor for ancestor and
     # range for range.
     sys = DGG.IGeo7System()
-    root = DGG.cellindex(DGG.levelgrid(sys, 2), 40)
+    root = DGG.cell_id(DGG.levelgrid(sys, 2), 40)
     grid = DGG.subtree(sys, root, 5)
     unrooted = DGG.PartialGrid(sys, 5, collect(DGG.CellVector(grid)))
     for a in 2:5
         narrow = GrI.chunks(bylevel(grid, a))
         wide = GrI.chunks(bylevel(unrooted, a))
         @test [c.root for c in narrow] == [c.root for c in wide]
-        @test [GrI.parentpositions(c) for c in narrow] ==
-              [GrI.parentpositions(c) for c in wide]
+        @test [GrI.parentindices(c) for c in narrow] ==
+              [GrI.parentindices(c) for c in wide]
         @test GR._nchunks(bylevel(grid, a)) == 7^(a - 2)
     end
     # A root DEEPER than the chunk level: the whole grid sits under one
@@ -352,7 +353,7 @@ end
     deep = bylevel(DGG.subtree(sys, root, 4), 1)
     @test GR._nchunks(deep) == 1
     @test only(GrI.chunks(deep)).root == DGG.ancestor(sys, root, 1)
-    @test GrI.parentpositions(only(GrI.chunks(deep))) == 1:(7^2)
+    @test GrI.parentindices(only(GrI.chunks(deep))) == 1:(7^2)
     # An UNROOTED subset still partitions its cells.
     scattered = bylevel(DGG.PartialGrid(REGION), 2)
     @test GR._nchunks(scattered) > 1
@@ -498,7 +499,7 @@ end
 
 @testset "IGeo7 caps stay analytical through the authalic wrapper" begin
     sys = DGG.IGeo7System()
-    root = DGG.cellindex(DGG.levelgrid(sys, 2), 100)
+    root = DGG.cell_id(DGG.levelgrid(sys, 2), 100)
     grids = (
         DGG.subtree(sys, root, 6),
         DGG.subtree(DGG.AuthalicSystem(sys), root, 6),
@@ -525,7 +526,7 @@ end
         @test entries isa Vector
         @test 1 < length(entries) <= tree.bucket_size
         for (index, cap) in entries
-            c = DGG.cellindex(grid, index)
+            c = DGG.cell_id(grid, index)
             @test all(p -> DGG.Fallbacks.cap_contains(cap, p),
                 DGG.cell_boundary(grid, c))
         end
@@ -534,9 +535,9 @@ end
     # The authalic wrapper warps the centre and inflates the radius by its
     # Lipschitz bound; it must not reuse an untransformed spherical cap.
     base, auth = grids
-    c = DGG.cellindex(base, 173)
-    basecap = DGG.Fallbacks.cell_cap(base, c)
-    authcap = DGG.Fallbacks.cell_cap(auth, c)
+    c = DGG.cell_id(base, 173)
+    basecap = DGG.cell_extent(base, c)
+    authcap = DGG.cell_extent(auth, c)
     @test authcap.point == DGG.cell_centroid(auth, c)
     @test authcap.radius == nextfloat(
         DGG.Fallbacks.authalic_stretch(auth.complete.transform) * basecap.radius)
@@ -697,7 +698,7 @@ end
 
     a2 = DGG.levelgrid(sys, ancestor)
     for d in (1, 23, GR._nchunks(covering))
-        column = bylevel(DGG.subtree(sys, DGG.cellindex(a2, d), level), ancestor)
+        column = bylevel(DGG.subtree(sys, DGG.cell_id(a2, d), level), ancestor)
         @test GR._nchunks(column) == 1
 
         # The column's chunk cap IS the covering's cap for that chunk, which is

@@ -15,9 +15,9 @@ function oracle_indices(prepared, grid, boundary)
     for i in 1:DGG.ncells(grid)
         predicate = prepared.polygon && boundary === :inside ?
             GO.pred_contains() : GO.pred_intersects()
-        c = DGG.cellindex(grid, i)
+        c = DGG.cell_id(grid, i)
         geometry = prepared.polygon && boundary === :center ?
-            DGG.cell_centroid(grid, c) : DGG.cell_polygon(grid, c)
+            DGG.cell_centroid(grid, c) : DGG.cell_geometry(grid, c)
         GO.relate_predicate(prepared.prepared, predicate, geometry) && push!(out, i)
     end
     return out
@@ -106,7 +106,7 @@ end
     almost_antipodal = GI.LineString([(0.0, 0.0), (179.999999, 0.0)])
     almost_antipodal_prepared = prepare(almost_antipodal)
     @test GO.relate_predicate(almost_antipodal_prepared.prepared,
-        GO.pred_intersects(), DGG.cell_polygon(grid, DGG.cellindex(grid, 416)))
+        GO.pred_intersects(), DGG.cell_geometry(grid, DGG.cell_id(grid, 416)))
     @test check_selection(grid, almost_antipodal, :intersects;
         label="almost antipodal equator line")
 
@@ -118,7 +118,7 @@ end
     with_hole_prepared = prepare(with_equatorial_hole)
     for i in (71, 74)
         @test !GO.relate_predicate(with_hole_prepared.prepared,
-            GO.pred_contains(), DGG.cell_polygon(grid, DGG.cellindex(grid, i)))
+            GO.pred_contains(), DGG.cell_geometry(grid, DGG.cell_id(grid, i)))
     end
     @test check_selection(grid, with_equatorial_hole, :inside;
         label="equatorial hole")

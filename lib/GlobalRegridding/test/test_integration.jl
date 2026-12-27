@@ -527,7 +527,7 @@ t7_values(x::DD.AbstractDimArray) = vec(collect(parent(x)))
 t7_values(x) = vec(collect(x))
 
 # Every block of every pair the plan's relation names, in the grids' own
-# positions, with denominators summed in ascending source-chunk order.
+# indices, with denominators summed in ascending source-chunk order.
 function t7_assembled(plan)
     dst, src = plan.dst_space, plan.src_space
     g = GR.dependencies(plan)
@@ -605,7 +605,7 @@ end
     @test !hascellchart(hp)
     @test GR.samplerstate(BarycentricPoint(), hp) isa GR.DualState
     @test subtree(hp, ownedindices(hp, 2)) isa GrI.MaskedCursor{<:DGG.HierarchicalGridCursor}
-    @test GrI.mockchunks(hp, GrI.LevelChunks(1)) |> nchunks == DGG.ncells(DGG.levelgrid(DGG.HEALPixSystem(), 1))
+    @test GrI.mockchunks(hp, DGG.Hierarchy.LevelChunks(1)) |> nchunks == DGG.ncells(DGG.levelgrid(DGG.HEALPixSystem(), 1))
     t7_suite("HEALPix L3 ← IGeo7 L2", hp, i7; analytic = true)
     t7_suite("IGeo7 L2 ← HEALPix L3", i7, hp; analytic = true)
 

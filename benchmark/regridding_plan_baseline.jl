@@ -43,7 +43,7 @@ function production_spaces()
         nthreads = max(1, Threads.nthreads()))
     chunkgrid = DGG.levelgrid(sys7, 5)
     dstids = SubtreeIds(sys7,
-        [DGG.cellindex(chunkgrid, chunk) for chunk in chunks], 12)
+        [DGG.cell_id(chunkgrid, chunk) for chunk in chunks], 12)
     timedspace = @timed DGG.DGGSpace(DGG.PartialGrid(sys7, 12, dstids);
         chunklevel = 5)
     return (; srcspace, dstspace = timedspace.value, tiles, chunks, timedspace)

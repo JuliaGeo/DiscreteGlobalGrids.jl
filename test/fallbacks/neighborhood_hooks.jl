@@ -13,16 +13,16 @@ struct HookGrid{G,W} <: AbstractGrid
 end
 HookGrid(base, order) = HookGrid(base, order, Ref(0), Ref(0))
 DGG.ncells(g::HookGrid) = ncells(g.base)
-DGG.cellindex(g::HookGrid, i::Int) = cellindex(g.base, i)
-DGG.localindex(g::HookGrid, c::AbstractCellIndex) = DGG.localindex(g.base, c)
-DGG.cell_centroid(g::HookGrid, c::AbstractCellIndex) = cell_centroid(g.base, c)
-function DGG.cell_boundary(g::HookGrid, c::AbstractCellIndex)
+DGG.cell_id(g::HookGrid, i::Int) = cell_id(g.base, i)
+DGG.localindex(g::HookGrid, c::AbstractCellID) = DGG.localindex(g.base, c)
+DGG.cell_centroid(g::HookGrid, c::AbstractCellID) = cell_centroid(g.base, c)
+function DGG.cell_boundary(g::HookGrid, c::AbstractCellID)
     g.boundaries[] += 1
     return cell_boundary(g.base, c)
 end
 DGG.winding(g::HookGrid, ::Connectivity) = g.order
 DGG.maxring(g::HookGrid, k::Integer, conn::Connectivity) = maxring(g.base, k, conn)
-function DGG.one_ring(g::HookGrid, c::AbstractCellIndex, conn::Connectivity)
+function DGG.one_ring(g::HookGrid, c::AbstractCellID, conn::Connectivity)
     g.calls[] += 1
     out = DGG.one_ring(g.base, c, conn)
     g.order isa Clockwise && length(out) > 1 && (out = reverse(out, 2, length(out)))
@@ -34,9 +34,9 @@ struct GeometricGrid{G} <: AbstractGrid
     trees::Base.RefValue{Int}
 end
 DGG.ncells(g::GeometricGrid) = ncells(g.base)
-DGG.cellindex(g::GeometricGrid, i::Int) = cellindex(g.base, i)
-DGG.cell_centroid(g::GeometricGrid, c::AbstractCellIndex) = cell_centroid(g.base, c)
-DGG.cell_boundary(g::GeometricGrid, c::AbstractCellIndex) = cell_boundary(g.base, c)
+DGG.cell_id(g::GeometricGrid, i::Int) = cell_id(g.base, i)
+DGG.cell_centroid(g::GeometricGrid, c::AbstractCellID) = cell_centroid(g.base, c)
+DGG.cell_boundary(g::GeometricGrid, c::AbstractCellID) = cell_boundary(g.base, c)
 function DGG.treeify(g::GeometricGrid)
     g.trees[] += 1
     return invoke(DGG.treeify, Tuple{AbstractGrid}, g)
@@ -46,7 +46,7 @@ end
     base = levelgrid(HEALPixSystem(), 3)
     for order in (CounterClockwise(), Clockwise(), Unordered()), conn in (Vertex(), Edge())
         grid = HookGrid(base, order)
-        c = cellindex(base, 1)
+        c = cell_id(base, 1)
         for k in 1:3
             @test neighbors(grid, c, k; connectivity = conn) == neighbors(base, c, k; connectivity = conn)
             @test ring(grid, c, k; connectivity = conn) == ring(base, c, k; connectivity = conn)
@@ -72,13 +72,13 @@ end
 @testset "clockwise one-rings preserve fixed-capacity storage" begin
     grid = HookGrid(levelgrid(HEALPixSystem(), 3), Clockwise())
     baseline = HookGrid(grid.base, CounterClockwise())
-    c = cellindex(grid, 1)
+    c = cell_id(grid, 1)
     for verb in (neighbors, ring)
         ids = verb(grid, c, 1)
         indices = verb(grid, 1, 1)
         @test ids isa SmallVector{8,LevelIndex}
         @test indices isa SmallVector{8,Int}
-        @test cellindex.(grid, indices) == ids
+        @test cell_id.(grid, indices) == ids
         @test one_ring_bytes(verb, grid, c) <= one_ring_bytes(verb, baseline, c)
         @test one_ring_bytes(verb, grid, 1) <= one_ring_bytes(verb, baseline, 1)
     end
@@ -86,7 +86,7 @@ end
 
 @testset "geometric neighborhood walks share one tree" begin
     grid = GeometricGrid(levelgrid(HEALPixSystem(), 1), Ref(0))
-    c = cellindex(grid, 1)
+    c = cell_id(grid, 1)
     for verb in (neighbors, ring)
         grid.trees[] = 0
         @test !isempty(verb(grid, c, 2))

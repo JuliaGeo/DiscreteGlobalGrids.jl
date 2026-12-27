@@ -184,8 +184,8 @@ end
 
 @testset "GlobalRegridding adapters" begin
     system = DGG.S2System()
-    source = GrI.mockchunks(DGG.levelgrid(system, 1), GrI.LevelChunks(0))
-    destination = GrI.mockchunks(DGG.levelgrid(system, 2), GrI.LevelChunks(1))
+    source = GrI.mockchunks(DGG.levelgrid(system, 1), DGG.Hierarchy.LevelChunks(0))
+    destination = GrI.mockchunks(DGG.levelgrid(system, 2), DGG.Hierarchy.LevelChunks(1))
     graph = GR.chunk_dependency_graph(destination, source)
     problem = DGG.partitionproblem(graph; sourceids=collect(101:(100 + GR.nsourcechunks(graph))))
     @test problem.ids == collect(1:GR.ndestinationchunks(graph))

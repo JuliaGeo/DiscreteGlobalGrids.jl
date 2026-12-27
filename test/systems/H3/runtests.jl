@@ -36,7 +36,7 @@ function sample_cells(res::Int; stride::Int=0)
     grid = DGG.levelgrid(S, res)
     n = DGG.ncells(grid)
     step = stride == 0 ? max(1, n ÷ 40) : stride
-    cells = [DGG.cellindex(grid, i) for i in 1:step:n]
+    cells = [DGG.cell_id(grid, i) for i in 1:step:n]
     append!(cells, H3.H3Cell.(H3N.get_pentagons(res)))
     return unique!(sort!(cells))
 end
@@ -173,14 +173,14 @@ end
     end
 
     # =======================================================================
-    @testset "dense order: cellindex/globalindex vs libh3" begin
+    @testset "dense order: cell_id/globalindex vs libh3" begin
         for res in 0:6
             grid = DGG.levelgrid(S, res)
             n = DGG.ncells(grid)
             step = max(1, n ÷ 200)
             previous = nothing
             for i in 1:step:n
-                c = DGG.cellindex(grid, i)
+                c = DGG.cell_id(grid, i)
                 @test DGG.globalindex(grid, c) == i
                 @test H3N.is_valid_cell(DGG.rawid(c))
                 @test H3N.get_resolution(DGG.rawid(c)) == res
@@ -193,14 +193,14 @@ end
                 prefix = b == 0 ? 0 : H3._H3_ROOT_ENDS[res+1][b]
                 @test i == prefix + H3N.cell_to_child_pos(DGG.rawid(c), 0) + 1
             end
-            @test_throws BoundsError DGG.cellindex(grid, 0)
-            @test_throws BoundsError DGG.cellindex(grid, n + 1)
+            @test_throws BoundsError DGG.cell_id(grid, 0)
+            @test_throws BoundsError DGG.cell_id(grid, n + 1)
         end
 
         # Exhaustive at res 0 and 1: every cell, every index.
         for res in 0:1
             grid = DGG.levelgrid(S, res)
-            cells = [DGG.cellindex(grid, i) for i in 1:DGG.ncells(grid)]
+            cells = [DGG.cell_id(grid, i) for i in 1:DGG.ncells(grid)]
             @test issorted(cells)
             @test allunique(cells)
             @test length(cells) == H3N.num_cells(res)
@@ -210,12 +210,12 @@ end
 
         # A cell from another level is simply not in the grid.
         g2 = DGG.levelgrid(S, 2)
-        @test DGG.globalindex(g2, DGG.cellindex(DGG.levelgrid(S, 3), 1)) === nothing
+        @test DGG.globalindex(g2, DGG.cell_id(DGG.levelgrid(S, 3), 1)) === nothing
         # Neither is a malformed index at the right level. These are the four
         # ways an H3 index can look plausible and name no cell; libh3's own
         # `cellToChildren` would happily enumerate a subtree of any of them,
         # which is why anything that enumerates checks validity first.
-        root = DGG.rawid(DGG.cellindex(DGG.levelgrid(S, 3), 1))
+        root = DGG.rawid(DGG.cell_id(DGG.levelgrid(S, 3), 1))
         pentagon0 = H3N.get_pentagons(0)[1]
         res1_pent = (pentagon0 & ~(UInt64(0xf) << 52)) | (UInt64(1) << 52)
         malformed = [
@@ -269,7 +269,7 @@ end
         end
         # Error contract at the two ends of the hierarchy.
         @test_throws ArgumentError parent(S, first(DGG.rootcells(S)))
-        @test_throws ArgumentError DGG.children(S, DGG.cellindex(DGG.levelgrid(S, 15), 1))
+        @test_throws ArgumentError DGG.children(S, DGG.cell_id(DGG.levelgrid(S, 15), 1))
         @test_throws ArgumentError DGG.levelgrid(S, -1)
         @test_throws ArgumentError DGG.levelgrid(S, 16)
     end
@@ -303,7 +303,7 @@ end
             end
         end
         # Deep ranges: no enumeration, and still exactly the libh3 count.
-        deep = DGG.cellindex(DGG.levelgrid(S, 3), 7)
+        deep = DGG.cell_id(DGG.levelgrid(S, 3), 7)
         @test length(DGG.descendant_range(S, deep, 15)) ==
               H3N.cell_to_children_size(DGG.rawid(deep), 15)
     end
@@ -388,17 +388,17 @@ end
             grid = DGG.levelgrid(S, res)
             for (lon, lat) in PROBE_LONLAT
                 expected = H3.H3Cell(H3N.lonlat_to_cell(lon, lat, res))
-                @test DGG.cellat(grid, lon, lat) == expected
+                @test DGG.cellat(grid, lon, lat) == DGG.localindex(grid, expected)
                 # The unit-sphere primitive agrees with the lon/lat wrapper.
                 p = DGG.Fallbacks.unit_point(lon, lat)
-                @test DGG.cellat(grid, p) == expected
+                @test DGG.cellat(grid, p) == DGG.localindex(grid, expected)
             end
         end
         # Round trip: the cell at a cell's own centroid is that cell.
         for res in 0:6
             grid = DGG.levelgrid(S, res)
             for c in sample_cells(res)
-                @test DGG.cellat(grid, DGG.cell_centroid(grid, c)) == c
+                @test DGG.cellat(grid, DGG.cell_centroid(grid, c)) == DGG.localindex(grid, c)
             end
         end
     end
@@ -408,7 +408,7 @@ end
         for res in 0:2
             grid = DGG.levelgrid(S, res)
             n = DGG.ncells(grid)
-            cells = [DGG.cellindex(grid, i) for i in 1:n]
+            cells = [DGG.cell_id(grid, i) for i in 1:n]
             nbmap = Dict(c => DGG.neighbors(grid, c) for c in cells)
             for c in cells
                 id = DGG.rawid(c)
@@ -450,7 +450,7 @@ end
     # =======================================================================
     @testset "container types and allocation" begin
         grid = DGG.levelgrid(S, 5)
-        c = DGG.cellindex(grid, 100_000)
+        c = DGG.cell_id(grid, 100_000)
         pent = H3.H3Cell(first(H3N.get_pentagons(5)))
 
         # The container is part of the contract, and `collect` erases it — so
@@ -597,13 +597,13 @@ end
     end
 
     # =======================================================================
-    @testset "node_extent covers the subtree (measured bound)" begin
+    @testset "descendant_extent covers the subtree (measured bound)" begin
         # `cap_inflation` is a claim about H3's aperture-7 overhang. Re-measure
         # it rather than trusting the number: descend along the outermost
         # branch and track how far a descendant's vertices get from the
         # ancestor's cap centre, relative to its radius.
         function overhang(c::H3.H3Cell, depth::Int; beam::Int=60)
-            cap = DGG.Fallbacks.cell_cap(DGG.levelgrid(S, DGG.level(c)), c)
+            cap = DGG.cell_extent(DGG.levelgrid(S, DGG.level(c)), c)
             radius = cap.radius
             frontier = [c]
             worst = 1.0
@@ -640,7 +640,7 @@ end
         # contains every descendant vertex, all the way to maxlevel.
         for res in (0, 1, 3)
             for c in sample_cells(res; stride=max(1, DGG.ncells(DGG.levelgrid(S, res)) ÷ 4))
-                cap = DGG.node_extent(S, c)
+                cap = DGG.descendant_extent(S, c)
                 @test cap.radius <= pi / 2      # convex, so vertices imply arcs
                 current = c
                 while DGG.level(current) < 15
@@ -657,14 +657,14 @@ end
 
     # =======================================================================
     @testset "traits" begin
-        @test DGG.cellindextype(S) === H3.H3Cell
+        @test first(DGG.cellidtypes(S)) === H3.H3Cell
         @test DGG.levels(S) === 0:15
-        @test DGG.maxlevel(S) == 15
+        @test last(DGG.levels(S)) == 15
         @test DGG.has_sorted_subtrees(S)
         @test DGG.maxneighbors(S) == 6
         @test DGG.maxneighbors(S, DGG.Vertex()) == 6
         @test DGG.maxneighbors(S, DGG.Edge()) == 6
-        @test DGG.cellindextypes(S) === (H3.H3Cell,)
+        @test DGG.cellidtypes(S) === (H3.H3Cell,)
         for l in 0:15
             g = DGG.levelgrid(S, l)
             @test DGG.system(g) === S
@@ -688,7 +688,7 @@ end
         # rule, not transcribed from libh3 (libh3's `gridDisk` has its own
         # order, which is exactly what this module replaces).
         g = DGG.levelgrid(S, 2)
-        c = DGG.cellindex(g, 100)
+        c = DGG.cell_id(g, 100)
         @test string(DGG.rawid(c), base=16) == "82040ffffffffff"
         @test [string(DGG.rawid(x), base=16) for x in DGG.neighbors(g, c, 1)] ==
               ["82042ffffffffff", "820407fffffffff", "82041ffffffffff",

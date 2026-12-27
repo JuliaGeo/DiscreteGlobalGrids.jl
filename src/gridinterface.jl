@@ -8,14 +8,11 @@
 #
 #   - the traits a GridInterface consumer reads (`cellshape`, `isglobal`, …),
 #     where the per-system declarations live in `systems/*/system.jl`;
-#   - the position (`::Integer`) forms of the geometry verbs, which this
+#   - the index (`::Integer`) forms of the geometry verbs, which this
 #     package spells with a typed id;
-#   - the two verbs whose GridInterface meaning differs from this package's
-#     meaning of the same name: `cell_extent` (a `SphericalCap` there, a lon/lat
-#     `Extents.Extent` here) and `cellat` (a position there, a typed id here).
-#     Those two stay this package's own functions; GridInterface's get their
-#     methods here;
-#   - `MultiOrderCellSet` as a GridInterface multi-level grid.
+#   - the wiring of GridInterface's verbs to the generic hierarchy layer
+#     (`Hierarchy`) for this package's grids: chunks by level and the covering
+#     extent of a subset. Their trees are this package's own cursors.
 # ===========================================================================
 
 import GridInterface: cellshape, edgekind, tessellation, location_is_analytic,
@@ -28,22 +25,22 @@ import GridInterface: cellshape, edgekind, tessellation, location_is_analytic,
 
 # --- identity ---------------------------------------------------------------
 
-# Every grid here names its cells with typed ids, never with its positions, so
+# Every grid here names its cells with typed ids, never with its indices, so
 # an `Integer` is not an id of any declared scheme.
 localindex(::AbstractGrid, ::Integer) = nothing
 
-# A non-`Int` position is the `Int` one (a grid that answers no `Int` form at
+# A non-`Int` index is the `Int` one (a grid that answers no `Int` form at
 # all gets the `MethodError` it would have had, not a loop).
-cellindex(grid::AbstractGrid, i::Integer) =
-    i isa Int ? throw(MethodError(cellindex, (grid, i))) : cellindex(grid, Int(i))
+cell_id(grid::AbstractGrid, i::Integer) =
+    i isa Int ? throw(MethodError(cell_id, (grid, i))) : cell_id(grid, Int(i))
 
 # Scheme conversion is the system's.
-function reindex(::Type{T}, grid::AbstractGrid, c::AbstractCellIndex) where {T<:AbstractCellIndex}
+function convertid(::Type{T}, grid::AbstractGrid, c::AbstractCellID) where {T<:AbstractCellID}
     c isa T && return c
     sys = system(grid)
     sys === nothing && throw(ArgumentError(
         "$(typeof(grid)) has no system, so no conversion to $T"))
-    return reindex(T, sys, c)
+    return convertid(T, sys, c)
 end
 
 # --- traits -----------------------------------------------------------------
@@ -51,8 +48,26 @@ end
 isglobal(::HierarchicalLevelGrid) = true
 isglobal(grid::AuthalicGrid) = isglobal(grid.grid)
 
-location_is_analytic(grid::AbstractGrid) =
-    (sys = system(grid); sys !== nothing && has_direct_location(sys))
+"""
+    location_is_analytic(grid) -> Bool
+
+Whether [`cellat`](@ref) on `grid` is answered from the query point's
+coordinates alone, rather than by the generic search over the grid's cells.
+GridInterface's declaration; this package's level grids declare it per system
+(every shipped system does), and the wrappers ask what they wrap.
+
+  - `false` by default. A level grid opting in must implement `cellat`;
+    declaring it without one leaves every caller on the generic search while
+    claiming otherwise.
+  - What it buys is location on a *subset* of a level: a [`PartialGrid`](@ref)
+    asks its complete level, and keeps the answer only when it is a member,
+    instead of building a spatial tree over its own cells.
+  - A grid whose location IS the generic search must leave this `false`:
+    searching the whole level and discarding everything outside the subset is
+    strictly more work than searching the subset.
+"""
+location_is_analytic(grid::PartialGrid) = location_is_analytic(grid.complete)
+location_is_analytic(grid::AuthalicGrid) = location_is_analytic(grid.grid)
 neighbors_are_analytic(grid::AbstractGrid) = system(grid) !== nothing
 # Every boundary here is computed (a projection or a library call) except the
 # lon/lat lattice's.
@@ -68,44 +83,27 @@ tessellation(::HierarchicalLevelGrid) = Tessellating()
 tessellation(grid::PartialGrid) = tessellation(grid.complete)
 tessellation(grid::AuthalicGrid) = tessellation(grid.grid)
 
-# --- geometry, by position ---------------------------------------------------
+# --- geometry, by index ---------------------------------------------------
 
 for f in (:cell_boundary, :cell_corners, :cell_centroid, :cell_area)
-    @eval $f(grid::AbstractGrid, i::Integer) = $f(grid, cellindex(grid, Int(i)))
+    @eval $f(grid::AbstractGrid, i::Integer) = $f(grid, cell_id(grid, Int(i)))
 end
-cell_geometry(grid::AbstractGrid, i::Integer) = cell_polygon(grid, cellindex(grid, Int(i)))
-cell_geometry(grid::AbstractGrid, c::AbstractCellIndex) = cell_polygon(grid, c)
+cell_geometry(grid::AbstractGrid, i::Integer) = cell_geometry(grid, cell_id(grid, Int(i)))
 
-# GridInterface's extent is the pruning cap, which this package calls `cell_cap`.
-GridInterface.cell_extent(grid::AbstractGrid, i::Integer) =
-    Fallbacks.cell_cap(grid, cellindex(grid, Int(i)))
-GridInterface.cell_extent(grid::AbstractGrid, c::AbstractCellIndex) = Fallbacks.cell_cap(grid, c)
-
-# --- location, by position ---------------------------------------------------
-
-# GridInterface's `cellat` answers a position: through the system's own
-# location where it has one, otherwise through GridInterface's tree walk.
-function GridInterface.cellat(grid::AbstractGrid, p)
-    m = GOCore.best_manifold(grid)
-    q = GridInterface.check_point(m, p)
-    location_is_analytic(grid) || return GridInterface.fallback_cellat(m, grid, q)
-    c = cellat(grid, q)
-    c === nothing && return nothing
-    return localindex(grid, c)
-end
+cell_extent(grid::AbstractGrid, i::Integer) = cell_extent(grid, cell_id(grid, Int(i)))
 
 # --- regions of a complete level ---------------------------------------------
 
 # A complete level has no outside and no border, and its interior is every
-# position: GridInterface's answers for a grid with no parent, given here so the
+# index: GridInterface's answers for a grid with no parent, given here so the
 # whole-grid forms are the same values a wrapper of the grid gives (the lazy
 # region iterators are for subsets, where there is something to walk).
 halo(grid::HierarchicalLevelGrid; connectivity::Connectivity=Vertex(), cells::Bool=false) =
-    cells ? cellindextype(system(grid))[] : Int[]
+    cells ? first(cellidtypes(system(grid)))[] : Int[]
 border(grid::HierarchicalLevelGrid; connectivity::Connectivity=Vertex(), cells::Bool=false) =
-    cells ? cellindextype(system(grid))[] : Int[]
+    cells ? first(cellidtypes(system(grid)))[] : Int[]
 interior(grid::HierarchicalLevelGrid; connectivity::Connectivity=Vertex(), cells::Bool=false) =
-    cells ? (cellindex(grid, i) for i in 1:ncells(grid)) : Base.OneTo(ncells(grid))
+    cells ? (cell_id(grid, i) for i in 1:ncells(grid)) : Base.OneTo(ncells(grid))
 
 # The authalic wrapper is the same complete level under a latitude warp.
 halo(grid::AuthalicGrid; kw...) = halo(grid.grid; kw...)
@@ -114,8 +112,8 @@ interior(grid::AuthalicGrid; kw...) = interior(grid.grid; kw...)
 
 # --- rooted chunks: this package's O(border) subtree engines --------------------
 
-# GridInterface's primitive `halo(parent, positions, k)` / `border(parent, positions)`
-# on a level grid: when `positions` is the descendant range of one cell (a
+# GridInterface's primitive `halo(parent, cells, k)` / `border(parent, cells)`
+# on a level grid: when `cells` is the descendant range of one cell (a
 # rooted chunk, which is what `chunks(grid)` hands out), the subtree engine
 # answers in O(border) instead of the generic O(|set|) neighbour merge. Any other
 # set, radius or connectivity falls through to the generic method. (Not
@@ -124,7 +122,7 @@ interior(grid::AuthalicGrid; kw...) = interior(grid.grid; kw...)
 function _rooted_subtree(lg::HierarchicalLevelGrid, r::AbstractUnitRange{<:Integer})
     sys = system(lg)
     (isempty(r) || !has_sorted_subtrees(sys) || sys isa CopernicusDEMSystem) && return nothing
-    c = cellindex(lg, Int(first(r)))
+    c = cell_id(lg, Int(first(r)))
     for l in levels(sys)
         l > lg.level && break
         a = ancestor(sys, c, l)
@@ -134,16 +132,16 @@ function _rooted_subtree(lg::HierarchicalLevelGrid, r::AbstractUnitRange{<:Integ
 end
 const _GENERIC_HALO = Tuple{Any,AbstractVector{<:Integer},Integer}
 const _GENERIC_BORDER = Tuple{Any,AbstractVector{<:Integer}}
-function halo(lg::HierarchicalLevelGrid, positions::AbstractUnitRange{<:Integer}, k::Integer=1;
+function halo(lg::HierarchicalLevelGrid, cells::AbstractUnitRange{<:Integer}, k::Integer=1;
         connectivity::Connectivity=Vertex())
-    pg = k == 1 && connectivity isa Vertex ? _rooted_subtree(lg, positions) : nothing
-    pg === nothing && return invoke(halo, _GENERIC_HALO, lg, positions, k; connectivity)
+    pg = k == 1 && connectivity isa Vertex ? _rooted_subtree(lg, cells) : nothing
+    pg === nothing && return invoke(halo, _GENERIC_HALO, lg, cells, k; connectivity)
     return sort!(collect(Int, halo(pg)))
 end
-function border(lg::HierarchicalLevelGrid, positions::AbstractUnitRange{<:Integer};
+function border(lg::HierarchicalLevelGrid, cells::AbstractUnitRange{<:Integer};
         connectivity::Connectivity=Vertex())
-    pg = connectivity isa Vertex ? _rooted_subtree(lg, positions) : nothing
-    pg === nothing && return invoke(border, _GENERIC_BORDER, lg, positions; connectivity)
+    pg = connectivity isa Vertex ? _rooted_subtree(lg, cells) : nothing
+    pg === nothing && return invoke(border, _GENERIC_BORDER, lg, cells; connectivity)
     return sort!(collect(Int, border(pg)))
 end
 
@@ -192,141 +190,28 @@ _chunk_level(sys::AbstractHierarchicalGridSystem, l::Int) =
 function chunks(grid::AbstractGrid)
     sys = system(grid)
     (sys === nothing || !has_sorted_subtrees(sys) || level(grid) === nothing) && return nothing
-    return GridInterface.hierarchy_chunks(grid, _chunk_level(sys, Int(level(grid))))
+    return Hierarchy.hierarchy_chunks(grid, _chunk_level(sys, Int(level(grid))))
 end
+
+# GridInterface's verbs on the hierarchy: a grid here (or a generic subset of
+# one) chunks by level as `chunks(grid, l)`, and a generic subset of one is
+# covered through the hierarchy (its root cell, or the common ancestor of its
+# members) rather than by the union of its members' extents.
+chunks(grid::AbstractGrid, l::Integer) = Hierarchy.hierarchy_chunks(grid, l)
+chunks(s::GridInterface.Subset{<:AbstractGrid}, l::Integer) = Hierarchy.hierarchy_chunks(s, l)
+GridInterface.subset_extent(::AbstractGrid, s::GridInterface.Subset) = Hierarchy.hierarchy_extent(s)
 
 # --- queries ------------------------------------------------------------------
 
 # GridInterface's four predicates are this package's DE-9IM ones, answered as
-# ascending positions.
+# ascending indices.
 _dgg_predicate(p::GridInterface.Intersects) = DE9IM.Intersects(p.region)
 _dgg_predicate(p::GridInterface.Within) = DE9IM.Within(p.region)
 _dgg_predicate(p::GridInterface.Contains) = DE9IM.Contains(p.region)
-_dgg_predicate(p::GridInterface.CentroidIn) = CentroidCovered(p.region)
+_dgg_predicate(p::GridInterface.CentroidIn) = p
 
 function query(grid::AbstractGrid, pred::GridInterface.QueryPredicate)
+    pred isa GridInterface.CentroidIn && Engine._checked_region(pred)
     ncells(grid) == 0 && return Int[]
     return Engine._query_indices(grid, _dgg_predicate(pred), Engine._query_target(pred.region))
 end
-
-# --- MultiOrderCellSet as a multi-level grid ---------------------------------
-#
-# A coverage result is a grid of typed ids drawn from several levels of one
-# system: GridInterface's `MultiLevelSet` shape (parent system, no
-# `globalindex`). On a sorted system the set already holds the ascending
-# reference-level keys that shape stores, so GridInterface's own set is an O(1)
-# view sharing the vectors, and location and the trees are its. On A5 (no
-# sorted subtrees) the set answers identity itself and the trees are the
-# generic ones.
-
-GridInterface.isgrid(::MultiOrderCellSet) = true
-ncells(set::MultiOrderCellSet) = length(set.cells)
-cellindex(set::MultiOrderCellSet, i::Integer) = set.cells[i]
-cellindextypes(::MultiOrderCellSet{S,ID}) where {S,ID} = (ID,)
-gridrelation(::MultiOrderCellSet) = GridInterface.ParentSystem()
-localindex(::MultiOrderCellSet, ::Integer) = nothing
-
-_sorted_layout(set::MultiOrderCellSet) = has_sorted_subtrees(set.system)
-_refgrid(set::MultiOrderCellSet) = levelgrid(set.system, set.reference_level)
-
-"""
-    _multilevel_view(set::MultiOrderCellSet) -> GridInterface.MultiLevelSet
-
-GridInterface's multi-level set over the same cells, in the same order, sharing
-the vectors; sorted systems only. The set's keys are already the first
-reference-level descendant of each member, ascending, which is that layout.
-"""
-function _multilevel_view(set::MultiOrderCellSet{S,ID}) where {S,ID}
-    _sorted_layout(set) || throw(ArgumentError(
-        "$(typeof(set.system)) has no sorted subtrees, so no multi-level view"))
-    return GridInterface.MultiLevelSet{S,ID}(set.system, set.cells, set.keys, Int[],
-        set.reference_level, true)
-end
-
-# Membership: on a sorted system one descendant range and a binary search in
-# the keys; otherwise a scan.
-function localindex(set::MultiOrderCellSet, c::AbstractCellIndex)
-    c isa eltype(set.cells) || return nothing
-    if _sorted_layout(set)
-        level(c) <= set.reference_level || return nothing
-        k = first(descendant_range(set.system, c, set.reference_level))
-        i = searchsortedfirst(set.keys, k)
-        (i <= length(set.cells) && @inbounds(set.cells[i]) == c) || return nothing
-        return i
-    end
-    i = findfirst(==(c), set.cells)
-    return i === nothing ? nothing : Int(i)
-end
-
-# The member whose subtree holds reference-level position `p`, or nothing.
-@inline function _member_at_reference(set::MultiOrderCellSet, p::Int)
-    i = searchsortedlast(set.keys, p)
-    i >= 1 || return nothing
-    r = descendant_range(set.system, @inbounds(set.cells[i]), set.reference_level)
-    return p <= last(r) ? i : nothing
-end
-
-GOCore.best_manifold(set::MultiOrderCellSet) = GOCore.best_manifold(_refgrid(set))
-cellshape(set::MultiOrderCellSet) = cellshape(_refgrid(set))
-edgekind(set::MultiOrderCellSet) = edgekind(_refgrid(set))
-tessellation(set::MultiOrderCellSet) =
-    has_congruent_refinement(set.system) ? Tessellating() : Overlapping()
-cell_geometry_is_expensive(set::MultiOrderCellSet) = cell_geometry_is_expensive(_refgrid(set))
-location_is_analytic(set::MultiOrderCellSet) =
-    _sorted_layout(set) && location_is_analytic(_refgrid(set))
-neighbors_are_analytic(::MultiOrderCellSet) = false
-# Members of different levels meet at hanging vertices: no dual, no alignment.
-GridInterface.conformity(::MultiOrderCellSet) = GridInterface.NonConforming()
-
-# Geometry reads from the member's own level grid (the typed-id forms the set
-# already answers for `cell_boundary`/`cell_centroid`/`cell_polygon`).
-cell_corners(set::MultiOrderCellSet, c::AbstractCellIndex) =
-    cell_corners(levelgrid(set.system, level(c)), c)
-cell_area(set::MultiOrderCellSet, c::AbstractCellIndex) =
-    cell_area(levelgrid(set.system, level(c)), c)
-cell_geometry(set::MultiOrderCellSet, c::AbstractCellIndex) = cell_polygon(set, c)
-GridInterface.cell_extent(set::MultiOrderCellSet, c::AbstractCellIndex) =
-    Fallbacks.cell_cap(levelgrid(set.system, level(c)), c)
-for f in (:cell_boundary, :cell_corners, :cell_centroid, :cell_area, :cell_geometry)
-    @eval $f(set::MultiOrderCellSet, i::Integer) = $f(set, cellindex(set, Int(i)))
-end
-GridInterface.cell_extent(set::MultiOrderCellSet, i::Integer) =
-    GridInterface.cell_extent(set, cellindex(set, Int(i)))
-function cell_contains(set::MultiOrderCellSet, i::Integer, p)
-    c = cellindex(set, Int(i))
-    g = levelgrid(set.system, level(c))
-    return cell_contains(g, localindex(g, c), p)
-end
-
-# Location through the reference level, then up to the member (the hierarchy's
-# answer, exact under congruent refinement); the tree walk otherwise.
-function GridInterface.cellat(set::MultiOrderCellSet, p)
-    m = GOCore.best_manifold(set)
-    q = GridInterface.check_point(m, p)
-    if location_is_analytic(set)
-        pos = GridInterface.cellat(_refgrid(set), q)
-        pos === nothing && return nothing
-        return _member_at_reference(set, pos)
-    end
-    return GridInterface.fallback_cellat(m, set, q)
-end
-
-# Trees and chunks: GridInterface's own over the view, which emits set positions.
-treeify(set::MultiOrderCellSet, n::Integer) = _sorted_layout(set) ?
-    treeify(_multilevel_view(set), n) : invoke(treeify, Tuple{Any,Integer}, set, n)
-treeify(set::MultiOrderCellSet, hint::GridInterface.LeafHint) =
-    treeify(set, GridInterface.leaf_capacity(set, hint))
-treeify(set::MultiOrderCellSet; leaf_capacity=GridInterface.Balanced()) =
-    treeify(set, leaf_capacity)
-subtree(set::MultiOrderCellSet, cells::AbstractVector{<:Integer}; leaf_capacity=GridInterface.Balanced()) =
-    _sorted_layout(set) ? subtree(_multilevel_view(set), cells; leaf_capacity) :
-    invoke(subtree, Tuple{Any,AbstractVector{<:Integer}}, set, cells; leaf_capacity)
-GridInterface.hierarchy_chunks(set::MultiOrderCellSet, l::Integer) =
-    GridInterface.hierarchy_chunks(_multilevel_view(set), l)
-GridInterface.expand_to_reference(set::MultiOrderCellSet) =
-    GridInterface.expand_to_reference(_multilevel_view(set))
-GridInterface.aggregation_pairs(set::MultiOrderCellSet) =
-    GridInterface.aggregation_pairs(_multilevel_view(set))
-GridInterface.check_antichain(set::MultiOrderCellSet) = _sorted_layout(set) ?
-    GridInterface.check_antichain(_multilevel_view(set)) :
-    GridInterface.check_antichain(GridInterface.MultiLevelSet(set.system, set.cells; check=false))

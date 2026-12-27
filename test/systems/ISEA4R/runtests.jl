@@ -454,8 +454,8 @@ end
             @test p === lower_half_point(ix / nside, iy / nside, d)
         end
     end
-    # Cross-resolution nesting is bit-exact — the reason `node_extent` can be
-    # the cell's own cap. See the `node_extent` section.
+    # Cross-resolution nesting is bit-exact — the reason `descendant_extent` can be
+    # the cell's own cap. See the `descendant_extent` section.
     if 2nside <= 32
         for ix in 0:nside
             @test (2ix) / (2nside) === ix / nside
@@ -525,10 +525,10 @@ end
 # =========================================================================
 
 @testset "0-based Morton ids, 1-based indices" begin
-    @test DGG.cellindextype(SYS) === LevelIndex
-    @test cellindextypes(SYS) == (LevelIndex,)
+    @test first(DGG.cellidtypes(SYS)) === LevelIndex
+    @test cellidtypes(SYS) == (LevelIndex,)
     @test levels(SYS) == 0:29
-    @test maxlevel(SYS) == 29
+    @test last(levels(SYS)) == 29
     @test rootcells(SYS) == [LevelIndex(0, d) for d in 0:9]
     @test maxneighbors(SYS, Vertex()) == 9
     @test maxneighbors(SYS, Edge()) == 4
@@ -540,13 +540,13 @@ end
         @test system(g) === SYS
         @test level(g) == lvl
         @test ncells(g) == 10 * 4^lvl
-        @test cellindex(g, 1) == LevelIndex(lvl, 0)
-        @test cellindex(g, ncells(g)) == LevelIndex(lvl, ncells(g) - 1)
-        @test_throws BoundsError cellindex(g, 0)
-        @test_throws BoundsError cellindex(g, ncells(g) + 1)
+        @test cell_id(g, 1) == LevelIndex(lvl, 0)
+        @test cell_id(g, ncells(g)) == LevelIndex(lvl, ncells(g) - 1)
+        @test_throws BoundsError cell_id(g, 0)
+        @test_throws BoundsError cell_id(g, ncells(g) + 1)
         for p in cell_sample(lvl)
             @test globalindex(g, LevelIndex(lvl, p)) == p + 1
-            @test cellindex(g, p + 1) == LevelIndex(lvl, p)
+            @test cell_id(g, p + 1) == LevelIndex(lvl, p)
         end
         # `globalindex` returns `nothing` on any miss and never throws — an
         # id below the range, above it, or at another level entirely.
@@ -627,9 +627,9 @@ end
             end
             @test sort!([globalindex(g, x) for x in walked]) == collect(r)
             # Backward: every index in the range is a descendant.
-            @test all(i -> ancestor(SYS, cellindex(g, i), lvl) == c, r)
+            @test all(i -> ancestor(SYS, cell_id(g, i), lvl) == c, r)
             # `descendants` agrees with the range and is ascending.
-            @test descendants(SYS, c, lvl + depth) == [cellindex(g, i) for i in r]
+            @test descendants(SYS, c, lvl + depth) == [cell_id(g, i) for i in r]
         end
         @test descendant_range(SYS, LevelIndex(lvl, 0), lvl) == 1:1
     end
@@ -644,7 +644,7 @@ end
 end
 
 # =========================================================================
-# 5. node_extent — the exact subtree cap
+# 5. descendant_extent — the exact subtree cap
 # =========================================================================
 
 @testset "the four-corner cap already bounds the whole cell" begin
@@ -668,7 +668,7 @@ end
     record!("interior overhang past the four-corner cap (rad)", worst)
 end
 
-@testset "node_extent covers the true cell, with margin" begin
+@testset "descendant_extent covers the true cell, with margin" begin
     # The conformance suite samples DESCENDANT VERTICES; this samples the cell's
     # own boundary at 32x the shipped densification, which is the part a
     # vertex-only check can miss on a curved edge.
@@ -676,23 +676,23 @@ end
         worst = -Inf
         for p in cell_sample(lvl, 128)
             c = LevelIndex(lvl, p)
-            cap = node_extent(SYS, c)
+            cap = descendant_extent(SYS, c)
             ix, iy, d = xyd_of(c)
             for q in I4._perimeter_points(ix, iy, d, 1 << lvl, 32 * I4.CAP_EDGE_SEGMENTS)
                 worst = max(worst, sd(cap.point, q) - cap.radius)
             end
         end
         @test worst < 0                                   # strictly inside
-        record!("node_extent slack over the dense perimeter (rad)", worst)
+        record!("descendant_extent slack over the dense perimeter (rad)", worst)
     end
 end
 
-@testset "node_extent covers deep descendants" begin
+@testset "descendant_extent covers deep descendants" begin
     for lvl in 0:2, depth in 1:3
         gd = levelgrid(SYS, lvl + depth)
         for p in cell_sample(lvl, 20)
             c = LevelIndex(lvl, p)
-            cap = node_extent(SYS, c)
+            cap = descendant_extent(SYS, c)
             for q in descendants(SYS, c, lvl + depth), v in cell_boundary(gd, q)
                 @test sd(cap.point, v) <= cap.radius
             end
@@ -700,15 +700,15 @@ end
     end
 end
 
-@testset "node_extent is geodesically convex, and beats the inflated default" begin
+@testset "descendant_extent is geodesically convex, and beats the inflated default" begin
     for lvl in 0:4
         rmax = 0.0
         for p in cell_sample(lvl, 128)
-            cap = node_extent(SYS, LevelIndex(lvl, p))
+            cap = descendant_extent(SYS, LevelIndex(lvl, p))
             rmax = max(rmax, cap.radius)
         end
         @test rmax < pi / 2                    # what makes vertex sampling sound
-        record!("node_extent radius at level $lvl (deg)", rad2deg(rmax))
+        record!("descendant_extent radius at level $lvl (deg)", rad2deg(rmax))
     end
     # `cap_inflation` is never consulted; it keeps its default and the override
     # is tighter than what it would have produced.
@@ -718,7 +718,7 @@ end
         g = levelgrid(SYS, lvl)
         ctr = cell_centroid(g, c)
         inflated = 1.2 * maximum(sd(ctr, v) for v in cell_boundary(g, c))
-        @test node_extent(SYS, c).radius < inflated
+        @test descendant_extent(SYS, c).radius < inflated
     end
 end
 
@@ -1111,8 +1111,8 @@ end
     @test ncells(sub) == 4^3
     @test system(sub) === SYS
     @test level(sub) == 3
-    @test all(i -> localindex(sub, cellindex(sub, i)) == i, 1:ncells(sub))
-    @test Set(cellindex(sub, i) for i in 1:ncells(sub)) ==
+    @test all(i -> localindex(sub, cell_id(sub, i)) == i, 1:ncells(sub))
+    @test Set(cell_id(sub, i) for i in 1:ncells(sub)) ==
           Set(descendants(SYS, LevelIndex(0, 0), 3))
     # A cell of another diamond is simply not in it — `nothing`, not an error.
     @test localindex(sub, LevelIndex(3, 700)) === nothing
@@ -1292,7 +1292,7 @@ end
     for lvl in 0:4
         g = levelgrid(SYS, lvl)
         @test all(0:(ncells(g) - 1)) do p
-            cellat(g, cell_centroid(g, LevelIndex(lvl, p))) == LevelIndex(lvl, p)
+            cellat(g, cell_centroid(g, LevelIndex(lvl, p))) == localindex(g, LevelIndex(lvl, p))
         end
     end
 end
@@ -1306,7 +1306,7 @@ end
             # An interior chart point of the cell lands in the cell.
             for (fx, fy) in ((0.25, 0.25), (0.5, 0.75), (0.75, 0.5), (0.1, 0.9))
                 q = I4.xyd_to_point((ix + fx) / nside, (iy + fy) / nside, d)
-                @test cellat(g, q) == LevelIndex(lvl, p)
+                @test cellat(g, q) == localindex(g, LevelIndex(lvl, p))
             end
         end
     end
@@ -1344,8 +1344,9 @@ end
                        ((ix + 0.5) / nside, iy / nside),         # an edge midpoint
                        (ix / nside, (iy + 0.5) / nside))
             q = I4.xyd_to_point(x, y, d)
-            c = cellat(g, q)
-            @test cellat(g, q) == c                              # deterministic
+            i = cellat(g, q)
+            c = cell_id(g, i)
+            @test cellat(g, q) == i                              # deterministic
             @test globalindex(g, c) !== nothing                 # a real cell
             # Incident: the point is on that cell's own boundary (or inside it).
             @test minimum(sd(q, v) for v in cell_boundary(g, c)) < 1e-9
@@ -1362,8 +1363,9 @@ end
     # and not a chart evaluation of it.
     for v in 0:11
         q = vpoint(v)
-        c = cellat(g, q)
-        @test cellat(g, q) == c                                  # deterministic
+        i = cellat(g, q)
+        c = cell_id(g, i)
+        @test cellat(g, q) == i                                  # deterministic
         @test globalindex(g, c) !== nothing
         @test minimum(sd(q, w) for w in cell_boundary(g, c)) < 1e-9
         # The cell named really is one of the cells at that vertex: its chart
@@ -1381,8 +1383,9 @@ end
     for _ in 1:2000
         v = randn(rng, 3)
         q = GO.UnitSphericalPoint((v ./ sqrt(sum(abs2, v)))...)
-        c = cellat(g, q)
-        @test c isa LevelIndex
+        i = cellat(g, q)
+        @test i isa Int
+        c = cell_id(g, i)
         @test globalindex(g, c) !== nothing
         ix, iy, d = xyd_of(c)
         x, y, dd = I4.point_to_xy(q)

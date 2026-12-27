@@ -31,7 +31,7 @@ Base.show(io::IO, ::A5System) = print(io, "A5System()")
 # Required system interface
 # ===========================================================================
 
-cellindextype(::A5System) = A5Cell
+cellidtypes(::A5System) = (A5Cell,)
 
 levels(::A5System) = 0:MAX_LEVEL
 
@@ -111,14 +111,14 @@ to level-1 quintant fan-out.
     prefer a [`PartialGrid`](@ref DiscreteGlobalGrids.Engine.PartialGrid) for
     deep grids — a complete one is O(cells) in memory and not viable past
     about level 12.
-  - `MultiOrderCellSet` orders by `(level, index)` rather than by curve
+  - `MultiLevelSet` orders by `(level, index)` rather than by curve
     interval, and `level_ranges` on one raises an `ArgumentError`.
   - [`descendants`](@ref) is overridden to avoid level-by-level expansion.
 """
 has_sorted_subtrees(::A5System) = false
 
 # `lonlat_to_cell` is the inverse projection, so location reads the point.
-has_direct_location(::A5System) = true
+GridInterface.location_is_analytic(::A5LevelGrid) = true
 
 """
     cap_inflation(::A5System) -> Float64
@@ -128,7 +128,7 @@ has_direct_location(::A5System) = true
 A5's four Hilbert children cover their parent's area but can extend beyond its
 footprint. The measured descendant-to-cell-cap ratio reaches `1.45363`, with an
 extrapolated bound of `1.47078`; `1.75` preserves the
-[`node_extent`](@ref DGG.node_extent) covering invariant.
+[`descendant_extent`](@ref DGG.descendant_extent) covering invariant.
 """
 cap_inflation(::A5System) = 1.75
 
@@ -170,13 +170,13 @@ function ncells(::A5System, l::Integer)
 end
 
 """
-    cellindex(::A5System, l::Integer, i::Int) -> A5Cell
+    cell_id(::A5System, l::Integer, i::Int) -> A5Cell
 
 The id at index `i` of resolution `l`, computed from its quintant and Hilbert
 state in constant time. The grid must bounds-check `i` before calling this
 method.
 """
-function cellindex(::A5System, lvl::Integer, i::Int)
+function cell_id(::A5System, lvl::Integer, i::Int)
     l = Int(lvl)
     l == 0 && return A5Cell(@inbounds A5Native.res0_cells()[i])
     quintant, S = divrem(Int64(i) - 1, _quintant_span(l))

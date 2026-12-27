@@ -42,7 +42,7 @@ function deep_subtree_failures(sys, root, level, conn)
     lo, hi = first(r), last(r)
     seen = Set{Int}()
     for p in r
-        for m in DGG.neighbors(g, DGG.cellindex(g, p), 1; connectivity = conn)
+        for m in DGG.neighbors(g, DGG.cell_id(g, p), 1; connectivity = conn)
             q = DGG.localindex(g, m)
             (lo <= q <= hi) || push!(seen, q)
         end
@@ -97,7 +97,7 @@ function main(ncases::Int, seed::UInt)
         family = rand(rng, (:A, :A, :B, :C))
         sys = rand(rng, syslist)
         conn = rand(rng, CONNS)
-        ml = DGG.maxlevel(sys)
+        ml = last(DGG.levels(sys))
 
         if family === :A
             rootlevel = rand(rng, 0:3)
@@ -108,7 +108,7 @@ function main(ncases::Int, seed::UInt)
             DGG.ncells(sys, target) > MAXCELLS && continue
             DGG.ncells(sys, rootlevel) > 40_000 && continue
             groot = DGG.levelgrid(sys, rootlevel)
-            root = DGG.cellindex(groot, rand(rng, 1:DGG.ncells(groot)))
+            root = DGG.cell_id(groot, rand(rng, 1:DGG.ncells(groot)))
             f, s = check_subtree_case(sys, root, target, conn, rand(rng, FIELDS))
             append!(fails, f); stats[:A] += 1; halocells += s.nhalo
             s.nhalo > biggest[1] && (biggest = (s.nhalo, describe(sys, root, target, conn)))
@@ -124,7 +124,7 @@ function main(ncases::Int, seed::UInt)
             sub > 120_000 && continue
             groot = DGG.levelgrid(sys, rootlevel)
             DGG.ncells(sys, rootlevel) > 40_000 && continue
-            root = DGG.cellindex(groot, rand(rng, 1:DGG.ncells(groot)))
+            root = DGG.cell_id(groot, rand(rng, 1:DGG.ncells(groot)))
             f, nh, nc = deep_subtree_failures(sys, root, target, conn)
             append!(fails, f); stats[:B] += 1; halocells += nh
             nh > biggest[1] && (biggest = (nh, describe(sys, root, target, conn)))
@@ -152,14 +152,14 @@ function main(ncases::Int, seed::UInt)
     gridctx(fixsys, 5, Vertex()); whole_field(fixsys, 5, Vertex(), :noise, 1)
     groot = DGG.levelgrid(fixsys, 2)
     for p in 1:DGG.ncells(groot)
-        check_subtree_case(fixsys, DGG.cellindex(groot, p), 5, Vertex(), :noise;
+        check_subtree_case(fixsys, DGG.cell_id(groot, p), 5, Vertex(), :noise;
             spike_in_halo = false, control = false)
     end
     GC.gc(); GC.gc()
     h1 = Base.gc_live_bytes()
     reps = 0
     for _ in 1:6, p in 1:DGG.ncells(groot)
-        f, _ = check_subtree_case(fixsys, DGG.cellindex(groot, p), 5, Vertex(), :noise;
+        f, _ = check_subtree_case(fixsys, DGG.cell_id(groot, p), 5, Vertex(), :noise;
             spike_in_halo = false, control = false)
         append!(fails, f); reps += 1
     end
@@ -170,7 +170,7 @@ function main(ncases::Int, seed::UInt)
     println("-"^78)
     println("### allocation stability (same case, 200 repeats)")
     sys = DGG.HEALPixSystem()
-    root = DGG.cellindex(DGG.levelgrid(sys, 2), 7)
+    root = DGG.cell_id(DGG.levelgrid(sys, 2), 7)
     collect(DGG.halo(DGG.subtree(sys, root, 8)))      # warm
     a1 = @allocated collect(DGG.halo(DGG.subtree(sys, root, 8)))
     for _ in 1:200; collect(DGG.halo(DGG.subtree(sys, root, 8))); end

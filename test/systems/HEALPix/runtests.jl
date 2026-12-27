@@ -36,7 +36,7 @@ using Random
 
 using DiscreteGlobalGrids
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: cell_polygon
+using DiscreteGlobalGrids: cell_geometry
 const HP = DiscreteGlobalGrids.HEALPix
 
 include("../../conformance_helpers.jl")
@@ -163,7 +163,7 @@ DEGENERATE_POINTS = [
                 p = US.UnitSphereFromGeographic()((lon, lat))
                 expected = Healpix.vec2pixNest(res, p[1], p[2], p[3]) - 1
                 @test HP.point_to_nested(p, level) == expected
-                @test cellat(grid, p) == LevelIndex(level, expected)
+                @test cellat(grid, p) == localindex(grid, LevelIndex(level, expected))
             end
         end
     end
@@ -182,16 +182,17 @@ end
         grid = levelgrid(SYS, level)
         for (lon, lat) in DEGENERATE_POINTS
             p = US.UnitSphereFromGeographic()((lon, lat))
-            c = cellat(grid, p)
-            @test c isa LevelIndex
+            i = cellat(grid, p)
+            @test i isa Int                               # an index of the grid
+            c = cell_id(grid, i)
             @test DGG.level(c) == level
-            @test cellat(grid, p) == c                    # deterministic
+            @test cellat(grid, p) == i                    # deterministic
             @test globalindex(grid, c) !== nothing       # a real cell of the grid
             # The point lies inside the selected cell's extent, and that cell's
             # center round-trips through `cellat`.
-            cap = node_extent(SYS, c)
+            cap = descendant_extent(SYS, c)
             @test US.spherical_distance(cap.point, p) <= cap.radius
-            @test cellat(grid, cell_centroid(grid, c)) == c
+            @test cellat(grid, cell_centroid(grid, c)) == i
         end
     end
 end
@@ -210,7 +211,7 @@ end
             lon = 360 * rand(rng) - 180
             lat = asind(2 * rand(rng) - 1)
             expected = Healpix.ang2pixNest(res, deg2rad(90 - lat), deg2rad(mod(lon, 360))) - 1
-            @test cellat(grid, lon, lat) == LevelIndex(level, expected)
+            @test cellat(grid, lon, lat) == localindex(grid, LevelIndex(level, expected))
         end
     end
 end
@@ -312,37 +313,37 @@ end
     for level in (0, 1, 4)
         grid = levelgrid(SYS, level)
         @test ncells(grid) == 12 * 4^level
-        @test cellindex(grid, 1) == LevelIndex(level, 0)          # index 1 -> id 0
-        @test cellindex(grid, ncells(grid)) == LevelIndex(level, 12 * 4^level - 1)
-        @test rawid(cellindex(grid, 1)) == 0
+        @test cell_id(grid, 1) == LevelIndex(level, 0)          # index 1 -> id 0
+        @test cell_id(grid, ncells(grid)) == LevelIndex(level, 12 * 4^level - 1)
+        @test rawid(cell_id(grid, 1)) == 0
         for i in (1, 7, ncells(grid))
-            @test globalindex(grid, cellindex(grid, i)) == i
+            @test globalindex(grid, cell_id(grid, i)) == i
         end
         # A cell from another level is simply not in this grid.
         @test globalindex(grid, LevelIndex(level + 1, 0)) === nothing
         # An id no pixel has is not in it either.
         @test globalindex(grid, LevelIndex(level, 12 * 4^level)) === nothing
         @test globalindex(grid, LevelIndex(level, -1)) === nothing
-        @test_throws BoundsError cellindex(grid, 0)
-        @test_throws BoundsError cellindex(grid, ncells(grid) + 1)
+        @test_throws BoundsError cell_id(grid, 0)
+        @test_throws BoundsError cell_id(grid, ncells(grid) + 1)
     end
 end
 
-@testset "ring reindex round-trip" begin
-    @test cellindextype(SYS) === LevelIndex
-    @test cellindextypes(SYS) == (LevelIndex, HP.HEALPixRingIndex)
+@testset "ring convertid round-trip" begin
+    @test first(cellidtypes(SYS)) === LevelIndex
+    @test cellidtypes(SYS) == (LevelIndex, HP.HEALPixRingIndex)
     for level in 0:5
         nside = 1 << level
         res = Healpix.Resolution(nside)
         grid = levelgrid(SYS, level)
         for p in pixel_sample(level, 32)
             c = LevelIndex(level, p)
-            r = reindex(HP.HEALPixRingIndex, SYS, c)
+            r = convertid(HP.HEALPixRingIndex, SYS, c)
             @test DGG.level(r) == level
             # 1-BASED on the ring side: equal to Healpix.jl's own ring number.
             @test rawid(r) == Healpix.nest2ring(res, p + 1)
-            @test reindex(LevelIndex, SYS, r) == c
-            @test reindex(LevelIndex, SYS, c) === c
+            @test convertid(LevelIndex, SYS, r) == c
+            @test convertid(LevelIndex, SYS, c) === c
             # A ring-named cell still finds its index in the nested grid.
             @test globalindex(grid, r) == globalindex(grid, c)
         end
@@ -366,7 +367,7 @@ end
     @test length(rootcells(SYS)) == 12
     @test issorted(rootcells(SYS))
     @test levels(SYS) == 0:29
-    @test maxlevel(SYS) == 29
+    @test last(levels(SYS)) == 29
     @test has_sorted_subtrees(SYS)
     @test maxneighbors(SYS) == 8
     @test maxneighbors(SYS, Vertex()) == 8
@@ -413,7 +414,7 @@ end
             ds = descendants(SYS, c, target)
             @test issorted(ds)
             @test ds == [LevelIndex(target, i - 1) for i in r]
-            @test all(x -> ancestor(SYS, cellindex(grid, x), level) == c, r)
+            @test all(x -> ancestor(SYS, cell_id(grid, x), level) == c, r)
         end
         # Sibling ranges tile the parent's, in order.
         if level < 3
@@ -451,8 +452,8 @@ end
         excess = -Inf
         for p in ids
             ix, iy, f = HP.nested_to_xyf(p, nside)
-            cap = node_extent(SYS, LevelIndex(level, p))
-            @test cap == DGG.Fallbacks.cell_cap(levelgrid(SYS, level), LevelIndex(level, p))
+            cap = descendant_extent(SYS, LevelIndex(level, p))
+            @test cap == DGG.cell_extent(levelgrid(SYS, level), LevelIndex(level, p))
             max_radius = max(max_radius, cap.radius)
             centre = HP.pixel_center(ix, iy, f, nside)
             corners = HP.pixel_corners(ix, iy, f, nside)
@@ -481,23 +482,23 @@ end
     @test max_radius <= π / 2                 # geodesically convex, as the harness asserts
 end
 
-@testset "node_extent covers deep descendants" begin
+@testset "descendant_extent covers deep descendants" begin
     # The covering law stated directly: descendants many levels down, boundary
     # points in the ANCESTOR's extent. The conformance suite does this on a
     # sample; here it is exhaustive over a whole subtree.
     for (level, p, depth) in ((0, 0, 5), (0, 4, 5), (0, 11, 5), (2, 37, 4), (3, 500, 3))
         c = LevelIndex(level, p)
-        cap = node_extent(SYS, c)
+        cap = descendant_extent(SYS, c)
         target = level + depth
         grid = levelgrid(SYS, target)
         worst = -Inf
         for pos in descendant_range(SYS, c, target)
-            d = cellindex(grid, pos)
+            d = cell_id(grid, pos)
             for q in cell_boundary(grid, d)
                 worst = max(worst, US.spherical_distance(cap.point, q) - cap.radius)
             end
             # a descendant's own extent is contained in its ancestor's, too
-            dcap = node_extent(SYS, d)
+            dcap = descendant_extent(SYS, d)
             @test US.spherical_distance(cap.point, dcap.point) + dcap.radius <=
                   cap.radius + 1e-12
         end
@@ -707,7 +708,7 @@ end
     # rule (the compass cycle from the SW neighbour), not from Healpix.jl,
     # whose `neighbours` has its own ordering.
     grid = levelgrid(SYS, 3)
-    c = cellindex(grid, 100)
+    c = cell_id(grid, 100)
     @test rawid(c) == 99
     @test [rawid(x) for x in neighbors(grid, c, 1)] ==
           [98, 96, 97, 100, 102, 108, 105, 104]
@@ -788,7 +789,7 @@ end
             inside = Set(descendant_range(SYS, c, target))
             brute = LevelIndex[]
             for pos in inside
-                d = cellindex(grid, pos)
+                d = cell_id(grid, pos)
                 any(n -> !(globalindex(grid, n) in inside),
                     neighbors(grid, d, 1)) && push!(brute, d)
             end
@@ -796,7 +797,7 @@ end
             # and the same answer under Edge() connectivity
             brute_e = LevelIndex[]
             for pos in inside
-                d = cellindex(grid, pos)
+                d = cell_id(grid, pos)
                 any(n -> !(globalindex(grid, n) in inside),
                     neighbors(grid, d, 1; connectivity = Edge())) && push!(brute_e, d)
             end
@@ -821,8 +822,8 @@ end
         end
         # Exact in closed form; the running sum carries O(ncells * eps) of
         # accumulation error, which is why the tolerance is not 0.
-        @test ncells(grid) * cell_area(grid, cellindex(grid, 1)) ≈ 4π rtol = 1e-15
-        total = sum(cell_area(grid, cellindex(grid, i)) for i in 1:ncells(grid))
+        @test ncells(grid) * cell_area(grid, cell_id(grid, 1)) ≈ 4π rtol = 1e-15
+        total = sum(cell_area(grid, cell_id(grid, i)) for i in 1:ncells(grid))
         @test total ≈ 4π rtol = 1e-10
     end
 end
@@ -838,7 +839,7 @@ end
         exact = 4π / (12 * 4^level)
         worst = 0.0
         for p in pixel_sample(level, 64)
-            poly = cell_polygon(grid, LevelIndex(level, p))
+            poly = cell_geometry(grid, LevelIndex(level, p))
             a = GO.area(GO.Spherical(radius = 1.0), poly)
             @test a > 0                       # counter-clockwise from outside
             worst = max(worst, abs(a - exact) / exact)
@@ -853,7 +854,7 @@ end
     for level in (1, 2, 3)
         grid = levelgrid(SYS, level)
         total = sum(GO.area(GO.Spherical(radius = 1.0),
-                            cell_polygon(grid, cellindex(grid, i)))
+                            cell_geometry(grid, cell_id(grid, i)))
                     for i in 1:ncells(grid))
         @test isapprox(total, 4π; rtol = 3e-3)
     end
@@ -864,7 +865,7 @@ end
         grid = levelgrid(SYS, level)
         for p in pixel_sample(level, 256)
             c = LevelIndex(level, p)
-            @test cellat(grid, cell_centroid(grid, c)) == c
+            @test cellat(grid, cell_centroid(grid, c)) == localindex(grid, c)
         end
     end
 end

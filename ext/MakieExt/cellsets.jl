@@ -5,18 +5,18 @@
 # grid implementations supplied by downstream packages.
 function Makie.convert_arguments(P::Makie.PointBased, grid::DGG.AbstractGrid)
     Makie.convert_arguments(P,
-        GO.transform(GO.GeographicFromUnitSphere(), DGG.getcell(grid)))
+        GO.transform(GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid))))
 end
 
 function Makie.convert_arguments(P::Type{<:Makie.Poly}, grid::DGG.AbstractGrid)
     Makie.convert_arguments(P,
-        GO.transform(GO.GeographicFromUnitSphere(), DGG.getcell(grid)))
+        GO.transform(GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid))))
 end
 
 # ## Multi-order queries and results
 
 # A coverage is the query specification, so plotting it means plotting its
-# target.  The selected DGGS cells belong to the `MultiOrderCellSet` returned
+# target.  The selected DGGS cells belong to the `MultiLevelSet` returned
 # after a system and a resolution or budget have been supplied.
 function Makie.convert_arguments(P::Makie.PointBased, coverage::DGG.MultiOrderCoverage)
     Makie.convert_arguments(P, parent(coverage))
@@ -26,12 +26,12 @@ function Makie.convert_arguments(P::Type{<:Makie.Poly}, coverage::DGG.MultiOrder
     Makie.convert_arguments(P, parent(coverage))
 end
 
-function Makie.convert_arguments(P::Makie.PointBased, set::DGG.MultiOrderCellSet)
-    Makie.convert_arguments(P, GO.transform(GO.GeographicFromUnitSphere(), DGG.cell_polygons(set)))
+function Makie.convert_arguments(P::Makie.PointBased, set::DGG.MultiLevelSet)
+    Makie.convert_arguments(P, GO.transform(GO.GeographicFromUnitSphere(), [DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)]))
 end
 
-function Makie.convert_arguments(P::Type{<:Makie.Poly}, set::DGG.MultiOrderCellSet)
-    Makie.convert_arguments(P, GO.transform(GO.GeographicFromUnitSphere(), DGG.cell_polygons(set)))
+function Makie.convert_arguments(P::Type{<:Makie.Poly}, set::DGG.MultiLevelSet)
+    Makie.convert_arguments(P, GO.transform(GO.GeographicFromUnitSphere(), [DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)]))
 end
 
 # ## Cell collections

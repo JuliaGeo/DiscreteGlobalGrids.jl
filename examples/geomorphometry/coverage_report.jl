@@ -38,9 +38,9 @@ function main()
             groot = DGG.levelgrid(sys, rootlevel)
             for depth in 0:3
                 target = rootlevel + depth
-                (target > DGG.maxlevel(sys) || DGG.ncells(sys, target) > MAXCELLS) && continue
+                (target > last(DGG.levels(sys)) || DGG.ncells(sys, target) > MAXCELLS) && continue
                 for conn in (Vertex(), Edge()), p in 1:DGG.ncells(groot)
-                    root = DGG.cellindex(groot, p)
+                    root = DGG.cell_id(groot, p)
                     n += 1
                     for t in classify_root(sys, root, target, conn)
                         counts[t] = get(counts, t, 0) + 1

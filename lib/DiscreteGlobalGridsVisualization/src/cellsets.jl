@@ -12,9 +12,9 @@
 A set of DGGS cells to draw: the ids in `cells`, whose geometry is read as
 `DiscreteGlobalGrids.cell_boundary(source, cell)`.
 
-`source` may be a system, a grid or a `MultiOrderCellSet` — anything that
+`source` may be a system, a grid or a `MultiLevelSet` — anything that
 implements `cell_boundary`.  Cells need not share a level when `source` does not
-require it, which is what lets a `MultiOrderCellSet` be drawn as it is stored.
+require it, which is what lets a `MultiLevelSet` be drawn as it is stored.
 
 Build one with [`cellset`](@ref) rather than by hand.
 """
@@ -48,10 +48,10 @@ Base.hash(cs::CellSet, h::UInt) = hash(cs.cells, hash(cs.source, hash(:CellSet, 
 """
     GridCells(grid)
 
-The cells of `grid` as a lazy vector, `cellindex(grid, i)` at index `i`.
+The cells of `grid` as a lazy vector, `cell_id(grid, i)` at index `i`.
 
 Every grid can be enumerated this way, including ones outside a hierarchy that
-have no `CellVector`. An empty standalone grid uses `AbstractCellIndex` as its
+have no `CellVector`. An empty standalone grid uses `AbstractCellID` as its
 element type.
 """
 struct GridCells{G, ID} <: AbstractVector{ID}
@@ -61,21 +61,21 @@ end
 function GridCells(grid)
     sys = DGG.system(grid)
     ID = if sys !== nothing
-        DGG.cellindextype(sys)
+        first(DGG.cellidtypes(sys))
     elseif DGG.ncells(grid) == 0
-        DGG.AbstractCellIndex
+        DGG.AbstractCellID
     else
-        typeof(DGG.cellindex(grid, 1))
+        typeof(DGG.cell_id(grid, 1))
     end
     return GridCells{typeof(grid), ID}(grid)
 end
 
 Base.size(gc::GridCells) = (DGG.ncells(gc.grid),)
-Base.@propagate_inbounds Base.getindex(gc::GridCells, i::Int) = DGG.cellindex(gc.grid, i)
+Base.@propagate_inbounds Base.getindex(gc::GridCells, i::Int) = DGG.cell_id(gc.grid, i)
 
 # The grid is the whole of it, so two of them agree or not in one comparison
 # rather than in `ncells` of them.  Without this the `AbstractVector` fallback
-# walks every cell of both, which at a whole level is millions of `cellindex`
+# walks every cell of both, which at a whole level is millions of `cell_id`
 # calls to answer a question the grid already answers.
 Base.:(==)(a::GridCells, b::GridCells) = a.grid == b.grid
 Base.hash(gc::GridCells, h::UInt) = hash(gc.grid, hash(:GridCells, h))
@@ -88,7 +88,7 @@ Read `x` as a set of cells to draw.
 
 Accepts a `CellSet`, an `AbstractGrid`, any `AbstractCellVector` or
 `AbstractCellLookup` — so a cube axis read from a store as readily as one built
-in memory — a `MultiOrderCellSet` or `MultiOrderCoverage`, one of the subtree
+in memory — a `MultiLevelSet` or `MultiOrderCoverage`, one of the subtree
 iterators, or a system together with a vector of ids.  Supporting a new
 container is a method here.
 """
@@ -96,7 +96,7 @@ function cellset end
 
 cellset(cs::CellSet) = cs
 cellset(grid::DGG.AbstractGrid) = CellSet(grid, GridCells(grid))
-cellset(set::DGG.MultiOrderCellSet) = CellSet(set, set.cells)
+cellset(set::DGG.MultiLevelSet) = CellSet(set, set.cells)
 cellset(coverage::DGG.MultiOrderCoverage) = cellset(parent(coverage))
 
 # A cell vector knows its system and its level but is not itself a geometry
@@ -165,7 +165,7 @@ Accepts a `CellRegion`, an `AbstractGrid` — `PartialGrid` included — or any
 `AbstractCellVector` or `AbstractCellLookup`.
 
 The rest of what [`cellset`](@ref) takes has no adjacency to read: a
-`MultiOrderCellSet` spans several levels, so there is no one level to measure it
+`MultiLevelSet` spans several levels, so there is no one level to measure it
 on, and a bare vector of ids names no set for a neighbour to be inside or
 outside of.
 """
@@ -201,4 +201,4 @@ What it leaves out is the two-argument form, `cellset(system, ids)`, where the
 cells are named by a pair rather than by one object.
 """
 const CellContainer = Union{CellSet, CellRegion, DGG.AbstractGrid, DGG.AbstractCellVector,
-    DGG.AbstractCellLookup, DGG.MultiOrderCellSet, DGG.MultiOrderCoverage, SubtreeIterator}
+    DGG.AbstractCellLookup, DGG.MultiLevelSet, DGG.MultiOrderCoverage, SubtreeIterator}

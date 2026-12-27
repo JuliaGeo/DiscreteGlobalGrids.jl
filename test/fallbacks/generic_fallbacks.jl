@@ -25,7 +25,7 @@ module GenericFallbackCertification
 using Test
 using DiscreteGlobalGrids
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: AbstractHierarchicalGridSystem, AbstractCellIndex, Connectivity
+using DiscreteGlobalGrids: AbstractHierarchicalGridSystem, AbstractCellID, Connectivity
 import GridInterface
 include("../conformance_helpers.jl")
 using .ConformanceHelpers: conformance_grid, conformance_system
@@ -38,19 +38,20 @@ end
 # uses, so both implementor styles forward identically.
 _inner(w::GenericFallbackSystem, l::Integer) = DGG.levelgrid(w.system, Int(l))
 
-DGG.cellindextype(w::GenericFallbackSystem) = DGG.cellindextype(w.system)
+# The canonical scheme only: the wrapper wires no conversions.
+DGG.cellidtypes(w::GenericFallbackSystem) = (first(DGG.cellidtypes(w.system)),)
 DGG.levels(w::GenericFallbackSystem) = DGG.levels(w.system)
 DGG.rootcells(w::GenericFallbackSystem) = DGG.rootcells(w.system)
-Base.parent(w::GenericFallbackSystem, c::AbstractCellIndex) = Base.parent(w.system, c)
-DGG.children(w::GenericFallbackSystem, c::AbstractCellIndex) = DGG.children(w.system, c)
+Base.parent(w::GenericFallbackSystem, c::AbstractCellID) = Base.parent(w.system, c)
+DGG.children(w::GenericFallbackSystem, c::AbstractCellID) = DGG.children(w.system, c)
 
-DGG.node_extent(w::GenericFallbackSystem, c::AbstractCellIndex) =
-    DGG.node_extent(w.system, c)
+DGG.descendant_extent(w::GenericFallbackSystem, c::AbstractCellID) =
+    DGG.descendant_extent(w.system, c)
 DGG.cap_inflation(w::GenericFallbackSystem) = DGG.cap_inflation(w.system)
 DGG.has_sorted_subtrees(w::GenericFallbackSystem) = DGG.has_sorted_subtrees(w.system)
 DGG.has_congruent_refinement(w::GenericFallbackSystem) =
     DGG.has_congruent_refinement(w.system)
-DGG.descendant_range(w::GenericFallbackSystem, c::AbstractCellIndex, l::Integer) =
+DGG.descendant_range(w::GenericFallbackSystem, c::AbstractCellID, l::Integer) =
     DGG.descendant_range(w.system, c, l)
 DGG.maxneighbors(w::GenericFallbackSystem, conn::Connectivity) =
     DGG.maxneighbors(w.system, conn)
@@ -64,12 +65,12 @@ GridInterface.edgekind(g::_WrappedLevel) = GridInterface.edgekind(_inner(DGG.sys
 GridInterface.tessellation(g::_WrappedLevel) = GridInterface.tessellation(_inner(DGG.system(g), DGG.level(g)))
 
 DGG.ncells(w::GenericFallbackSystem, l::Integer) = DGG.ncells(_inner(w, l))
-DGG.cellindex(w::GenericFallbackSystem, l::Integer, i::Int) = DGG.cellindex(_inner(w, l), i)
-DGG.globalindex(w::GenericFallbackSystem, c::AbstractCellIndex) =
+DGG.cell_id(w::GenericFallbackSystem, l::Integer, i::Int) = DGG.cell_id(_inner(w, l), i)
+DGG.globalindex(w::GenericFallbackSystem, c::AbstractCellID) =
     DGG.globalindex(_inner(w, DGG.level(c)), c)
-DGG.cell_boundary(w::GenericFallbackSystem, c::AbstractCellIndex) =
+DGG.cell_boundary(w::GenericFallbackSystem, c::AbstractCellID) =
     DGG.cell_boundary(_inner(w, DGG.level(c)), c)
-DGG.cell_centroid(w::GenericFallbackSystem, c::AbstractCellIndex) =
+DGG.cell_centroid(w::GenericFallbackSystem, c::AbstractCellID) =
     DGG.cell_centroid(_inner(w, DGG.level(c)), c)
 
 Base.show(io::IO, w::GenericFallbackSystem) =
@@ -80,15 +81,15 @@ Base.show(io::IO, w::GenericFallbackSystem) =
 function certify(sys; levels=(1, 2, 3))
     wrapped = GenericFallbackSystem(sys)
     grid = DGG.levelgrid(wrapped, first(levels))
-    probe = DGG.cellindex(grid, 1)
+    probe = DGG.cell_id(grid, 1)
     @testset "generic fallbacks: $(nameof(typeof(sys)))" begin
         # The wrapper reaches no specialization: every answer below is the
         # interface-wide one, while the contract the fallbacks consume is still
         # the system's.
         @test DGG.cell_boundary(grid, probe) ==
               DGG.cell_boundary(DGG.levelgrid(sys, first(levels)), probe)
-        @test DGG.node_extent(wrapped, probe) == DGG.node_extent(sys, probe)
-        @test !DGG.has_direct_location(wrapped)
+        @test DGG.descendant_extent(wrapped, probe) == DGG.descendant_extent(sys, probe)
+        @test !DGG.location_is_analytic(grid)
         # The fallbacks' known costs: the extent of a cell is the cap of its
         # boundary (allocating), and the area of a cell is its straight-edged
         # polygon, whose chords differ between a parent and its children, so an

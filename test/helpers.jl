@@ -48,7 +48,7 @@ isquadface(sys) = basesystem(sys) isa DGG.AbstractQuadFaceGridSystem
 function ishexwalk(sys)
     b = basesystem(sys)
     return hasmethod(DGG.hex_child_direction,
-                     Tuple{typeof(b),DGG.cellindextype(b)})
+                     Tuple{typeof(b),first(DGG.cellidtypes(b))})
 end
 
 "`sys` names a subtree as a contiguous ascending id range."

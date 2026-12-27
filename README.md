@@ -52,7 +52,8 @@ sys = DGG.HEALPixSystem()
 grid = DGG.levelgrid(sys, 4)
 DGG.ncells(grid)                         # 3072
 
-cell = DGG.cellat(grid, 8.5, 47.4)        # longitude, latitude in degrees
+i = DGG.cellat(grid, 8.5, 47.4)           # index of the cell at longitude, latitude in degrees
+cell = DGG.cell_id(grid, i)              # its typed id
 DGG.cell_area(grid, cell)                # area in steradians
 DGG.neighbors(grid, cell)                # adjacent cell ids
 DGG.ring(grid, cell, 2)                  # cells exactly two neighbor steps away
@@ -102,8 +103,8 @@ lazy execution, and weight caching.
 | API | Purpose |
 | --- | --- |
 | `levelgrid(sys, level)` | Select a complete grid at one resolution. |
-| `cellat(grid, lon, lat)` | Find the cell containing a location in degrees. |
-| `cell_polygon(grid, cell)`, `cell_area(grid, cell)` | Read a cell's geometry or area. |
+| `cellat(grid, lon, lat)` | Find the index of the cell containing a location in degrees; `cell_id(grid, i)` names it. |
+| `cell_geometry(grid, cell)`, `cell_area(grid, cell)` | Read a cell's geometry or area. |
 | `neighbors(grid, cell)`, `ring(grid, cell, k)` | Find adjacent cells or cells at distance `k`. |
 | `query(grid, Intersects(geometry))` | Select cells that intersect a region. |
 | `regrid(data; to, method, ...)`, `plan_regrid(data; to, ...)` | Regrid data or prepare reusable weights. |
@@ -121,7 +122,7 @@ neighborhood operations. Hierarchical systems also provide parent and child
 relationships to accelerate searches and represent regions compactly.
 
 A typed cell id identifies a cell and records its level. An integer index is
-its position in a particular collection. `CellVector` represents cell collections,
+its slot in a particular collection. `CellVector` represents cell collections,
 including regions stored as compressed index ranges. `CellLookup` connects
 these collections to dimensional arrays through the `Cells` dimension.
 
@@ -134,7 +135,9 @@ Longitude/latitude entry points use degrees. For geodetic data, follow the
 The [tutorials](https://juliageo.org/DiscreteGlobalGrids.jl/dev/) cover regional statistics, neighborhood
 operations, regridding, and Zarr storage. Store I/O requires `using Zarr`.
 To add a grid, follow [Writing a grid system](https://juliageo.org/DiscreteGlobalGrids.jl/dev/extending/) and run
-GridInterface's conformance tests (`GridInterfaceConformance.test_grid` and `test_system`) on it.
+GridInterface's conformance tests (`GridInterfaceConformance.test_grid`) and this package's
+hierarchy laws (`test_system` from
+[DiscreteGlobalGridsConformanceTesting](lib/DiscreteGlobalGridsConformanceTesting/README.md)) on it.
 
 ## License and attribution
 

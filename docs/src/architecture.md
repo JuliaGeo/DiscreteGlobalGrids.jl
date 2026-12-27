@@ -24,19 +24,19 @@ grid supplies four methods and gets tree building, point location, adjacency, an
 from generic fallbacks. A grid that *is* backed by a system keeps those fallbacks as a
 floor and overrides whatever it can do faster.
 
-A grid must implement exactly four things: `ncells`, `cellindex`, `cell_boundary`, and
+A grid must implement exactly four things: `ncells`, `cell_id`, `cell_boundary`, and
 `cell_centroid`. Everything else in the grid interface has a working default. A system must
-implement `cellindextype`, `levels`, `rootcells`, `parent`, `children`, and five level-grid
+implement `cellidtypes`, `levels`, `rootcells`, `parent`, `children`, and five level-grid
 primitives described below.
 
 ## Level grids
 
 No shipped system defines a grid type of its own. [`levelgrid`](@ref) returns a
 `HierarchicalLevelGrid`, which holds nothing but the system and the level, and forwards the
-four grid primitives to five system-level ones: `ncells(sys, l)`, `cellindex(sys, l, i)`,
+four grid primitives to five system-level ones: `ncells(sys, l)`, `cell_id(sys, l, i)`,
 `globalindex(sys, c)`, `cell_boundary(sys, c)`, and `cell_centroid(sys, c)`.
 
-The additional `globalindex` method gives a complete level an efficient id-to-position
+The additional `globalindex` method gives a complete level an efficient id-to-index
 operation. Its generic grid version scans the cells, which is suitable for small or exotic
 grids; hierarchical systems usually provide a faster implementation.
 
@@ -52,11 +52,11 @@ can be expensive.
 
 So there are two ways to name a cell, and both are always available. A bare `Int` is
 always an **index** in `1:ncells(grid)` — a local index into that collection's own
-storage. An `AbstractCellIndex` is a typed identity that records its
+storage. An `AbstractCellID` is a typed identity that records its
 own level. There is no wrapper type for indices — the two are separated by method
 signature alone.
 
-A cell index must be an immutable isbits struct with a total `Base.isless` giving canonical
+A cell id must be an immutable isbits struct with a total `Base.isless` giving canonical
 order, plus `level` and `rawid`. Equality and hashing come from Julia's structural equality
 on isbits values, so immutability is part of the contract.
 
@@ -64,7 +64,7 @@ The single gate between the two worlds is internal: a cell of the wrong level, o
 scheme the system does not claim, resolves to `nothing` rather than throwing. That is what
 lets `globalindex` be asked safely about any cell from anywhere.
 
-`reindex` converts a cell between alternate schemes of one system. Only HEALPix has more
+`convertid` converts a cell between alternate schemes of one system. Only HEALPix has more
 than one — nested and ring — so every other system gets identity-or-throw.
 
 ## The quad-face family
@@ -156,7 +156,7 @@ indices, and it is a region, so the four verbs accept it.
 
 ## Mixed-level sets
 
-`MultiOrderCellSet` holds cells at different levels — the result of an adaptive query that
+`MultiLevelSet` holds cells at different levels — the result of an adaptive query that
 stopped refining where a coarse cell already sufficed.
 
 It needs its own type for two reasons. There is no single index space across levels, so
@@ -228,7 +228,7 @@ and what it will cost before anything is read.
 `foreachchunk` runs it, handing the callback a `ChunkCube`: the chunk's cells *and its halo*,
 in memory, as an ordinary cube over a `CellLookup`. Every verb in the package then works on
 it unmodified. The owned cells are contiguous within it, because every halo cell is outside
-the chunk's own run, so `localindices` is a range and `globalindices` says where those results
+the chunk's own run, so `localindices` is a range and `ownedindices` says where those results
 belong in the full axis.
 
 Because the halo holds every axis neighbour of every owned cell, a stencil reaching no
@@ -242,20 +242,20 @@ whole cube.
 ## Trees
 
 Every tree here is a `GeometryOps.SpatialTreeInterface` tree whose leaves emit grid
-positions, and GridInterface's tree verbs read it as it is. This package supplies the tree
+indices, and GridInterface's tree verbs read it as it is. This package supplies the tree
 and three node properties; the verbs are GridInterface's.
 
 | verb | what this package supplies |
 |---|---|
 | `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf: a `HierarchicalGridCursor` over the system's hierarchy for a level grid or a `PartialGrid`, an `IndexTree` over cell caps for a grid without a system |
 | `leaf_capacity(grid, hint)` | the leaf size an intent asks for: `ForSweeps` is 49 cells, two IGeo7 refinements above the leaf level; `ForQueries` is the one-cell tree `treeify(grid)` builds |
-| `subtree(grid, cells)` | nothing: GridInterface restricts `treeify(grid, n)` through its `MaskedCursor`, which keeps a child only while `position_span` says it may hold a member, and starts at the deepest node that alone may hold one |
+| `subtree(grid, cells)` | nothing: GridInterface restricts `treeify(grid, n)` through its `MaskedCursor`, which keeps a child only while `index_span` says it may hold a member, and starts at the deepest node that alone may hold one |
 
 A hierarchy cursor costs O(1) to build. A node is one cell, its children are the cell's
-`children`, and its extent is the system's `node_extent` cap, computed when a traversal
+`children`, and its extent is the system's `descendant_extent` cap, computed when a traversal
 reaches it. Two properties of its nodes let generic code use it well:
 
-- `GridInterface.position_span(node)` bounds the grid positions beneath a node, so a
+- `GridInterface.index_span(node)` bounds the grid indices beneath a node, so a
   restriction prunes by index arithmetic and reads no geometry. A sorted-subtree window
   answers its index range; a materialised selection, its two ends; a raster tile
   rectangle, a `LatticeBlock`; a Copernicus DEM tile rectangle, a `TileRows` bound whose
@@ -302,9 +302,10 @@ singleton tag: `Conservative`, `NearestCell` or `BarycentricPoint`; `Weighted` o
 ## Conformance testing
 
 The grid verbs are GridInterface's, so the executable form of these contracts is
-GridInterface's conformance package, `GridInterfaceConformance`, whose `test_grid` and
-`test_system` assert the laws a grid and a system must satisfy: index round-trips, boundary
-rings that are closed implicitly and wound counter-clockwise seen from outside, centroids
+GridInterface's conformance package, `GridInterfaceConformance`, whose `test_grid` asserts
+the laws of a grid, together with this repository's `DiscreteGlobalGridsConformanceTesting` (under `lib/`), whose
+`test_system` adds the laws of a hierarchical system. Between them they check index
+round-trips, boundary rings that are closed implicitly and wound counter-clockwise seen from outside, centroids
 strictly inside their own cells, neighbour symmetry, ring and disc consistency, the subset
 and tree laws, and the covering law — that a descendant's boundary lies inside every
 ancestor's node extent, at every depth.

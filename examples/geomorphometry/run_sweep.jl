@@ -47,10 +47,10 @@ function main()
         for rootlevel in 0:1
             DGG.ncells(sys, rootlevel) > 200 && continue
             groot = DGG.levelgrid(sys, rootlevel)
-            roots = [DGG.cellindex(groot, p) for p in 1:DGG.ncells(groot)]
+            roots = [DGG.cell_id(groot, p) for p in 1:DGG.ncells(groot)]
             for depth in 0:3
                 target = rootlevel + depth
-                target > DGG.maxlevel(sys) && continue
+                target > last(DGG.levels(sys)) && continue
                 DGG.ncells(sys, target) > MAXCELLS && continue
                 for conn in (Vertex(), Edge()), field in FIELDS
                     for root in roots
@@ -87,7 +87,7 @@ function main()
         k = gridctx(sys, level, conn)
         groot = DGG.levelgrid(sys, 1)
         for p in 1:min(DGG.ncells(groot), 24)
-            root = DGG.cellindex(groot, p)
+            root = DGG.cell_id(groot, p)
             r = chunk_range(sys, root, level)
             members = collect(r)
             # Complete subtree without a stored root.
@@ -101,7 +101,7 @@ function main()
             end
             # Two disjoint subtrees with separate halo components.
             if p + 1 <= DGG.ncells(groot)
-                r2 = chunk_range(sys, DGG.cellindex(groot, p + 1), level)
+                r2 = chunk_range(sys, DGG.cell_id(groot, p + 1), level)
                 append!(allfails, check_subset_case(sys, level, conn,
                     vcat(collect(r), collect(r2));
                     label = "two adjacent subtrees")); nsubset += 1
@@ -119,8 +119,8 @@ function main()
     println("PART 4  laziness: prefix cost must not scale with halo size")
     println("="^78)
     for sys in DGG.systems(), conn in (Vertex(), Edge())
-        root = DGG.cellindex(DGG.levelgrid(sys, 0), 1)
-        deep = min(DGG.maxlevel(sys), 9)
+        root = DGG.cell_id(DGG.levelgrid(sys, 0), 1)
+        deep = min(last(DGG.levels(sys)), 9)
         f, s = laziness_failures(sys, root, 2, deep, conn)
         append!(allfails, f)
         @printf("  %-16s %-6s  L2: %6d cells %6d B ctor %6d B prefix | L%-2d: %8d cells %6d B ctor %6d B prefix\n",
@@ -133,9 +133,9 @@ function main()
     println("PART 5  argument validation")
     println("="^78)
     for sys in DGG.systems()
-        root = DGG.cellindex(DGG.levelgrid(sys, 2), 1)
+        root = DGG.cell_id(DGG.levelgrid(sys, 2), 1)
         for (what, l) in (("level below the cell", 1),
-                          ("level above maxlevel", DGG.maxlevel(sys) + 1))
+                          ("level above maxlevel", last(DGG.levels(sys)) + 1))
             try
                 DGG.halo(DGG.subtree(sys, root, l))
                 push!(allfails, Failure(:no_error,

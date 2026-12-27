@@ -179,33 +179,18 @@ function _fold_turn(d)
     return d
 end
 
-"""
-    cell_polygon(grid, c) -> GI.Polygon
-
-See the interface docstring. One `LinearRing`, explicitly closed, unit-sphere
-`(x, y, z)` coordinates. The ring carries whatever [`closed_ring`](@ref) gives
-it, so a system with an inline boundary gets an `isbits` polygon.
-"""
-cell_polygon(grid::AbstractGrid, c::AbstractCellIndex) =
+# One `LinearRing`, explicitly closed, unit-sphere `(x, y, z)` coordinates (the
+# contract is in the interface docstring). The ring carries whatever
+# `closed_ring` gives it, so a system with an inline boundary gets an `isbits`
+# polygon.
+cell_geometry(grid::AbstractGrid, c::AbstractCellID) =
     GI.Polygon(_ring_list(GI.LinearRing(closed_ring(cell_boundary(grid, c)))))
 
 # `[ring]` would wrap a ring that is itself inline in a one-element heap vector.
 _ring_list(ring::T) where {T} = Helpers.SmallList{1,T}(1, (ring,))
 
-"""
-    getcell(grid, i) -> GI.Polygon
-
-this package's `getcell`: local index -> unit-sphere polygon.
-Implemented once, here, as `cell_polygon(grid, cellindex(grid, i))`; grid
-authors never write it.
-"""
-getcell(grid::AbstractGrid, i::Int) = cell_polygon(grid, cellindex(grid, i))
-
-cell_corners(grid::AbstractGrid, c::AbstractCellIndex) = cell_boundary(grid, c)
-cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) = cell_boundary(sys, c)
-
-# The lazy all-cells form is part of the surface every grid gets.
-getcell(grid::AbstractGrid) = (getcell(grid, i) for i in 1:ncells(grid))
+cell_corners(grid::AbstractGrid, c::AbstractCellID) = cell_boundary(grid, c)
+cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) = cell_boundary(sys, c)
 
 """
     cell_area(grid, c) -> Float64
@@ -213,21 +198,19 @@ getcell(grid::AbstractGrid) = (getcell(grid, i) for i in 1:ncells(grid))
 Return the cell's spherical area in steradians, computed on the exact ring with
 a unit-radius spherical manifold.
 """
-cell_area(grid::AbstractGrid, c::AbstractCellIndex) =
-    Float64(GO.area(GO.Spherical(; radius=1.0), cell_polygon(grid, c)))
+cell_area(grid::AbstractGrid, c::AbstractCellID) =
+    Float64(GO.area(GO.Spherical(; radius=1.0), cell_geometry(grid, c)))
 
 # ===========================================================================
 # Longitude/latitude extent
 # ===========================================================================
 
-"""
-    cell_extent(grid, c) -> Extents.Extent{(:X, :Y)}
-
-Return a conservative lon/lat bounding box in degrees. It includes
-great-circle latitude extrema and expands longitude to `(-180, 180)` for
-antimeridian crossings or enclosed poles.
-"""
-function cell_extent(grid::AbstractGrid, c::AbstractCellIndex)
+# A conservative lon/lat bounding box of cell `c`, in degrees: great-circle
+# latitude extrema included, longitude expanded to `(-180, 180)` for antimeridian
+# crossings or enclosed poles. Not GridInterface's `cell_extent` (a
+# `SphericalCap`, `caps.jl`): `GeoInterface.extent` of a unit-sphere polygon is a
+# Cartesian box, so a lon/lat box with the arc bulges needs this walk.
+function _lonlat_extent(grid::AbstractGrid, c::AbstractCellID)
     points, n = open_ring(cell_boundary(grid, c))
     n == 0 && throw(ArgumentError("cell $c has an empty boundary"))
 
@@ -295,16 +278,16 @@ end
 # ===========================================================================
 
 """
-    node_extent(sys, c) -> SphericalCap
+    descendant_extent(sys, c) -> SphericalCap
 
 Return the cell cap inflated by [`cap_inflation(sys)`](@ref cap_inflation).
 This `O(1)` fallback is sound when descendant overhang stays within that factor,
 where overhang is measured on descendant *boundary geometry* against the cell's
 cap. Descendant caps are separate bounds and are not covered by the result — see
-the covering law in [`node_extent`](@ref).
+the covering law in [`descendant_extent`](@ref).
 """
-node_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) =
-    inflate_cap(cell_cap(levelgrid(sys, level(c)), c), cap_inflation(sys))
+descendant_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
+    inflate_cap(cell_extent(levelgrid(sys, level(c)), c), cap_inflation(sys))
 
 # ===========================================================================
 # Manifold

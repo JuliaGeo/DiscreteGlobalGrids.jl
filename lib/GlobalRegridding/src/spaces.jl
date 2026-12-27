@@ -12,7 +12,7 @@
 # over every cell. Nothing is held by the grid: every answer is derived when it
 # is asked for, and a chunk's extent is `grid_extent` of the chunk, cheap by
 # contract. The chunk list itself need not be (a subset of a level grid searches
-# its positions once per chunk to build it), so each helper takes it as `ch`,
+# its indices once per chunk to build it), so each helper takes it as `ch`,
 # resolved once by the caller that loops or keeps it: a [`ChunkedPlan`](@ref)
 # resolves its two spaces' lists at construction.
 
@@ -21,12 +21,12 @@ _chunks(grid) = GridInterface.chunks(grid)
 _nchunks(grid, ch = _chunks(grid)) = ch === nothing ? 1 : length(ch)
 
 function _ownedindices(grid, chunk::Integer, ch = _chunks(grid))
-    ch === nothing || return _asrange(GridInterface.parentpositions(ch[Int(chunk)]))
+    ch === nothing || return _asrange(GridInterface.parentindices(ch[Int(chunk)]))
     Int(chunk) == 1 || throw(BoundsError(grid, Int(chunk)))
     return 1:Int(ncells(grid))
 end
 
-# A subset's positions are strictly ascending, so a contiguous one is its range:
+# A subset's indices are strictly ascending, so a contiguous one is its range:
 # a full-width tile then takes the arithmetic index map, not a lookup.
 _asrange(pos::AbstractUnitRange) = pos
 function _asrange(pos::AbstractVector{<:Integer})
@@ -60,12 +60,12 @@ function _chunkat(grid, p::US.UnitSphericalPoint)
     return _chunkat(grid, Int(i))
 end
 
-# The chunk whose positions are exactly `inds`, or `nothing`.
+# The chunk whose indices are exactly `inds`, or `nothing`.
 function _ownchunk(grid, inds::AbstractUnitRange{<:Integer}, ch = _chunks(grid))
     (ch === nothing || isempty(inds)) && return nothing
     chunk = ch[GridInterface.chunkat(ch, Int(first(inds)))]
-    owned = GridInterface.parentpositions(chunk)
-    # Strictly ascending positions with the range's ends and length are the range.
+    owned = GridInterface.parentindices(chunk)
+    # Strictly ascending indices with the range's ends and length are the range.
     return (length(owned) == length(inds) && Int(first(owned)) == Int(first(inds)) &&
             Int(last(owned)) == Int(last(inds))) ? chunk : nothing
 end
@@ -101,10 +101,10 @@ _iswholespace(grid, inds::AbstractUnitRange{<:Integer}) =
     first(inds) == 1 && length(inds) == Int(ncells(grid))
 _iswholespace(grid, inds) = false
 
-# A tree over `inds` whose leaves emit the grid's positions, with the leaf size
+# A tree over `inds` whose leaves emit the grid's indices, with the leaf size
 # of the caller's intent: `ForSweeps` (the default) for the dual-tree searches,
 # `ForQueries` for point location. The whole grid is its tree; a chunk's own
-# positions take the chunk, so a typed chunk (a raster or structured tile, a
+# indices take the chunk, so a typed chunk (a raster or structured tile, a
 # multi-level set's window) builds its own tree in O(1); any other index set is
 # the grid's `subtree`: its own tree restricted and rooted at the deepest node
 # holding the set, or an R-tree over the set for a grid with no tree of its own.
@@ -132,8 +132,8 @@ _subtree(grid, inds; leaf_capacity = GridInterface.ForSweeps()) =
 
 Return the rectangular array ranges that storage can read for `chunk` in one
 operation, in spatial-dimension order. Flattening that block must enumerate
-the chunk's positions (`parentpositions(chunks(grid)[chunk])`) in the same
-order. The default reads the chunk's positions and refuses a chunk that is not
+the chunk's indices (`parentindices(chunks(grid)[chunk])`) in the same
+order. The default reads the chunk's indices and refuses a chunk that is not
 a rectangle of the array lattice; a grid whose chunks are rectangles it can
 name directly, as [`RasterGrid`](@ref) does, specializes this function.
 """

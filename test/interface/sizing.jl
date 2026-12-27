@@ -89,14 +89,14 @@ boxlevel(φ) = argmin(l -> abs(log(4pi / (12 * 4^l)) - log((pi / 180)^2 * cosd(�
     @test levelfor(HP, grid; over = EQUATOR) == 6
     # A regrid-side spelling of the same cells — the raster's grid, or the
     # grid chunked at another level — agrees with the raster and grid spellings.
-    for space in (GR.RasterGrid(r), GridInterface.mockchunks(grid, GridInterface.LevelChunks(0)))
+    for space in (GR.RasterGrid(r), GridInterface.mockchunks(grid, DGG.Hierarchy.LevelChunks(0)))
         @test levelfor(HP, space; over = ARCTIC) == 7
         @test levelfor(HP, space; over = EQUATOR) == 6
     end
     @test cellsize(r; over = ARCTIC) < cellsize(r; over = EQUATOR)
     @test cellsize(GR.RasterGrid(r); over = ARCTIC) == cellsize(r; over = ARCTIC)
     # A chunked wrapper reads the grid it wraps, with an area of interest and without.
-    chunked = GridInterface.mockchunks(grid, GridInterface.LevelChunks(0))
+    chunked = GridInterface.mockchunks(grid, DGG.Hierarchy.LevelChunks(0))
     @test cellsize(chunked; over = ARCTIC) == cellsize(grid; over = ARCTIC)
     @test cellsize(chunked) == cellsize(grid)
 end
@@ -129,10 +129,10 @@ end
 @testset "AOI sizing samples the subset's stored cells" begin
     world = Extents.Extent(X = (-180.0, 180.0), Y = (-90.0, 90.0))
     grid = levelgrid(HP, 10)
-    sub = PartialGrid(HP, 10, [cellindex(grid, 1)])
+    sub = PartialGrid(HP, 10, [cell_id(grid, 1)])
     @test length(query(sub, Intersects(world))) == 1
     @test cellsize(sub; over = world) == cellsize(sub)
-    @test cellsize(GridInterface.mockchunks(sub, GridInterface.LevelChunks(0)); over = world) ==
+    @test cellsize(GridInterface.mockchunks(sub, DGG.Hierarchy.LevelChunks(0)); over = world) ==
           cellsize(sub)
     @test levelfor(HP, sub; over = world) == 10
 

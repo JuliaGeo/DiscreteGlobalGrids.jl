@@ -24,8 +24,8 @@ rowband(rows) = rows == NROWS ? DGG.subtree(SYS, TILE, 1) :
 
 # Densify the footprint and pad it by one pixel for bowed geodesic edges.
 function footprint(chunk)
-    w1, e1, s1, n1 = CD.cell_box(SYS, DGG.cellindex(chunk, 1))
-    w2, e2, s2, n2 = CD.cell_box(SYS, DGG.cellindex(chunk, DGG.ncells(chunk)))
+    w1, e1, s1, n1 = CD.cell_box(SYS, DGG.cell_id(chunk, 1))
+    w2, e2, s2, n2 = CD.cell_box(SYS, DGG.cell_id(chunk, DGG.ncells(chunk)))
     w, e, s, n = min(w1, w2), max(e1, e2), min(s1, s2), max(n1, n2)
     w, e = w - (e - w) / NCOLS, e + (e - w) / NCOLS
     s, n = s - 1 / NROWS, n + 1 / NROWS
@@ -39,7 +39,7 @@ end
 # Destination level with closest mean cell area on a log scale.
 matched(dstsys, chunk) = argmin(
     l -> abs(log(4π / DGG.ncells(dstsys, l) /
-                 DGG.cell_area(DGG.levelgrid(SYS, 1), DGG.cellindex(chunk, 1)))),
+                 DGG.cell_area(DGG.levelgrid(SYS, 1), DGG.cell_id(chunk, 1)))),
     DGG.levels(dstsys))
 
 const TREES = ("generic `HierarchicalGridCursor`" => g -> DGG.HierarchicalGridCursor(g),

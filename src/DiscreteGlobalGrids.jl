@@ -4,7 +4,7 @@
 Discrete global grid systems for the Julia geo ecosystem.
 
 [`AbstractGrid`](@ref) represents a finite global or regional cell collection.
-Implementations provide [`ncells`](@ref), [`cellindex`](@ref),
+Implementations provide [`ncells`](@ref), [`cell_id`](@ref),
 [`cell_boundary`](@ref), and [`cell_centroid`](@ref); generic methods provide
 geometry, lookup, topology, trees, and queries.
 
@@ -17,7 +17,7 @@ A system needs no grid type of its own. [`levelgrid`](@ref) defaults to
 base grid interface to the five level-grid primitives a system writes instead.
 
 A bare `Int` is a local index in `1:ncells(grid)`. An
-[`AbstractCellIndex`](@ref) is a typed cell identity that records its level.
+[`AbstractCellID`](@ref) is a typed cell identity that records its level.
 
 A **region** is a subset of one complete level — [`PartialGrid`](@ref), any
 [`AbstractCellVector`](@ref) or [`AbstractCellLookup`](@ref), so a cube axis read
@@ -32,7 +32,7 @@ middle; [`border`](@ref) and [`interior`](@ref) split what is inside;
 and `O(depth)` in memory; `adjacency` is the cached, threaded product, and the
 one that keeps its halo ([`haloindices`](@ref)).
 [`member_neighbors`](@ref) asks the adjacency question across the levels of a
-[`MultiOrderCellSet`](@ref), which has no `halo` because it has no single level
+[`MultiLevelSet`](@ref), which has no `halo` because it has no single level
 to answer at.
 
 Internal geometry uses `UnitSphericalPoint` — `GeometryOps`', re-exported here
@@ -51,23 +51,30 @@ explicitly named wrappers convert longitude and latitude at API boundaries.
   - `src/systems/`: grid-system implementations.
   - `src/core/`: the authalic manifold pair.
   - [`Helpers`](@ref): shared allocation-free primitives.
+  - [`Hierarchy`](@ref DiscreteGlobalGrids.Hierarchy): the generic hierarchy
+    layer — the system protocol, the hierarchy cursor, chunks by level and
+    multi-level sets — written against GridInterface's single-level grid
+    contract alone, and knowing no system of this package.
   - `GridInterfaceConformance` (in `GridInterface.jl/lib/`): the test-only
-    package whose `test_grid` / `test_system` suites make these contracts
-    executable; a new grid or system is expected to pass them.
+    package whose `test_grid` suite makes the grid contract executable; the
+    hierarchy laws on top of it (`check_system`) are in
+    `DiscreteGlobalGridsConformanceTesting` (in this repository's `lib/`). A new grid or system is expected to pass
+    them.
 
 [`query`](@ref) uses DE9IM.jl predicate types with spherical semantics defined
-here. The grid verbs — `ncells`, `cellindex`, `cell_boundary`, `neighbors`,
-`treeify`, `query`, the hierarchy family — are `GridInterface`'s functions,
-extended here and re-exported; `getcell` is this package's own.
+here. The grid verbs — `ncells`, `cell_id`, `cell_boundary`, `cell_geometry`,
+`neighbors`, `treeify`, `query` — are `GridInterface`'s functions, and the
+hierarchy verbs — `levels`, `levelgrid`, `children`, `system`, `level`, … —
+are [`Hierarchy`](@ref DiscreteGlobalGrids.Hierarchy)'s, extended here and re-exported.
 
 [`regrid`](@ref), [`regrid!`](@ref) and [`plan_regrid`](@ref) are
 `GlobalRegridding`'s own, keywords and all, and a grid of this package is a
 regridding source or destination as it is: that package reads it through the
 GridInterface verbs — `cell_geometry`, `cellat`, `neighbors`, `treeify`,
-`chunks` — and `mockchunks(grid, LevelChunks(l))` names another chunk level.
+`chunks` — and `mockchunks(grid, Hierarchy.LevelChunks(l))` names another chunk level.
 `src/regrid_targets.jl` adds the target resolution that lets a
 [`CellVector`](@ref), a [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup), a
-[`MultiOrderCellSet`](@ref), or a bare system spell a destination, and the
+[`MultiLevelSet`](@ref), or a bare system spell a destination, and the
 `destinationdims` hook that labels a result with a `Cells` axis; both are
 extended under `GlobalRegridding`'s own name rather than imported.
 """
@@ -88,21 +95,27 @@ import GeometryOps.SpatialTreeInterface: split_weight, subtree_indices
 # GridInterface: it imports them, attaches its methods to them, and re-exports
 # them below, so `using DiscreteGlobalGrids` reads exactly as before while a
 # consumer written against GridInterface sees DGG's grids without an adapter.
-# Everything with no GridInterface counterpart (`rawid`, `getcell`, `one_ring`,
-# `region`, `adjacency`, the raster hooks, the engines) is still declared here,
-# and so are the two verbs whose GridInterface namesake takes the same
-# arguments and answers something else: `cell_extent` (a lon/lat `Extent` here,
-# a `SphericalCap` there) and `cellat` (a typed id here, a position there).
-# `src/fallbacks/gridinterface.jl` gives GridInterface's two their methods.
+# Everything with no GridInterface counterpart (`rawid`, `one_ring`,
+# `region`, `adjacency`, the raster hooks, the engines) is still declared here.
 import GridInterface
-import GridInterface: ncells, cellindex, cell_boundary, cell_corners, cell_centroid,
-    cell_area, level, reindex, cellindextypes, localindex, globalindex,
-    neighbors, ring, halo, border, interior, treeify, query, system,
-    levels, levelgrid, rootcells, children, node_extent, ancestor, subtree,
-    descendant_range, has_sorted_subtrees, has_congruent_refinement,
-    maxneighbors, maxring, winding, chunks, chunkat, cellsize, grow,
-    AbstractCellIndex, Connectivity, Vertex, Edge,
+import GridInterface: ncells, cell_id, cell_boundary, cell_corners, cell_centroid, cell_geometry,
+    cell_area, cell_extent, convertid, cellidtypes, localindex, globalindex,
+    neighbors, ring, halo, border, interior, treeify, query, subtree,
+    maxneighbors, maxring, winding, chunks, chunkat, cellsize, grow, location_is_analytic, cellat,
+    AbstractCellID, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered
+
+# The hierarchy contract: GridInterface is a contract for single-level grids,
+# and the hierarchy on top of it lives here, as one self-contained module that
+# depends on GridInterface alone (no system of this package is named inside
+# it). Its verbs are imported, extended and re-exported exactly like
+# GridInterface's; this package's `AbstractHierarchicalGridSystem` subtypes its
+# supertype (`interface/types.jl` says why it is not that type itself).
+include("Hierarchy.jl")
+using .Hierarchy: MultiLevelSet, iscontained, coarsest_contained
+import .Hierarchy: level, system,
+    levels, levelgrid, rootcells, children, descendant_extent, ancestor,
+    descendant_range, has_sorted_subtrees, has_congruent_refinement
 # `neighbors` and `ring` use variable-length, fixed-capacity containers bounded
 # by `maxneighbors`.
 import SmallCollections
@@ -118,11 +131,7 @@ using DE9IM: DE9IMPredicate,
 # `GlobalRegridding` owns the regridding verbs and has no dependency on this
 # package: it reads the grids here through GridInterface's verbs, and the few
 # hooks `src/regrid_targets.jl` and `CopernicusDEM/point.jl` fill in are
-# extended qualified, so those names stay out of this namespace. This
-# package's own `cellat(grid, p)` answers a typed id where
-# `GridInterface.cellat(grid, p)` answers a position — the same signature with
-# a different answer, so the two cannot be one function, and the GridInterface
-# form is a method on `GridInterface.cellat` (`src/gridinterface.jl`).
+# extended qualified, so those names stay out of this namespace.
 import GlobalRegridding: regrid, regrid!, plan_regrid
 # The method and policy names ride along re-exported: they appear in the verbs'
 # keyword arguments, so a session that can call `regrid` can also spell
@@ -142,7 +151,7 @@ include("interface/grid.jl")
 include("interface/system.jl")
 
 # Declared here rather than beside its method because both modules included
-# below import it; the method expands a `MultiOrderCellSet` to a level
+# below import it; the method expands a `MultiLevelSet` to a level
 # (`src/engine/multiorder.jl`).
 function cellindices end
 
@@ -156,15 +165,14 @@ using .Fallbacks: HierarchicalLevelGrid, AuthalicGrid, AuthalicSystem,
 
 using .Engine: PartialGrid,
     HierarchicalGridCursor, TiledRasterCursor, node_cell,
-    MultiOrderCoverage, MultiOrderCellSet, level_ranges,
-    iscontained, coarsest_contained, cell_polygons,
+    MultiOrderCoverage, level_ranges,
     CellVector, cellset, covering, covering_indices, predicate_indices,
-    CentroidCovered, QueryPredicate,
+    CentroidIn, QueryPredicate,
     grow, expand, compact, member_neighbors,
     SubtreeHaloIterator, SubsetHaloIterator, HaloIndexIterator, RegionSide,
     halo_indices, sizehint,
     AdjacencyTable, halocells, haloindices,
-    SubsetIndexedCell, cellid,
+    SubsetIndexedCell,
     mapneighbors, foreachneighbors, StorageOrder,
     Neighborhood, Disc, Ring,
     NeighborCallbackError,
@@ -241,7 +249,7 @@ include("io/api.jl")
 # the region verbs below it.
 include("chunks.jl")
 
-# This package's grids in GridInterface's spelling: traits, position forms,
+# This package's grids in GridInterface's spelling: traits, index forms,
 # and the two verbs whose meaning differs between the vocabularies.
 include("gridinterface.jl")
 
@@ -259,7 +267,6 @@ Base.include(CopernicusDEM, joinpath(@__DIR__, "systems", "CopernicusDEM", "poin
 
 # After it: a target resolution may be spelled as a raster or any grid.
 include("sizing.jl")
-include("deprecated.jl")
 
 # Package-owned raster verbs: keyword destinations cannot dispatch Rasters verbs.
 include("raster/common.jl")
@@ -299,7 +306,7 @@ systems() = (IGeo7System(), H3System(), HEALPixSystem(),
              A5System(), S2System(), ISEA4RSystem())
 
 # --- Type vocabulary -------------------------------------------------------
-export AbstractGrid, AbstractHierarchicalGridSystem, AbstractCellIndex
+export AbstractGrid, AbstractHierarchicalGridSystem, AbstractCellID
 export AbstractQuadFaceGridSystem
 # The region contract and its cube face: what code meaning "a set of cells at
 # one level" dispatches on, whichever backing produced it.
@@ -312,11 +319,10 @@ export Winding, CounterClockwise, Clockwise, CustomOrder, Unordered
 export UnitSphericalPoint
 
 # --- Base grid interface ---------------------------------------------------
-export ncells, cellindex, cell_boundary, cell_corners, cell_centroid, cell_polygon
+export ncells, cell_id, cell_boundary, cell_corners, cell_centroid, cell_geometry
 export localindex, globalindex
-# `cellposition` stays exported for the deprecation shim in `deprecated.jl`.
-export cellposition, rawid, reindex, cellindextypes
-export cell_area, cell_extent, getcell
+export rawid, convertid, cellidtypes
+export cell_area, cell_extent
 export cellat, neighbors, ring, neighborcount
 export treeify, query
 export system, level
@@ -327,12 +333,14 @@ export cellsize, levelfor
 # --- Hierarchical system interface -----------------------------------------
 # `Base.parent(sys, c)` belongs to this list and is absent from it deliberately:
 # the hierarchy's parent is a method on Base's function, not a name to re-export.
-export cellindextype, levels, maxlevel, levelgrid, rootcells, children
-export node_extent, maxneighbors, maxring, winding, has_sorted_subtrees
-export has_congruent_refinement, has_direct_location
+# The verbs are `Hierarchy`'s; the module itself, with the generic cursor,
+# chunks by level and multi-level sets, is reached by its path.
+public Hierarchy
+export levels, levelgrid, rootcells, children
+export descendant_extent, maxneighbors, maxring, winding, has_sorted_subtrees
+export has_congruent_refinement, location_is_analytic
 export ancestor, descendants, descendant_range
 export subtree
-export cellid
 export mapneighbors, foreachneighbors
 export Disc, Ring
 public Neighborhood
@@ -349,8 +357,6 @@ export region
 export chunkplan, foreachchunk, mapneighbors!
 export MapChunkPlan, MapChunk, ChunkCube
 export chunkcube, localindices, ownedindices, axisindices, chunkhalo, halowidth
-# Deprecated: the old name of `ownedindices`.
-export globalindices
 
 # --- Reachable by name, not exported ---------------------------------------
 # The lazy walk types: an argument of the verbs above, never a name a caller
@@ -377,7 +383,7 @@ public StorageOrder
 public AbstractNeed, Cell, Index, Local, Global, Value, Centroid
 # The vector a `Value` reads when the quantity is computed rather than stored.
 public cellfield
-# A tuning knob for the default `node_extent`, read by no caller that does not
+# A tuning knob for the default `descendant_extent`, read by no caller that does not
 # implement a system.
 public cap_inflation
 # Caught, not called.
@@ -400,14 +406,14 @@ public missingmask!
 export DE9IMPredicate
 export Intersects, Disjoint, Contains, Within, Covers, CoveredBy
 export Touches, Crosses, Overlaps, Equals
-export CentroidCovered
+export CentroidIn
 
 # --- Fallback substrate ----------------------------------------------------
 # These fallback types are bound before system modules extend them.
 export HierarchicalLevelGrid, PartialGrid
 export AuthalicGrid, AuthalicSystem
-export MultiOrderCoverage, MultiOrderCellSet, level_ranges, cellindices
-export iscontained, coarsest_contained, cell_polygons, member_neighbors
+export MultiOrderCoverage, MultiLevelSet, level_ranges, cellindices
+export iscontained, coarsest_contained, member_neighbors
 
 # --- The compressed cell collection ----------------------------------------
 # `CellVector` is the DimensionalData-independent compressed collection.

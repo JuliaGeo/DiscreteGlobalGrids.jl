@@ -226,7 +226,7 @@ GrS.nfaces(::ToyLonLatSpace) = 1
 GrS.facesize(g::ToyLonLatSpace, f) = (g.nlon, g.nlat)
 GrS.facevertex(g::ToyLonLatSpace, f, a, b) =
     toy_point(g.lon0 + (a - 1) * dlon(g), g.lat0 + (b - 1) * dlat(g))
-GrS.faceposition(g::ToyLonLatSpace, f, i, j) = localindex(g, i, j)
+GrS.faceindex(g::ToyLonLatSpace, f, i, j) = localindex(g, i, j)
 GrS.facecell(g::ToyLonLatSpace, k) = (1, cellsubscript(g, Int(k))...)
 GrS.facecross(g::ToyLonLatSpace, f, i, j, s) = GrS.facecross(g.reg, f, i, j, s)
 GrS.facefan(g::ToyLonLatSpace, f, a, b) = GrS.facefan(g.reg, f, a, b)

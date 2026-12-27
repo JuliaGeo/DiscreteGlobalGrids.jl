@@ -23,10 +23,10 @@ end
 if HAS_ZARR
 
 import DimensionalData as DD
-using DiscreteGlobalGrids: IGeo7System, levelgrid, cellindex, ncells, Cells,
+using DiscreteGlobalGrids: IGeo7System, levelgrid, cell_id, ncells, Cells,
     CellVector, CellLookup, dggread, dggwrite, mapneighbors, mapneighbors!,
     chunkplan, foreachchunk, chunkcube, localindices, ownedindices,
-    axisindices, globalindices, chunkhalo, halowidth, nchunks, region, Values,
+    axisindices, chunkhalo, halowidth, nchunks, region, Values,
     foreachneighbors, localindex, Index, Local, Value, Disc, Ring, neighbors,
     ring
 
@@ -69,7 +69,7 @@ const CHUNK = 512
 stencil(c, v, vs) = v + sum(vs; init=0.0)
 
 function fixture(dir)
-    cells = [cellindex(GRID, p) for p in 1:N]
+    cells = [cell_id(GRID, p) for p in 1:N]
     A = DD.DimArray(Float64.(1:N),
         Cells(CellLookup(CellVector(SYS, LEVEL, cells))); name=:e)
     path = joinpath(dir, "s.zarr")
@@ -151,15 +151,6 @@ _k(::Ring{K}) where {K} = K
                 owned += length(localindices(cc))
             end
             @test owned == N
-        end
-
-        @testset "globalindices still answers, deprecated" begin
-            B = dggread(path)[:e]
-            plan = chunkplan(B; halo=1)
-            @test globalindices(plan[1]) == ownedindices(plan[1])
-            foreachchunk(B, plan) do cc
-                @test globalindices(cc) == ownedindices(cc)
-            end
         end
 
         @testset "the chunked result is the whole-axis result" begin

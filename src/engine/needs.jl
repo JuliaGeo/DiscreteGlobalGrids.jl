@@ -54,12 +54,12 @@ struct Global end
 """
     Index(Local())
     Index(Global())
-    Index(T::Type{<:AbstractCellIndex})
+    Index(T::Type{<:AbstractCellID})
 
 Request each neighbour's index in one named space: [`Local`](@ref) for the
 collection's own `1:length(cv)`, [`Global`](@ref) for the complete grid at
-that level, or an id type listed in `cellindextypes(system(cv))` for the same
-cell re-encoded, as `reindex` answers.
+that level, or an id type listed in `cellidtypes(system(cv))` for the same
+cell re-encoded, as `convertid` answers.
 
 `Index(Local())` names the collection the caller passed — the `CellVector`,
 or the cube's cell axis — not any chunk a sweep splits it into. The two
@@ -76,7 +76,7 @@ end
 
 Index(space::Local) = Index{Local}(space)
 Index(space::Global) = Index{Global}(space)
-Index(::Type{T}) where {T<:AbstractCellIndex} = Index{Type{T}}(T)
+Index(::Type{T}) where {T<:AbstractCellID} = Index{Type{T}}(T)
 Index(x) = _need_space(x)
 
 """
@@ -144,7 +144,7 @@ _taskneeds(needs::Tuple, r::UnitRange{Int}) = map(n -> _taskneed(n, r), needs)
 _needtype(::Cell, cv::CellVector) = eltype(cv)
 _needtype(::Index{Local}, ::CellVector) = Int
 _needtype(::Index{Global}, ::CellVector) = Int
-_needtype(::Index{Type{T}}, ::CellVector) where {T<:AbstractCellIndex} = T
+_needtype(::Index{Type{T}}, ::CellVector) where {T<:AbstractCellID} = T
 _needtype(n::Value, ::CellVector) = eltype(n.data)
 
 _centertype(needs::Tuple, cv::CellVector) =
@@ -156,15 +156,15 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 # --- per-need answers ------------------------------------------------------
 
 # The visited cell, named by its local index `k` and its handle `c`.
-@inline _center(::Cell, ::CellVector, k::Int, c) = cellid(c)
+@inline _center(::Cell, ::CellVector, k::Int, c::SubsetIndexedCell) = c.cell
 @inline _center(::Index{Local}, ::CellVector, k::Int, c) = k
 @inline _center(::Index{Global}, cv::CellVector, k::Int, c) =
     globalindex(cv.grid, c)::Int
 @inline _center(::Index{Type{T}}, cv::CellVector, k::Int, c) where {T} =
-    reindex(T, system(cv), c)
+    convertid(T, system(cv), c)
 # Both names for the visited cell reach the reader: `k` is what it is keyed
-# by, and `cellid(c)` is the cell a field would otherwise decode again.
-@inline _center(n::Value, ::CellVector, k::Int, c) = _read(n.data, k, cellid(c))
+# by, and `c.cell` is the cell a field would otherwise decode again.
+@inline _center(n::Value, ::CellVector, k::Int, c::SubsetIndexedCell) = _read(n.data, k, c.cell)
 
 # One ring slot, named by the clipped handle the sweep produced. The handle
 # carries both of the neighbour's names — its local index, which is the key a
@@ -175,7 +175,7 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 @inline _slot(::Index{Global}, cv::CellVector, h::SubsetIndexedCell) =
     globalindex(cv.grid, h.cell)::Int
 @inline _slot(::Index{Type{T}}, cv::CellVector,
-    h::SubsetIndexedCell) where {T} = reindex(T, system(cv), h.cell)
+    h::SubsetIndexedCell) where {T} = convertid(T, system(cv), h.cell)
 @inline _slot(n::Value, ::CellVector, h::SubsetIndexedCell) =
     _read(n.data, h.index, h.cell)
 
@@ -235,7 +235,7 @@ _space_hint(_) = ""
 
 @noinline _need_space(x) = throw(ArgumentError(
     "Index takes one index space: Index(Local()), Index(Global()), or " *
-    "Index(T) for a cell id type T in cellindextypes(system(cv)) — got " *
+    "Index(T) for a cell id type T in cellidtypes(system(cv)) — got " *
     "$(repr(x))$(_space_hint(x))"))
 
 @noinline _need_vector(x) = throw(ArgumentError(
@@ -244,7 +244,7 @@ _space_hint(_) = ""
 
 @noinline _need_idtype(::Type{T}, cv::CellVector) where {T} = throw(ArgumentError(
     "Index(T) takes an id type the collection's system declares: " *
-    "$(system(cv)) accepts $(join(cellindextypes(system(cv)), ", ")), " *
+    "$(system(cv)) accepts $(join(cellidtypes(system(cv)), ", ")), " *
     "got $T"))
 
 _checkneed(n::Value, cv::CellVector) =
@@ -274,9 +274,9 @@ _cvbrief(cv::CellVector) = isempty(cv) ? "no cells of $(system(cv)) level $(leve
         "collection being swept, and this one is not: the field is over " *
         "$(_cvbrief(from)); the sweep is over $(_cvbrief(cv))"))
 # The scheme is checked here, before the sweep starts, rather than left to the
-# first `reindex` call to fail on.
-_checkneed(::Index{Type{T}}, cv::CellVector) where {T<:AbstractCellIndex} =
-    T in cellindextypes(system(cv)) ? nothing : _need_idtype(T, cv)
+# first `convertid` call to fail on.
+_checkneed(::Index{Type{T}}, cv::CellVector) where {T<:AbstractCellID} =
+    T in cellidtypes(system(cv)) ? nothing : _need_idtype(T, cv)
 _checkneed(::AbstractNeed, ::CellVector) = nothing
 _checkneed(n, ::CellVector) = _need_kind(n)
 

@@ -47,7 +47,7 @@ end
 function ringpass(grid, points)
     n = 0
     for p in points
-        c = DGG.cellindex(grid, DGG.localindex(grid, p))
+        c = DGG.cell_id(grid, DGG.cellat(grid, p))
         n += length(DGG.neighbors(grid, c, 1; connectivity = DGG.Vertex()))
         n += length(DGG.neighbors(grid, c, 1; connectivity = DGG.Edge()))
     end
@@ -58,7 +58,7 @@ end
 function sitepass(grid, points)
     s = 0.0
     for p in points
-        s += DGG.cell_centroid(grid, DGG.cellindex(grid, DGG.localindex(grid, p)))[1]
+        s += DGG.cell_centroid(grid, DGG.cell_id(grid, DGG.cellat(grid, p)))[1]
     end
     return s
 end
@@ -73,7 +73,7 @@ end
 function main()
     src = DGG.DGGSpace(DGG.levelgrid(DGG.IGeo7System(), LEVEL))
     dstgrid = DGG.levelgrid(DGG.S2System(), DSTLEVEL)
-    points = [DGG.cell_centroid(dstgrid, DGG.cellindex(dstgrid, i))
+    points = [DGG.cell_centroid(dstgrid, DGG.cell_id(dstgrid, i))
               for i in 1:DGG.ncells(dstgrid)]
     row = GR.WeightRow()
 

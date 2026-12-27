@@ -119,7 +119,7 @@ The typed ids at [`sample_indices`](@ref), paired with those indices.
 """
 function sample_cells(rng, grid, n_samples::Integer)
     indices = sample_indices(rng, DGG.ncells(grid), n_samples)
-    return indices, [DGG.cellindex(grid, i) for i in indices]
+    return indices, [DGG.cell_id(grid, i) for i in indices]
 end
 
 """
@@ -192,7 +192,7 @@ end
     neighbor_problems(grid, c; connectivity, sys, two_hop) -> Vector{String}
 
 The [`neighbors`](@ref) laws at one cell: determinism across calls, exclusion of
-`c` itself, distinctness, a container typed at the system's cell index type, a
+`c` itself, distinctness, a container typed at the system's cell id type, a
 count within [`maxneighbors`](@ref), membership in the grid, a common level,
 and symmetry — `c′ ∈ neighbors(c)` implies `c ∈ neighbors(c′)`, checked in both
 directions (see `two_hop` below).
@@ -238,7 +238,7 @@ function neighbor_problems(grid, c; connectivity::Connectivity = Vertex(),
     allunique(ns) || push!(problems, "neighbors($c) contains duplicates")
 
     if sys !== nothing
-        T = DGG.cellindextype(sys)
+        T = first(DGG.cellidtypes(sys))
         eltype(ns) === T ||
             push!(problems, "neighbors($c) has eltype $(eltype(ns)), not the system's $T")
         bound = DGG.maxneighbors(sys, connectivity)
@@ -615,7 +615,9 @@ end
 # Running GridInterface's conformance checks as tests, with the gaps this
 # package knows about recorded as broken rather than red.
 #
-# `GridInterfaceConformance.test_grid`/`test_system` emit one `@test` per law.
+# `GridInterfaceConformance.test_grid` emits one `@test` per law; the
+# hierarchy laws on top of it (`check_system`, `check_hierarchical_grid`) are
+# the generic hierarchy layer's, in `lib/DiscreteGlobalGridsConformanceTesting`.
 # A few laws fail on shipped systems for reasons outside a test run's reach
 # (an allocating pruning cap on the projected systems, point location in the
 # sliver between libh3's bent edge and the straight one, near-edge location on
@@ -626,6 +628,7 @@ end
 using Test
 import GridInterfaceConformance
 const GIC = GridInterfaceConformance
+import DiscreteGlobalGridsConformanceTesting as HC
 
 export conformance_grid, conformance_system
 
@@ -635,13 +638,13 @@ _known(law::AbstractString, known) = any(k -> occursin(k, law), known)
 """
     emit_conformance(rep; known = String[])
 
-`GridInterfaceConformance.emit_tests`, with a failing law whose name contains
+`GridInterfaceConformance.emit_tests` over the hierarchy's families, with a failing law whose name contains
 one of `known` emitted as `@test_broken`. Every failure is printed with its
 detail, so the log says what failed, not just that something did.
 """
 function emit_conformance(rep; known=String[])
     @testset "$(rep.name)" begin
-        for fam in GIC.FAMILIES
+        for fam in HC.FAMILIES
             rs = filter(r -> r.family === fam, rep.results)
             isempty(rs) && continue
             @testset "$fam" begin
@@ -670,15 +673,17 @@ end
 """
     conformance_grid(grid; known = String[], name, nsamples = 64, kw...)
 
-`GridInterfaceConformance.test_grid` with the known gaps recorded as broken.
+`GridInterfaceConformance.test_grid`, plus the hierarchy's identity laws on a
+grid drawn from a system (`DiscreteGlobalGridsConformanceTesting.check_hierarchical_grid`), with
+the known gaps recorded as broken.
 """
 conformance_grid(grid; known=String[], nsamples::Int=64, kw...) =
-    emit_conformance(GIC.check_grid(grid; nsamples, kw...); known)
+    emit_conformance(HC.check_hierarchical_grid(grid; nsamples, kw...); known)
 
 """
     conformance_system(sys; levels = (2, 3), known = String[], name, kw...)
 
-`GridInterfaceConformance.test_system` with the known gaps recorded as broken:
+`DiscreteGlobalGridsConformanceTesting.test_system` with the known gaps recorded as broken:
 the hierarchy laws, one level grid and a sample multi-level set at
 `first(levels)`, then the grid laws at each further level.
 """
@@ -686,9 +691,9 @@ function conformance_system(sys; levels=(2, 3), known=String[],
         name::AbstractString=string(nameof(typeof(sys))), kw...)
     ls = [l for l in levels if l in DGG.levels(sys)]
     isempty(ls) && (ls = [DGG.levels(sys)[min(end, 3)]])
-    rep = emit_conformance(GIC.check_system(sys; grid_level=first(ls), name, kw...); known)
+    rep = emit_conformance(HC.check_system(sys; grid_level=first(ls), name, kw...); known)
     for l in ls[2:end]
-        emit_conformance(GIC.check_grid(DGG.levelgrid(sys, l); name="$name level $l", kw...); known)
+        emit_conformance(HC.check_hierarchical_grid(DGG.levelgrid(sys, l); name="$name level $l", kw...); known)
     end
     return rep
 end

@@ -7,7 +7,7 @@ import GeometryOps as GO
 import Makie
 
 geographic_polygons(grid) =
-    GO.transform(GO.GeographicFromUnitSphere(), DGG.getcell(grid))
+    GO.transform(GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid)))
 
 function test_conversions(actual, expected)
     @test isequal(Makie.convert_arguments(Makie.PointBased(), actual),
@@ -19,8 +19,8 @@ end
 @testset "multi-order Makie conversion" begin
     system = DGG.HEALPixSystem()
     cell = first(DGG.rootcells(system))
-    set = DGG.MultiOrderCellSet(system, [cell], [1], trues(1), DGG.level(cell))
-    polygons = GO.transform(GO.GeographicFromUnitSphere(), DGG.cell_polygons(set))
+    set = DGG.MultiLevelSet(system, [cell]; contained=trues(1))
+    polygons = GO.transform(GO.GeographicFromUnitSphere(), [DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)])
 
     @test Makie.convert_arguments(Makie.PointBased(), set) ==
         Makie.convert_arguments(Makie.PointBased(), polygons)
@@ -43,7 +43,7 @@ end
 @testset "cell collection Makie conversion" begin
     system = DGG.HEALPixSystem()
     root = first(DGG.rootcells(system))
-    set = DGG.MultiOrderCellSet(system, [root], [1], trues(1), 2)
+    set = DGG.MultiLevelSet(system, [root]; reference_level=2, contained=trues(1))
     vectors = (
         DGG.CellVector(DGG.levelgrid(system, 1)),
         DGG.CellVector(DGG.levelgrid(DGG.AuthalicSystem(system), 1)),

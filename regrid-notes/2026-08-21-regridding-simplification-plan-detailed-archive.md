@@ -377,7 +377,7 @@ cursor = treeify(space.grid)
 # Emit that frontier node as one regridding chunk instead of descending to cells.
 ```
 
-This distinction matters. `node_extent(system, cell)` is explicitly the cap of
+This distinction matters. `descendant_extent(system, cell)` is explicitly the cap of
 the entire subtree and must cover every descendant's geometry through the
 system's maximum level. `HierarchicalGridCursor` uses that covering extent above
 the original grid's leaf level. It switches to the private tight `cell_cap` only
@@ -413,7 +413,7 @@ Two cases the cursor path does not cover as written:
   a synthetic hierarchical root would scan that flat fanout for every query.
   For its level-0 frontier, traverse `treeify(levelgrid(sys, chunklevel))` and
   filter leaf IDs through the sorted `space.chunkids`. The block cursor's leaf
-  pad has the same descendant-geometry covering role as `node_extent`, and no
+  pad has the same descendant-geometry covering role as `descendant_extent`, and no
   source pixels or second tree are materialized. Higher-level rooted cases can
   use the ordinary cursor path. This is the same rule as for rasters: adapt the
   system's existing spatial lattice rather than forcing one universal cursor.
@@ -428,7 +428,7 @@ The sparse tightening at `src/engine/cursor.jl:232-257` is sound on this path
 because the stored ids are grid-level cells with nothing below them. It would
 have been unsound on a `PartialGrid` built at `chunklevel`, whose stored ids
 are ancestors and whose `cell_cap` under-covers overhang (IGeo7 L0: `cell_cap`
-radius 0.652 against `node_extent` 0.783) — which is why that construction is
+radius 0.652 against `descendant_extent` 0.783) — which is why that construction is
 rejected above.
 
 After cutover, remove `DGGChunkTree`; do not add a second DGG hierarchy or a
@@ -1455,7 +1455,7 @@ integration suites.
 | Public cap-cap/cap-box extent protocol and outward XYZ bounds | GeometryOps unit-spherical/Extents tests, ConservativeRegridding mixed dual-tree tests |
 | Packed chunk and fallback-cell R-tree identity | GeometryOps FlexibleRTree tests, `lib/GlobalRegridding/test/test_lazy.jl`, `lib/GlobalRegridding/test/test_conservative.jl` |
 | Complete qualified `RegridSpace` extension contract | interface conformance tests plus DGG method-coverage assertions |
-| DGG chunk frontier, descendant coverage, and compact numbering | system `node_extent` tests, `test/systems/crosssystem/regrid.jl` |
+| DGG chunk frontier, descendant coverage, and compact numbering | system `descendant_extent` tests, `test/systems/crosssystem/regrid.jl` |
 | Graph construction and CSR laws | `lib/GlobalRegridding/test/test_chunkgraph.jl` |
 | Executor graph use and graph-miss policy | `lib/GlobalRegridding/test/test_lazy.jl`, `test/scripts/copdem_policy.jl` |
 | Weight-block identity, partition invariance, and one stored reference | `lib/GlobalRegridding/test/test_conservative.jl`, `lib/GlobalRegridding/test/test_interpolation.jl`, spill round trips |

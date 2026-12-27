@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
-# Core grid, system, and cell-index types. `rawid` is declared here for
+# Core grid, system, and cell-id types. `rawid` is declared here for
 # `LevelIndex`; its contract is documented in `interface/grid.jl`. `level` is
-# GridInterface's function, imported by the module.
+# `Hierarchy`'s function, imported by the module.
 # ---------------------------------------------------------------------------
 
 function rawid end
@@ -19,7 +19,7 @@ A grid defines the canonical dense order `1:ncells(grid)`. The same cell can be
 named three ways, differing in what kind of index it is and which space that
 index counts in:
 
-  - a **cell index** — an [`AbstractCellIndex`](@ref): a typed identity, and the
+  - a **cell id** — an [`AbstractCellID`](@ref): a typed identity, and the
     only one of the three that names the cell with no collection at all;
   - a **local index** (a **storage index**) — a bare `Int` into this
     collection's own order, `1:ncells(grid)`;
@@ -31,7 +31,7 @@ one cell's data for another. Never store a bare `Int` without knowing which of
 the two it is.
 
 The canonical order is the grid's own choice, but it must be stable for the
-lifetime of the grid object and consistent with [`cellindex`](@ref) /
+lifetime of the grid object and consistent with [`cell_id`](@ref) /
 [`localindex`](@ref DiscreteGlobalGrids.localindex), which are inverses of each other over it.
 
 # Required interface
@@ -41,12 +41,12 @@ A grid type writes exactly four methods:
 | method | contract |
 |---|---|
 | [`ncells(grid)`](@ref ncells) | number of cells |
-| [`cellindex(grid, i)`](@ref cellindex) | local index → canonical cell index |
+| [`cell_id(grid, i)`](@ref cell_id) | local index → canonical cell id |
 | [`cell_boundary(grid, c)`](@ref cell_boundary) | exact boundary ring, unit-sphere points |
 | [`cell_centroid(grid, c)`](@ref cell_centroid) | representative interior point |
 
-Everything else—[`localindex`](@ref DiscreteGlobalGrids.localindex), [`cell_polygon`](@ref),
-[`cell_area`](@ref), [`cell_extent`](@ref), [`getcell`](@ref),
+Everything else—[`localindex`](@ref DiscreteGlobalGrids.localindex), [`cell_geometry`](@ref),
+[`cell_area`](@ref), [`cell_extent`](@ref),
 [`cellat`](@ref), [`neighbors`](@ref), [`ring`](@ref), [`treeify`](@ref),
 and [`query`](@ref)—is provided generically and may be optimized without
 changing semantics. The generic [`localindex`](@ref DiscreteGlobalGrids.localindex) scans `1:ncells(grid)`
@@ -62,7 +62,7 @@ A grid produced by a hierarchical system reports it through [`system`](@ref)
 and [`level`](@ref); a standalone grid returns `nothing` from both and stops at
 the base interface.
 
-See also [`AbstractHierarchicalGridSystem`](@ref), [`AbstractCellIndex`](@ref).
+See also [`AbstractHierarchicalGridSystem`](@ref), [`AbstractCellID`](@ref).
 """
 abstract type AbstractGrid end
 
@@ -88,7 +88,7 @@ Identity and hierarchy:
 
 | method | contract |
 |---|---|
-| [`cellindextype(sys)`](@ref cellindextype) | canonical typed id type |
+| [`cellidtypes(sys)`](@ref cellidtypes) | id types as a constant tuple, canonical first |
 | [`levels(sys)`](@ref levels) | valid level range |
 | [`rootcells(sys)`](@ref rootcells) | top-level cells, ascending |
 | [`Base.parent(sys, c)`](@ref parent) | analytic parent, no lookup tables |
@@ -103,7 +103,7 @@ interface for the complete level:
 | method | contract |
 |---|---|
 | [`ncells(sys, l)`](@ref ncells) | number of cells at level `l` |
-| [`cellindex(sys, l, i)`](@ref cellindex) | index → canonical typed id |
+| [`cell_id(sys, l, i)`](@ref cell_id) | index → canonical typed id |
 | [`globalindex(sys, c)`](@ref globalindex) | id → global index, or `nothing` |
 | [`cell_boundary(sys, c)`](@ref cell_boundary) | exact boundary ring, unit-sphere points |
 | [`cell_centroid(sys, c)`](@ref cell_centroid) | representative interior point |
@@ -119,12 +119,10 @@ allocation per cell. Declaring the bound is the fast path.
 | method | default |
 |---|---|
 | [`levelgrid(sys, l)`](@ref levelgrid) | `HierarchicalLevelGrid(sys, l)`, checked against [`levels`](@ref) |
-| [`node_extent(sys, c)`](@ref node_extent) | the cell's bounding cap, inflated — covers descendant *geometry*, not descendant caps; see the covering law |
+| [`descendant_extent(sys, c)`](@ref descendant_extent) | the cell's bounding cap, inflated — covers descendant *geometry*, not descendant caps; see the covering law |
 | [`cap_inflation(sys)`](@ref cap_inflation) | `1.2` |
-| [`maxlevel(sys)`](@ref maxlevel) | `last(levels(sys))` |
 | [`has_sorted_subtrees(sys)`](@ref has_sorted_subtrees) | `false`; declaring it `true` obliges [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) |
 | [`has_congruent_refinement(sys)`](@ref has_congruent_refinement) | `false`; `true` asserts that children tile their parent |
-| [`has_direct_location(sys)`](@ref has_direct_location) | `false`; declaring it `true` obliges [`cellat`](@ref) on the level grid |
 
 # Grid methods and system methods
 
@@ -141,22 +139,24 @@ alias:
     import DiscreteGlobalGrids as DGG
     const MySystemLevelGrid = DGG.HierarchicalLevelGrid{MySystem}
 
-    DGG.cellat(g::MySystemLevelGrid, p::DGG.UnitSphericalPoint) = ...
+    DGG.cellat(g::MySystemLevelGrid, p::DGG.UnitSphericalPoint) = ...   # an index
+    DGG.location_is_analytic(::MySystemLevelGrid) = true
 
 Every fast path is optional, and must return what the generic implementation
 would have returned.
 
 See also [`AbstractGrid`](@ref), [`AbstractQuadFaceGridSystem`](@ref),
-[`node_extent`](@ref).
+[`descendant_extent`](@ref).
 """
-abstract type AbstractHierarchicalGridSystem end
-
-# As for a grid: a system broadcasts as one value, so `ancestor.(sys, cells, 3)`
-# needs no `Ref`.
-Base.broadcastable(sys::AbstractHierarchicalGridSystem) = Ref(sys)
-
-# And every system is a GridInterface hierarchical system.
-GridInterface.issystem(::AbstractHierarchicalGridSystem) = true
+abstract type AbstractHierarchicalGridSystem <: Hierarchy.AbstractHierarchicalGridSystem end
+# A subtype of the generic layer's supertype, not that type itself: the
+# defaults this package writes for its own systems (`children`, `parent`,
+# `ancestor` and `descendant_range` from the level-grid primitives, the
+# `HierarchicalLevelGrid` default of `levelgrid`, the cap `descendant_extent`)
+# would otherwise apply to every hierarchical system, which is piracy once
+# `Hierarchy` is lifted out. The supertype makes a system broadcast as one
+# value, so `ancestor.(sys, cells, 3)` needs no `Ref`, and answers
+# `Hierarchy.issystem`.
 
 """
     abstract type AbstractQuadFaceGridSystem <: AbstractHierarchicalGridSystem
@@ -169,15 +169,15 @@ are that one family.
 A subtype inherits every method that identity alone determines: the hierarchy
 block ([`rootcells`](@ref), [`parent`](@ref), [`children`](@ref),
 [`ancestor`](@ref), [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range), [`descendants`](@ref)), the
-level-grid arithmetic ([`ncells`](@ref), [`cellindex`](@ref),
-[`globalindex`](@ref DiscreteGlobalGrids.globalindex), [`cellindextype`](@ref),
+level-grid arithmetic ([`ncells`](@ref), [`cell_id`](@ref),
+[`globalindex`](@ref DiscreteGlobalGrids.globalindex), [`cellidtypes`](@ref),
 [`has_sorted_subtrees`](@ref)), and the subtree engines
 ([`border_engine`](@ref)/`interior_engine`/`halo_engine`), which read a subtree as
 the square lattice block it is.
 
 It must still provide its own face layout and projection: [`levels`](@ref),
 [`maxneighbors`](@ref), [`cell_boundary`](@ref), [`cell_centroid`](@ref),
-[`node_extent`](@ref), [`cellat`](@ref), [`one_ring`](@ref), the lattice codec
+[`descendant_extent`](@ref), [`cellat`](@ref), [`one_ring`](@ref), the lattice codec
 hooks [`lattice_decode`](@ref)/`lattice_cell`/`face_orientation`, and the three
 declarations `nbasefaces`, `systemname`, `idname`. A system whose curve carries
 orientation state also overrides `subtree_curve` and `subtree_orientation`.
@@ -187,11 +187,11 @@ See also [`AbstractHierarchicalGridSystem`](@ref).
 abstract type AbstractQuadFaceGridSystem <: AbstractHierarchicalGridSystem end
 
 """
-    abstract type AbstractCellIndex
+    abstract type AbstractCellID
 
 A typed, self-describing name for one cell of one system.
 
-A cell index is an identity, not an offset into any collection, and names the
+A cell id is an identity, not an offset into any collection, and names the
 same cell in complete grids, subsets, or without a grid at all.
 
 # Required of every subtype
@@ -202,17 +202,17 @@ same cell in complete grids, subsets, or without a grid at all.
   - **A total order.** `Base.isless` must implement canonical cell order, with
     consistent `==` and `hash`.
 
-One scheme per system is canonical ([`cellindextype`](@ref)); alternates are
-reached through [`reindex`](@ref) and listed by [`cellindextypes`](@ref).
+One scheme per system is canonical (`first(cellidtypes(sys))`); alternates
+are reached through [`convertid`](@ref) and listed by [`cellidtypes`](@ref).
 
-This is `GridInterface.AbstractCellIndex`, imported: every id here is a typed
+This is `GridInterface.AbstractCellID`, imported: every id here is a typed
 id of that contract, and `cell_boundary(grid, c)` with a typed `c` is the
 same method whichever package the caller imported the verb from.
 """
-AbstractCellIndex
+AbstractCellID
 
 """
-    LevelIndex(level, index) <: AbstractCellIndex
+    LevelIndex(level, index) <: AbstractCellID
 
 An id consisting of an explicit `level` and a system-defined linear `index`.
 
@@ -231,10 +231,10 @@ julia> c = LevelIndex(3, 17); (level(c), rawid(c))
 (3, 17)
 ```
 """
-struct LevelIndex <: AbstractCellIndex
+struct LevelIndex <: AbstractCellID
     # `Int32` rather than `Int8`: a level is compared and incremented against
     # `Int`s everywhere, and an 8-bit field would silently wrap at 127 for a
-    # system with no `maxlevel`. The struct is 8-byte aligned either way, so
+    # system with no last level. The struct is 8-byte aligned either way, so
     # the two narrower choices cost exactly the same 16 bytes.
     level::Int32
     index::Int64

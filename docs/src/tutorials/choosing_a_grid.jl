@@ -100,14 +100,14 @@ DGG.levelfor(DGG.IGeo7System(), 25_000)
 # Compare the two rules at Zürich:
 
 igeo7 = DGG.levelgrid(DGG.IGeo7System(), 4)
-zurich = DGG.cellat(igeo7, 8.5, 47.4)
+zurich = DGG.cell_id(igeo7, DGG.cellat(igeo7, 8.5, 47.4))
 (DGG.neighborcount(igeo7, zurich; connectivity = DGG.Edge()),
  DGG.neighborcount(igeo7, zurich; connectivity = DGG.Vertex()))
 
 #
 
 healpix = DGG.levelgrid(DGG.HEALPixSystem(), 4)
-diamond = DGG.cellat(healpix, 8.5, 47.4)
+diamond = DGG.cell_id(healpix, DGG.cellat(healpix, 8.5, 47.4))
 (DGG.neighborcount(healpix, diamond; connectivity = DGG.Edge()),
  DGG.neighborcount(healpix, diamond; connectivity = DGG.Vertex()))
 
@@ -175,7 +175,7 @@ end
 #
 # | | verbs |
 # |---|---|
-# | read at geodetic latitude | `cell_boundary`, `cell_centroid`, `cell_area`, `cell_cap` |
+# | read at geodetic latitude | `cell_boundary`, `cell_centroid`, `cell_area`, `cell_extent` |
 # | takes its query point at geodetic latitude | `cellat` |
 # | forwarded unchanged | cell ids, `level`, `neighbors`, `ring`, `parent`, `children`, ordering |
 #
@@ -195,7 +195,8 @@ maximum(abs, shift)
 maximum(abs, shift) * 111.2   # a degree of latitude is about 111.2 km
 
 # A 14 km shift crosses a cell boundary once the cells are smaller than that.
-# Zürich at 8 km cells lands in a different cell on each grid:
+# Zürich at 8 km cells lands in a different cell on each grid (the two grids
+# number their cells alike, so the indices compare):
 
 level = DGG.levelfor(sys, 10_000)
 DGG.cellat(DGG.levelgrid(sys, level), 8.5, 47.4),

@@ -13,8 +13,8 @@ module SubtreeIteratorTests
 
 using Test
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: systems, levels, maxlevel, levelgrid, ncells,
-    cellindex, neighbors, level, descendants, rootcells, cellindextype,
+using DiscreteGlobalGrids: systems, levels, levelgrid, ncells,
+    cell_id, neighbors, level, descendants, rootcells, cellidtypes,
     subtree, border, interior, EdgeCellIterator, InnerCellIterator,
     AuthalicSystem, Vertex, Edge, Connectivity
 
@@ -42,12 +42,12 @@ end
 function sample_cells(grid, n::Int)
     total = ncells(grid)
     step = max(1, total ÷ n)
-    return [cellindex(grid, i) for i in 1:step:total]
+    return [cell_id(grid, i) for i in 1:step:total]
 end
 
 # Select cells whose one-ring size differs from the grid's modal degree.
 function irregular_cells(grid, limit::Int)
-    cells = [cellindex(grid, i) for i in 1:ncells(grid)]
+    cells = [cell_id(grid, i) for i in 1:ncells(grid)]
     degrees = [length(neighbors(grid, c, 1)) for c in cells]
     counts = Dict{Int,Int}()
     for d in degrees
@@ -59,7 +59,7 @@ function irregular_cells(grid, limit::Int)
 end
 
 # Call the least-specific method to bypass system-specific engines.
-const GENERIC = Tuple{DGG.AbstractHierarchicalGridSystem,DGG.AbstractCellIndex,
+const GENERIC = Tuple{DGG.AbstractHierarchicalGridSystem,DGG.AbstractCellID,
     Int,Connectivity}
 
 # Wrap the generic engine in the public iterator to test the same protocol.
@@ -103,7 +103,7 @@ end
 
 # Level-0 roots exercise whole-face seams; level-1 roots exercise blocks with a
 # mixture of seam and sibling boundaries.
-sweep_bases(sys) = filter(b -> b <= maxlevel(sys), (0, 1))
+sweep_bases(sys) = filter(b -> b <= last(levels(sys)), (0, 1))
 
 function sweep_roots(sys, base::Int)
     grid = levelgrid(sys, base)
@@ -113,7 +113,7 @@ end
 # Select the deepest subtree that remains within the cell budget.
 function deep_depth(sys, base::Int, budget::Int = 70_000)
     d = 0
-    while base + d + 1 <= maxlevel(sys) &&
+    while base + d + 1 <= last(levels(sys)) &&
         ncells(levelgrid(sys, base + d + 1)) ÷ ncells(levelgrid(sys, base)) <= budget
         d += 1
     end
@@ -129,7 +129,7 @@ end
         @testset "$name: agreement with the eager verbs and the definition" begin
             for c in roots, d in 0:3
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 for conn in (Vertex(), Edge())
                     border = collect(EdgeCellIterator(sys, c, l; connectivity = conn))
                     inner = collect(InnerCellIterator(sys, c, l; connectivity = conn))
@@ -150,7 +150,7 @@ end
         @testset "$name: agreement with the generic engine" begin
             for c in roots, d in 0:3
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 for conn in (Vertex(), Edge())
                     @test collect(EdgeCellIterator(sys, c, l; connectivity = conn)) ==
                           generic_border(sys, c, l, conn)
@@ -163,7 +163,7 @@ end
         @testset "$name: partition" begin
             for c in roots, d in 0:3
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 for conn in (Vertex(), Edge())
                     border = collect(EdgeCellIterator(sys, c, l; connectivity = conn))
                     inner = collect(InnerCellIterator(sys, c, l; connectivity = conn))
@@ -181,22 +181,22 @@ end
         @testset "$name: counted, and inferred" begin
             for c in roots, d in 0:3
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 for it in (EdgeCellIterator(sys, c, l), InnerCellIterator(sys, c, l))
-                    @test eltype(it) == cellindextype(sys)
+                    @test eltype(it) == first(cellidtypes(sys))
                     # Specialized walks have closed-form counts; A5 counts its vector.
                     @test Base.IteratorSize(typeof(it)) isa Base.HasLength
                     @test length(it) == length(collect(it))
                     # `first` is defined only for nonempty iterators.
                     isempty(collect(it)) || @test (@inferred first(it)) isa
-                                                  cellindextype(sys)
+                                                  first(cellidtypes(sys))
                 end
             end
         end
 
         # The generic lazy scan has no closed-form count and therefore no `length`.
         # A5 materializes the fallback and is legitimately counted.
-        if DGG.has_sorted_subtrees(sys) && base + 2 <= maxlevel(sys)
+        if DGG.has_sorted_subtrees(sys) && base + 2 <= last(levels(sys))
             @testset "$name: the generic walk is uncounted" begin
                 l = base + 2
                 for c in roots
@@ -220,8 +220,8 @@ end
                 @test_throws ArgumentError EdgeCellIterator(sys, c, lc - 1)
                 @test_throws ArgumentError InnerCellIterator(sys, c, lc - 1)
             end
-            @test_throws ArgumentError EdgeCellIterator(sys, c, maxlevel(sys) + 1)
-            @test_throws ArgumentError InnerCellIterator(sys, c, maxlevel(sys) + 1)
+            @test_throws ArgumentError EdgeCellIterator(sys, c, last(levels(sys)) + 1)
+            @test_throws ArgumentError InnerCellIterator(sys, c, last(levels(sys)) + 1)
 
             # Depth zero: a cell is its own border, and has no interior at all.
             @test collect(EdgeCellIterator(sys, c, lc)) == [c]
@@ -271,7 +271,7 @@ end
             roots = sweep_roots(sys, base)
             for c in roots, d in 0:2
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 @test collect(EdgeCellIterator(wrapped, c, l)) ==
                       collect(EdgeCellIterator(sys, c, l))
                 @test collect(InnerCellIterator(wrapped, c, l)) ==

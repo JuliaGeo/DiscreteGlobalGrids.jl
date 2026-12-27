@@ -46,11 +46,11 @@ unequal = DGG.partition(problem, 2; capacities=[1, 2])
 DGG.partweights(unequal)
 ```
 
-The API keeps row positions separate from application IDs:
+The API keeps row indices separate from application IDs:
 
 | value | meaning |
 |---|---|
-| `order` | a permutation of input row positions |
+| `order` | a permutation of input row indices |
 | `partindices(assignment, p)` | assigned input rows, in traversal order |
 | `partchunks(assignment, p)` | the corresponding application chunk IDs |
 | `partsources(assignment, p)` | unique application source IDs needed by the partition |
@@ -98,8 +98,8 @@ source = DGG.levelgrid(DGG.HEALPixSystem(), 1)
 target = DGG.levelgrid(DGG.HEALPixSystem(), 2)
 values = ones(DGG.ncells(source))
 regridplan = DGG.plan_regrid(values;
-    from=GridInterface.mockchunks(source, GridInterface.LevelChunks(0)),
-    to=GridInterface.mockchunks(target, GridInterface.LevelChunks(1)),
+    from=GridInterface.mockchunks(source, DGG.Hierarchy.LevelChunks(0)),
+    to=GridInterface.mockchunks(target, DGG.Hierarchy.LevelChunks(1)),
     method=DGG.NearestCell(), lazy=true)
 assignment = DGG.partition(regridplan, 4)
 destination_chunks = DGG.partchunks(assignment, 1)
@@ -124,7 +124,7 @@ The following is a schematic for an application that already has these objects:
 | Placeholder | Required meaning |
 | --- | --- |
 | `dag.graph` | A GlobalRegridding chunk dependency graph |
-| `dag.order` | A permutation of its destination row positions |
+| `dag.order` | A permutation of its destination row indices |
 | `todochunks` / `tiles` | Application IDs aligned with destination / source graph rows |
 | `estimated_work` / `tile_bytes` | Nonnegative work / source weights in those row orders |
 | `worker_ids` / `worker_capacities` | Worker labels and relative positive compute capacities |

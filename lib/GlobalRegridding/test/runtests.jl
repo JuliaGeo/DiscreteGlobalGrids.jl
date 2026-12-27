@@ -46,7 +46,7 @@ struct UnimplementedMethod <: AbstractRegriddingMethod end
         @test GR.supportradius(ToyDiagonalMethod(), space) == 0.0
         @test GR.destinationdims(space, DD.Lookups.Points()) === nothing
         @test GR.dimsource(1:4) === nothing
-        # `chunkranges` reads a chunk's positions off `chunks(grid)`.
+        # `chunkranges` reads a chunk's indices off `chunks(grid)`.
         @test GR.chunkranges(space, 2, (8, 4)) == (5:8, 1:2)
         @test_throws ArgumentError GR.chunkranges(space, 1, (ncells(space),))
         bands = ToyLonLatSpace(8, 4; chunks = (8, 2))

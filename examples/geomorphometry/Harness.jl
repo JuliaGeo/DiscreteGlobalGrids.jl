@@ -453,8 +453,8 @@ const POLE_CACHE = Dict{Any,Tuple{Int,Int}}()
 "Grid indices of the cells containing the two geographic poles."
 function pole_indices(k::GridCtx)
     get!(POLE_CACHE, objectid(k)) do
-        (DGG.localindex(k.grid, DGG.cellat(k.grid, 0.0, 90.0)),
-         DGG.localindex(k.grid, DGG.cellat(k.grid, 0.0, -90.0)))
+        (DGG.cellat(k.grid, 0.0, 90.0),
+         DGG.cellat(k.grid, 0.0, -90.0))
     end
 end
 

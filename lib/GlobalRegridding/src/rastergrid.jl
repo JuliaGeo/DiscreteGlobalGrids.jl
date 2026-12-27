@@ -1,5 +1,5 @@
 # A dimensional raster as a GridInterface grid: a one-face `Structured` grid
-# whose positions are the array's storage order and whose face lattice is the
+# whose indices are the array's storage order and whose face lattice is the
 # native axes ascending, ordered so the lattice is counter-clockwise.
 
 # Native-coordinate transform interface
@@ -170,7 +170,7 @@ _geographic_edge_tables(::US.UnitSphereFromGeographic,
     RasterGrid(dims::Tuple; chunks = nothing, kwargs...)
 
 Build a GridInterface grid from a dimensional raster or dimension tuple: a
-one-face `GridInterface.Structured` grid whose positions are cell indices in
+one-face `GridInterface.Structured` grid whose cells are indexed in
 the array's storage order. Construction reads no array values. Spatial
 lookups provide cell edges and array chunking provides spatial chunks. X/Y
 traits are preferred, then common dimension names; `xdim` and `ydim` override
@@ -569,10 +569,10 @@ end
 function facefan(space::RasterGrid, f, a, b)
     ni, nj = _latticesize(space)
     c = space.collapsed
-    c[1] && b == 1 && return Int[faceposition(space, 1, i, 1) for i in ni:-1:1]
-    c[3] && b == nj + 1 && return Int[faceposition(space, 1, i, nj) for i in 1:ni]
-    c[2] && a == ni + 1 && return Int[faceposition(space, 1, ni, j) for j in nj:-1:1]
-    c[4] && a == 1 && return Int[faceposition(space, 1, 1, j) for j in 1:nj]
+    c[1] && b == 1 && return Int[faceindex(space, 1, i, 1) for i in ni:-1:1]
+    c[3] && b == nj + 1 && return Int[faceindex(space, 1, i, nj) for i in 1:ni]
+    c[2] && a == ni + 1 && return Int[faceindex(space, 1, ni, j) for j in nj:-1:1]
+    c[4] && a == 1 && return Int[faceindex(space, 1, 1, j) for j in 1:nj]
     return GridInterface.Structured._fanwalk(space, f, a, b)
 end
 
@@ -612,7 +612,7 @@ end
     localindex(space::RasterGrid, ix::Integer, iy::Integer) -> Int
 
 Convert between the raster's cell indices and `(ix, iy)` storage subscripts,
-the positions along the X and Y lookups. Index order follows the array's
+the indices along the X and Y lookups. Index order follows the array's
 fastest dimension.
 """
 function cellsubscript(space::RasterGrid, i::Int)
@@ -728,7 +728,7 @@ function GridInterface.cellat(space::RasterGrid, p)
     ij = facelocalindex(space, 1, u, v)
     ij === nothing || return GridInterface.Structured._repair(m, space, 1, ij[1], ij[2], p)
     xs, ys = faceaxes(space, 1)
-    k = faceposition(space, 1, _nearestcell(xs, Float64(u)), _nearestcell(ys, Float64(v)))
+    k = faceindex(space, 1, _nearestcell(xs, Float64(u)), _nearestcell(ys, Float64(v)))
     GridInterface.cell_contains(space, k, p) && return k
     for q in GridInterface.neighbors(space, k)
         GridInterface.cell_contains(space, q, p) && return q
@@ -963,20 +963,20 @@ end
 
 # The face: the native axes ascending, counter-clockwise
 
-# The raster is a one-face `Structured` grid. Positions are the cell indices
-# in storage order; the lattice is the native axes ascending, X first when
+# The raster is a one-face `Structured` grid. Cell indices follow
+# storage order; the lattice is the native axes ascending, X first when
 # that quad is counter-clockwise from outside and Y first otherwise, so every
 # lattice cell winds as the family requires. The maps below convert between
-# the two, and the quadtree cursor reports positions through them.
+# the two, and the quadtree cursor reports indices through them.
 
 nfaces(::RasterGrid) = 1
 facesize(space::RasterGrid, f) = _latticesize(space)
-@inline faceposition(space::RasterGrid, f, i, j) = localindex(space, _storagecell(space, Int(i), Int(j))...)
+@inline faceindex(space::RasterGrid, f, i, j) = localindex(space, _storagecell(space, Int(i), Int(j))...)
 @inline facecell(space::RasterGrid, k) = (1, _latticeindex(space, cellsubscript(space, Int(k))...)...)
 @inline facevertex(space::RasterGrid, f, a, b) =
     _rastervertex(space, _task_prepared_raster_transform(space.native_to_unit_sphere),
         Int(a), Int(b))
-# Positions ascend with lattice `i` fastest only when lattice axis 1 is the
+# Indices ascend with lattice `i` fastest only when lattice axis 1 is the
 # storage-fast axis and neither lookup descends.
 GridInterface.Structured.facecolumnmajor(space::RasterGrid, f) =
     space.ccw == space.xfast && space.xasc && space.yasc
@@ -1029,9 +1029,9 @@ _nfast(space::RasterGrid) = space.xfast ? _nx(space) : _ny(space)
 # Storage-order pairs from X/Y pairs and back: the swap is its own inverse.
 @inline _fastslow(space::RasterGrid, x, y) = space.xfast ? (x, y) : (y, x)
 
-# A cursor node's positions as runs along the storage-fast dimension, exact
+# A cursor node's indices as runs along the storage-fast dimension, exact
 # for every lattice orientation.
-function GridInterface.position_span(q::TopDownQuadtreeCursor{<:RasterGrid,false})
+function GridInterface.index_span(q::TopDownQuadtreeCursor{<:RasterGrid,false})
     space = q.grid
     fr, sr = _fastslow(space, _storageranges(space, q.irange, q.jrange)...)
     return GridInterface.LatticeBlock(first(fr) + (first(sr) - 1) * _nfast(space),
@@ -1101,7 +1101,7 @@ has (`_RASTER_CURSOR_LEAFSIZE`), so the keyword reaches only the R-tree.
 Both branches beat GridInterface's generic restriction of the raster's tree:
 a rectangle not aligned with the bisection would root above itself with
 looser extents, and a scattered set would be pruned on rows only (a block's
-[`GridInterface.position_span`](@ref) is a run of whole rows), visiting every
+[`GridInterface.index_span`](@ref) is a run of whole rows), visiting every
 block of a member's row.
 """
 function GridInterface.subtree(space::RasterGrid, inds::AbstractVector{<:Integer};

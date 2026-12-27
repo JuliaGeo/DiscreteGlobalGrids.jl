@@ -26,7 +26,7 @@ lookup = DGG.CellLookup(grid)
 resolution = Healpix.Resolution(64)
 DGG.ncells(grid), 12 * 64^2
 
-# Their centroids agree as well. The lookup maps array position `i` to the cell
+# Their centroids agree as well. The lookup maps array index `i` to the cell
 # id occupied by Healpix.jl pixel `i`:
 
 all(i -> collect(Healpix.pix2vecNest(resolution, i)) ≈
@@ -176,7 +176,7 @@ fig2
 # ## Doing it without the DimArray
 #
 # A FITS reader may return a plain `Vector`. `query` returns the selected cell
-# ids, and `globalindex` maps those ids to positions in the level grid, so the
+# ids, and `globalindex` maps those ids to indices in the level grid, so the
 # same cone statistic works without a `DimArray`:
 
 ids = DGG.query(grid, DGG.Intersects(cone))

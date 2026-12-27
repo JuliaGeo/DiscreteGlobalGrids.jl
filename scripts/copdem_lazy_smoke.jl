@@ -86,12 +86,12 @@ function smoke()
     g5 = DGG.levelgrid(sys7, 5)
     columns = covering_chunks(sys7, sys, [tile], 5)
     target = (6.5, 0.5)
-    distance(cpos) = let c = DGG.cellindex(g5, cpos),
+    distance(cpos) = let c = DGG.cell_id(g5, cpos),
                          ll = US.GeographicFromUnitSphere()(DGG.cell_centroid(g5, c))
         (ll[1] - target[1])^2 + (ll[2] - target[2])^2
     end
     column = columns[argmin(distance.(columns))]
-    ancestor = DGG.cellindex(g5, column)
+    ancestor = DGG.cell_id(g5, column)
     dstgrid = DGG.subtree(sys7, ancestor, 12)
     dstspace = DGG.DGGSpace(dstgrid; chunklevel = 5)
     vals = Float32[]

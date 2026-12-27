@@ -20,7 +20,7 @@ to discover mid-execution:
    disagreement) and one is true only at the correctly resolved dependency
    tree, which is not what is installed here (cached-dual-DFS redundancy).
 2. Phase 1's DGG section was revised during review and now states the
-   covering law correctly (`node_extent` bounds descendant geometry, not
+   covering law correctly (`descendant_extent` bounds descendant geometry, not
    descendant caps — see P4, retracted); one CopernicusDEM cursor gap remains.
 3. Two motivations are mis-calibrated: Phase 3 is an architecture change with
    no throughput payoff, and Phase 5 is a 1.3 GiB memory fix presented as tidiness.
@@ -165,17 +165,17 @@ Two adjacent facts:
 **Change (applied):** Phase 7 now cites the file, the re-resolve precondition,
 the null result, and the one measurement still open.
 
-### P4. `node_extent` covers descendant polygons, not descendant caps — retracted as a defect (plan:180-239)
+### P4. `descendant_extent` covers descendant polygons, not descendant caps — retracted as a defect (plan:180-239)
 
-The first version of this review reported a law violation: `node_extent(parent)`
-does not contain `node_extent(child)` or `cell_cap(child)` (measured
+The first version of this review reported a law violation: `descendant_extent(parent)`
+does not contain `descendant_extent(child)` or `cell_cap(child)` (measured
 `(d + r_child) / r_parent`: S2 1.115 at L0→L1, ISEA4R 1.020, IGeo7 1.012, H3
 0.99974), and recommended materialising internal extents bottom-up with
 `merge_caps`. That recommendation is withdrawn. The covering law
 (`src/interface/system.jl:147-174`) is a bound over every descendant cell's
 *geometry* through `maxlevel`; caps are inflated bounds, not geometry, so a
-hierarchy of `node_extent`s is not nested and is not meant to be. Pruning a
-node by `node_extent` against a geometry-derived query is sound: it can only
+hierarchy of `descendant_extent`s is not nested and is not meant to be. Pruning a
+node by `descendant_extent` against a geometry-derived query is sound: it can only
 drop pairs whose overlap existed between two caps' unused over-coverage, never
 a pair with a geometrically possible contribution.
 
@@ -183,15 +183,15 @@ The plan as revised already states this correctly (plan:191-200, laws at
 225-234, Phase 2 gate at 270-274, definition of done at 600-602) and traverses
 `treeify(space.grid)` to the chunk frontier instead of building a `PartialGrid`
 at `chunklevel`, which is the right construction: frontier nodes stay internal
-nodes whose extent is `node_extent`, and the tight `cell_cap` appears only at
+nodes whose extent is `descendant_extent`, and the tight `cell_cap` appears only at
 literal cell leaves, where there is nothing below to cover. The only gate that
 follows is the one the plan now has — no geometric false negatives, with the
 flat cap join as an upper bound — not identity with the cap join.
 
 Because three reviewers in a row misread this, the distinction is now stated
-as a contract in the `node_extent`, `cell_cap`, `cells_cap`, `merge_caps` and
+as a contract in the `descendant_extent`, `cell_cap`, `cells_cap`, `merge_caps` and
 cursor docstrings (see "Follow-up edits" below), so that future readers cannot
-take `node_extent` for a cap over caps.
+take `descendant_extent` for a cap over caps.
 
 Adapter facts that still apply to the revised Phase 1 (verified empirically
 on IGeo7/S2/CopDEM spaces); the first two are already handled by traversing
@@ -200,8 +200,8 @@ reason that choice is necessary:
 
 - the cursor's leaf `child_indices_extents` returns tight `cell_cap`s
   (`src/engine/cursor.jl:265-275`); IGeo7 L0 `cell_cap` radius 0.652 vs
-  `node_extent` 0.783, a 17 % shortfall that does not cover aperture-7
-  overhang. The adapter must override leaf extents, not only `node_extent`.
+  `descendant_extent` 0.783, a 17 % shortfall that does not cover aperture-7
+  overhang. The adapter must override leaf extents, not only `descendant_extent`.
   Because `chunkextents(::DGGSpace) = space.caps` (`src/regridding.jl:161`),
   the shortfall is invisible to the existing `capscover` test and would only
   surface in live queries — keep that override after cutover.
@@ -533,7 +533,7 @@ Phase 6 dims/types) were run with `julia --project` on this checkout using
 ## Follow-up edits (2026-08-22)
 
 Rulings received on the four premises: repin as things have merged; `refine`
-settable once; re-check the cached DFS; `node_extent` covers descendant
+settable once; re-check the cached DFS; `descendant_extent` covers descendant
 polygons, not caps, and that must be unmissable in the docs. Applied:
 
 **Plan** (`2026-08-21-regridding-simplification-plan.md`, untracked):
@@ -576,16 +576,16 @@ polygons, not caps, and that must be unmissable in the docs. Applied:
   provenance rule); standing law 7 and definition of done updated.
 
 **Docstrings** (uncommitted, docstrings and comments only; package loads):
-`node_extent` and `cap_inflation` in `src/interface/system.jl`; `cell_cap`,
+`descendant_extent` and `cap_inflation` in `src/interface/system.jl`; `cell_cap`,
 `cells_cap`, `merge_caps` in `src/fallbacks/caps.jl`; the default
-`node_extent` in `src/fallbacks/geometry.jl`; `HierarchicalGridCursor`,
+`descendant_extent` in `src/fallbacks/geometry.jl`; `HierarchicalGridCursor`,
 `STI.node_extent(cursor)` and `child_indices_extents` in
 `src/engine/cursor.jl`; the halo soundness comment in `src/engine/halo.jl`;
 `PositionTree` in `src/engine/position_tree.jl`; the trait table row in
 `src/interface/types.jl`; and the per-system comments in S2, ISEA4R, HEALPix,
 CopernicusDEM, H3 and IGeo7. Each states the contract — contains every
 descendant cell's geometry; not required to contain descendants' caps or
-`node_extent`s, and for real systems does not — and what pruning may assume.
+`descendant_extent`s, and for real systems does not — and what pruning may assume.
 No numeric ratios were added, since no committed artifact reproduces them.
 
 **Not executed:** the repin itself (five `Project.toml` edits, `rm

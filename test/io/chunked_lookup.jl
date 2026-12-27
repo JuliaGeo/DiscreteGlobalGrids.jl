@@ -9,7 +9,7 @@
 using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
-    levelgrid, ncells, cellindex, rawid, level, ancestor,
+    levelgrid, ncells, cell_id, rawid, level, ancestor,
     cell_extent, CellVector, CellLookup, Cells, Covering
 import DimensionalData as DD
 using DimensionalData: Lookups
@@ -130,7 +130,7 @@ end
     grid = levelgrid(HEALPixSystem(), 2)
     axis = Encodings.cellaxis(Encodings.ImplicitEncoding(), grid, ncells(grid))
     @test length(axis) == ncells(grid)
-    @test collect(axis) == [cellindex(grid, i) for i in 1:ncells(grid)]
+    @test collect(axis) == [cell_id(grid, i) for i in 1:ncells(grid)]
     manifest = ChunkedLookups.ChunkManifest(axis, 50)
     @test manifest.lengths == [50, 50, 50, 42]
     @test manifest.firstids == [0, 50, 100, 150]
@@ -287,7 +287,7 @@ end
     end
     # A query predicate resolves the same way on a stored axis as on a computed
     # one: the query's answer, intersected with the axis.
-    for pred in (DGG.Intersects(target), DGG.Within(target), DGG.CentroidCovered(target))
+    for pred in (DGG.Intersects(target), DGG.Within(target), DGG.CentroidIn(target))
         want = Lookups.selectindices(naive, pred)
         @test !isempty(want)
         for lookup in (ranged, dense)

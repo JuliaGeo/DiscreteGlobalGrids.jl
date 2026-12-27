@@ -40,7 +40,7 @@ grid = DGG.levelgrid(DGG.IGeo7System(), 4)
 ```
 
 ```@example index
-DGG.cellat(grid, 8.5, 47.4)     # the cell under Zürich, as a typed id
+DGG.cell_id(grid, DGG.cellat(grid, 8.5, 47.4))  # the cell under Zürich: its index, then its typed id
 ```
 
 ```@example index
@@ -63,7 +63,7 @@ conventions.
 | System | A family of grids at different resolutions, such as HEALPix |
 | Grid | A collection of cells at one level, covering the globe or a region |
 | Cell id | A typed identifier for a cell, including its level |
-| Local index | A cell's position in a particular collection or array |
+| Local index | A cell's slot in a particular collection or array |
 | `Cells` dimension | The link between an array's values and its grid cells |
 
 Regridding a monthly raster produces an array with `Cells` and time dimensions.

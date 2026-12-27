@@ -11,23 +11,24 @@ works through smoothing, edge detection and graph traversal.
 
 ## Find neighbours around a cell
 
-`neighbors(grid, cell, k)` returns cells within `k` adjacency steps, excluding
-the centre. `ring(grid, cell, k)` returns only the cells at step `k`. Each ring
-runs counter-clockwise as seen from outside the sphere.
+`neighbors(grid, i, k)` returns the cells within `k` adjacency steps of cell
+`i`, excluding the centre. `ring(grid, i, k)` returns only the cells at step
+`k`. Each ring runs counter-clockwise as seen from outside the sphere.
 
 ```@example neighbors
 import DiscreteGlobalGrids as DGG
 
 grid = DGG.levelgrid(DGG.HEALPixSystem(), 3)
-cell = DGG.cellat(grid, 8.5, 47.4)
+i = DGG.cellat(grid, 8.5, 47.4)        # the index of the cell holding the point
 
-(; first_ring = length(DGG.neighbors(grid, cell)),
-   second_ring = length(DGG.ring(grid, cell, 2)),
-   within_two = length(DGG.neighbors(grid, cell, 2)))
+(; first_ring = length(DGG.neighbors(grid, i)),
+   second_ring = length(DGG.ring(grid, i, 2)),
+   within_two = length(DGG.neighbors(grid, i, 2)))
 ```
 
-Pass a cell id to receive cell ids, or a local integer index to receive local
-indices. On a subset, results include only members of that subset.
+An index in gives indices out. Where typed ids are wanted, pass
+`DGG.cell_id(grid, i)` instead and the neighbours come back as cell ids. On a
+subset, results include only members of that subset.
 
 ```@docs
 neighbors
@@ -87,10 +88,10 @@ For a dimensional array, choose the callback shape with `pass`:
 | Mode | Callback | Use it when |
 | --- | --- | --- |
 | `Neighbors()` | `f(cell, neighbors)` with indexed cell handles | The callback needs cell identity or controls data access |
-| `Values()` | `f(cell, value, neighbors)` with values at one non-spatial position | Each time or band slice needs the same scalar kernel |
+| `Values()` | `f(cell, value, neighbors)` with values at one non-spatial index | Each time or band slice needs the same scalar kernel |
 | `NeighborSlices()` | `f(cell, center_slice, neighbor_slices)` | One call needs each cell's whole time series or other non-spatial slice |
 
-`Values()` preserves the input dimensions and visits each non-spatial position.
+`Values()` preserves the input dimensions and visits each non-spatial index.
 `NeighborSlices()` makes one call per cell and collects one return value per cell.
 See its reference below for the exact slice and output contracts.
 
@@ -127,8 +128,7 @@ the ring argument widens. The same keyword drives the one-argument
 halo follows the radius.
 
 ```@example neighbors
-cells = DGG.CellVector(grid)
-i = DGG.localindex(cells, cell)
+cells = DGG.CellVector(grid)           # the whole level, so `i` names the same cell
 
 within3 = DGG.mapneighbors((c, nbrs) -> [DGG.localindex(h) for h in nbrs], cells;
     neighborhood = DGG.Disc(3))
@@ -186,7 +186,7 @@ DiscreteGlobalGrids.NeighborCallbackError
 
 ## Neighbours across levels
 
-`member_neighbors` finds adjacent members of a mixed-level `MultiOrderCellSet`.
+`member_neighbors` finds adjacent members of a mixed-level `MultiLevelSet`.
 Use it when the cells themselves have different resolutions; ordinary
 `neighbors` queries a collection at one level.
 

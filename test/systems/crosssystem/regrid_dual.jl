@@ -26,7 +26,7 @@ const HEALPIX = DGG.HEALPixSystem()
 const ISEA4R = DGG.ISEA4RSystem()
 
 # A grid chunked by the ancestor level `a`.
-bylevel(g, a) = GrI.mockchunks(g, GrI.LevelChunks(a))
+bylevel(g, a) = GrI.mockchunks(g, DGG.Hierarchy.LevelChunks(a))
 
 unit(v) = (n = sqrt(sum(abs2, v)); GO.UnitSphericalPoint(v[1] / n, v[2] / n, v[3] / n))
 midpoint(a, b) = unit((a[1] + b[1], a[2] + b[2], a[3] + b[3]))
@@ -53,7 +53,7 @@ function alldualcells(sys, lvl)
     unmapped = 0
     kinds = Set{GR.BasisKind}()
     for i in 1:Int(GR.ncells(grid))
-        c = DGG.cellindex(grid, i)
+        c = DGG.cell_id(grid, i)
         centre = DGG.cell_centroid(grid, c)
         for v in DGG.cell_boundary(grid, c)
             cell = GR.dualcellat(smp, midpoint(centre, v))
@@ -189,12 +189,12 @@ querybytes(row, smp, p) =
                 # Every defect the level has, alongside the sample: a pentagon
                 # or a low-valence corner is where a fan-finding mistake hides.
                 defects = [i for i in 1:Int(GR.ncells(grid))
-                           if DGG.neighborcount(grid, DGG.cellindex(grid, i)) <
+                           if DGG.neighborcount(grid, DGG.cell_id(grid, i)) <
                               DGG.maxneighbors(sys, DGG.Vertex())]
                 checked = 0
                 agreed = true
                 for i in unique(vcat(picks, first(defects, 12)))
-                    host = DGG.cellindex(grid, i)
+                    host = DGG.cell_id(grid, i)
                     centre = DGG.cell_centroid(grid, host)
                     for v in DGG.cell_boundary(grid, host)
                         want = incidentcells(grid, host, v, 1e-7)
@@ -285,7 +285,7 @@ querybytes(row, smp, p) =
                 worstseam = 0.0
                 for _ in 1:300
                     i = rand(rng, 1:Int(GR.ncells(grid)))
-                    c = DGG.cellindex(grid, i)
+                    c = DGG.cell_id(grid, i)
                     nbrs = collect(DGG.neighbors(grid, c, 1; connectivity = DGG.Edge()))
                     isempty(nbrs) && continue
                     d = rand(rng, nbrs)
@@ -374,7 +374,7 @@ querybytes(row, smp, p) =
         # A rooted subtree of one level. Its border cells' dual cells need cells
         # outside it, which have no local index here at all — so the query is a
         # rim rather than a stencil closed over whatever the subtree does hold.
-        sub = DGG.subtree(IGEO7, DGG.cellindex(DGG.levelgrid(IGEO7, 1), 3), 3)
+        sub = DGG.subtree(IGEO7, DGG.cell_id(DGG.levelgrid(IGEO7, 1), 3), 3)
         smp = GR.sampler(GR.BarycentricPoint(), sub)
         # Topology is read on the complete level, so a ring is never one cell
         # short where the subtree ends.
@@ -405,7 +405,7 @@ querybytes(row, smp, p) =
         # the cell holding it has no local index, so no dual cell around it can
         # be written here.
         whole = DGG.levelgrid(IGEO7, 3)
-        away = DGG.cell_centroid(whole, DGG.cellindex(whole, 1))
+        away = DGG.cell_centroid(whole, DGG.cell_id(whole, 1))
         @test GR.weightsat!(row, smp, away) === GR.WeightsRim
         @test isempty(row)
     end

@@ -21,7 +21,7 @@ A tree node also answers the hooks GridInterface's generic verbs read;
 | hook | answers |
 |---|---|
 | `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf; the one builder every intent and `subtree(grid, cells)` reach |
-| `GridInterface.position_span(node)` | a bound on the grid positions beneath the node, which the generic `subtree` prunes by |
+| `GridInterface.index_span(node)` | a bound on the grid indices beneath the node, which the generic `subtree` prunes by |
 | `SpatialTreeInterface.node_extent_is_expensive(::Type{<:Node})` | whether a dual-tree sweep should carry child extents across visits |
 
 ## Hierarchy traits
@@ -32,8 +32,8 @@ ordering and point-location methods efficiently.
 ```@docs
 has_sorted_subtrees
 has_congruent_refinement
-has_direct_location
-node_extent
+location_is_analytic
+descendant_extent
 ```
 
 ## Geometry and traversal hooks

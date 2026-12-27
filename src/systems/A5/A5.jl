@@ -24,20 +24,20 @@ twelve faces in origin order.
 
 [`has_sorted_subtrees`](@ref) is `false` because contiguity is not established
 across the level-0 fan-out. Location and topology use A5's native arithmetic;
-neighbours are wound counter-clockwise. [`node_extent`](@ref) uses the generic
+neighbours are wound counter-clockwise. [`descendant_extent`](@ref) uses the generic
 cell cap with inflation `1.75`; the subtree border also uses its fallback.
 """
 module A5
 
-# `node_extent` and `descendant_range` use the generic implementations.
+# `descendant_extent` and `descendant_range` use the generic implementations.
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
-    AbstractCellIndex, Connectivity, Vertex, Edge, HierarchicalLevelGrid,
-    ncells, cellindex, cell_boundary, cell_centroid,
+    AbstractCellID, Connectivity, Vertex, Edge, HierarchicalLevelGrid,
+    ncells, cell_id, cell_boundary, cell_centroid,
     globalindex, rawid,
     cellat, neighbors, ring, one_ring, system, level,
-    cellindextype, levels, levelgrid, rootcells, children,
-    cap_inflation, maxneighbors, has_sorted_subtrees, has_direct_location,
+    cellidtypes, levels, levelgrid, rootcells, children,
+    cap_inflation, maxneighbors, has_sorted_subtrees,
     ancestor, descendants
 
 import GeometryOps as GO

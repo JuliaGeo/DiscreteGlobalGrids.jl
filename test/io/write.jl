@@ -11,7 +11,7 @@ module DGGSIOWriteTests
 using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, CellVector, CellLookup,
-    Cells, DGGSFormatError, levelgrid, ncells, cellindex, descendants, ancestor, rawid,
+    Cells, DGGSFormatError, levelgrid, ncells, cell_id, descendants, ancestor, rawid,
     describe_store, dggread
 import DimensionalData as DD
 
@@ -206,7 +206,7 @@ else
         # sortedness at open. Kills a writer that stores whatever it is handed.
         A = DD.DimArray(ELEV, Cells(LOOKUP); name=:elevation)
         reversed = reverse(A; dims=Cells)
-        @test eltype(DD.val(DD.dims(reversed, Cells))) <: DGG.AbstractCellIndex
+        @test eltype(DD.val(DD.dims(reversed, Cells))) <: DGG.AbstractCellID
 
         @test_throws DGGSFormatError DGG.dggwrite(dest("rev1.zarr"), reversed)
         @test_throws DGGSFormatError DGG.dggwrite(dest("rev2.zarr"), reversed;
@@ -376,7 +376,7 @@ else
         a5 = DGG.A5System()
         @test !DGG.has_sorted_subtrees(a5)
         grid = levelgrid(a5, 2)
-        plan = WRITE._chunkplan(:auto, grid, [DGG.cellindex(grid, i) for i in 1:60], 20)
+        plan = WRITE._chunkplan(:auto, grid, [DGG.cell_id(grid, i) for i in 1:60], 20)
         @test plan.ancestor_level === nothing
         @test plan.chunklength == 20
     end
@@ -641,7 +641,7 @@ else
         # xarray reads a fill value as a mask and promotes the ids to Float64.
         hsys = HEALPixSystem()
         hgrid = levelgrid(hsys, 2)
-        hcells = [cellindex(hgrid, i) for i in 1:ncells(hgrid)]
+        hcells = [cell_id(hgrid, i) for i in 1:ncells(hgrid)]
         tas = DD.DimArray(Float32.(1:length(hcells)),
             (Cells(CellLookup(CellVector(hsys, 2, hcells))),); name=:tas)
 

@@ -90,7 +90,7 @@ The screen footprint of a spherical cap: how many pixels its rim reaches, how
 many pixels a radian comes out as there, and whether any of it is inside the
 padded viewport.
 
-A cap is the right thing to test because `node_extent` gives one that covers a
+A cap is the right thing to test because `descendant_extent` gives one that covers a
 cell *and every cell beneath it*, so a cap that misses the screen rules out the
 whole subtree in one go.
 
@@ -233,7 +233,7 @@ function _keepvisible(pyr::CellPyramid, view::ScreenView, candidates::AbstractVe
     scales = Float64[]
     for i in lo:hi
         c = candidates[i]
-        cap = DGG.node_extent(pyr.system, c)
+        cap = DGG.descendant_extent(pyr.system, c)
         _angle(pyr.capcentre, cap.point) <= cap.radius + pyr.capradius || continue
         _, scale, visible = capdisc(view, cap)
         visible || continue

@@ -129,7 +129,7 @@ function Base.iterate(e::ScanSideEngine{CV,K,SHORT},
     k, wj, hj = s.k, s.wj, s.hj
     while k <= n
         wj = _advance(w, wj, k)
-        c = cellindex(cv.grid, _leaf_at(w, wj, k))
+        c = cell_id(cv.grid, _leaf_at(w, wj, k))
         short = false
         for nb in neighbors(cv.grid, c, 1; connectivity = e.connectivity)
             q, hj = _cursor_find(w, wj, hj, globalindex(cv.grid, nb)::Int)
@@ -165,7 +165,7 @@ function _region_side(region::Region, connectivity::Connectivity, cells::Bool,
 end
 
 _celltype(cv::CellVector) = eltype(cv)
-_celltype(grid::AbstractGrid) = cellindextype(system(grid))
+_celltype(grid::AbstractGrid) = first(cellidtypes(system(grid)))
 
 function _side_engine(pg::PartialGrid, connectivity::Connectivity, ::Val{true})
     r = _whole_subtree_range(pg)

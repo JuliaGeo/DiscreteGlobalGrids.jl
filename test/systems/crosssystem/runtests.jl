@@ -7,9 +7,9 @@ module CrossSystemTests
 using Test
 import DiscreteGlobalGrids as DGG
 import GridInterface as GrI
-using DiscreteGlobalGrids: systems, levels, levelgrid, ncells, cellindex,
+using DiscreteGlobalGrids: systems, levels, levelgrid, ncells, cell_id,
     cell_boundary, cell_centroid, cellat, neighbors, ring, level, children,
-    descendants, subtree, border, interior, Vertex, Edge, PartialGrid
+    descendants, subtree, border, interior, Vertex, Edge, PartialGrid, localindex
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel
@@ -19,7 +19,7 @@ using .DGGTestHelpers: syslabel
 function sample_cells(grid, n::Int)
     total = ncells(grid)
     step = max(1, total ÷ n)
-    return [cellindex(grid, i) for i in 1:step:total]
+    return [cell_id(grid, i) for i in 1:step:total]
 end
 
 
@@ -108,14 +108,14 @@ eager_interior(sys, c, l; kw...) =
             @test ncells(g) > 0
             @test DGG.system(g) == sys
 
-            # `has_direct_location` is a declaration, and a declaration can
+            # `location_is_analytic` is a declaration, and a declaration can
             # drift from the methods it stands for. It must say `true` exactly
             # when `cellat` on the complete level grid reaches a method of this
             # system's own rather than the interface-wide search.
-            p = cell_centroid(g, cellindex(g, 1))
+            p = cell_centroid(g, cell_id(g, 1))
             own = which(cellat, Base.typesof(g, p)).sig.parameters[2] !==
                   DGG.AbstractGrid
-            @test DGG.has_direct_location(sys) == own
+            @test DGG.location_is_analytic(g) == own
         end
     end
 
@@ -125,7 +125,7 @@ eager_interior(sys, c, l; kw...) =
         fallback = Set([:A5System])
         for sys in systems()
             n = nameof(typeof(sys))
-            c = cellindex(levelgrid(sys, first(levels(sys))), 1)
+            c = cell_id(levelgrid(sys, first(levels(sys))), 1)
             m = which(DGG.border_engine, Base.typesof(sys, c, level(c), Vertex()))
             # "Ships an automaton" is "the selected method is not the generic
             # descendant scan" — not "the method lives in the system's own
@@ -207,7 +207,7 @@ eager_interior(sys, c, l; kw...) =
             subset = sort(probes)
             pg = PartialGrid(sys, l, subset)
             missed = [c for c in subset
-                      if searched(pg, cell_centroid(grid, c)) !== c]
+                      if searched(pg, cell_centroid(grid, c)) !== localindex(pg, c)]
             @test isempty(missed)
             isempty(missed) || @info "$name: cellat missed its own cell" first(missed, 5)
         end
@@ -216,7 +216,7 @@ eager_interior(sys, c, l; kw...) =
             l = min(2, last(levels(sys)))
             grid = levelgrid(sys, l)
             # Every third cell, so every member has non-members beside it.
-            held = [cellindex(grid, i) for i in 1:3:ncells(grid)]
+            held = [cell_id(grid, i) for i in 1:3:ncells(grid)]
             pg = PartialGrid(sys, l, held)
 
             # Composing the complete level's answer with membership gives what
@@ -225,11 +225,11 @@ eager_interior(sys, c, l; kw...) =
                          if cellat(pg, cell_centroid(grid, c)) !==
                             searched(pg, cell_centroid(grid, c))]
             @test isempty(disagreed)
-            @test all(c -> cellat(pg, cell_centroid(grid, c)) === c, held)
+            @test all(c -> cellat(pg, cell_centroid(grid, c)) === localindex(pg, c), held)
 
             # A cell of the level the subset does not hold is outside coverage.
             @test all(2:3:ncells(grid)) do i
-                cellat(pg, cell_centroid(grid, cellindex(grid, i))) === nothing
+                cellat(pg, cell_centroid(grid, cell_id(grid, i))) === nothing
             end
 
             # Composing costs the complete level's arithmetic and a binary
@@ -243,8 +243,9 @@ eager_interior(sys, c, l; kw...) =
             # cells alone would hand back the member whose boundary it is on.
             shared = nothing
             for c in held, v in cell_boundary(grid, c)
-                owner = cellat(grid, v)
-                owner === nothing && continue
+                i = cellat(grid, v)
+                i === nothing && continue
+                owner = cell_id(grid, i)
                 (owner == c || owner in pg) && continue
                 shared = (c, v)
                 break
@@ -253,7 +254,7 @@ eager_interior(sys, c, l; kw...) =
             if shared !== nothing
                 c, v = shared
                 @test cellat(pg, v) === nothing
-                @test searched(pg, v) === c
+                @test searched(pg, v) === localindex(pg, c)
             end
         end
 
@@ -288,7 +289,7 @@ eager_interior(sys, c, l; kw...) =
                     depth >= 2 && @test length(bnd) < length(kids)
 
                     @test allunique(bnd)
-                    @test eltype(bnd) === DGG.cellindextype(sys)
+                    @test eltype(bnd) === first(DGG.cellidtypes(sys))
 
                     # The interface documents the border's order as ascending
                     # canonical order unless a system says otherwise, and none
@@ -324,7 +325,7 @@ eager_interior(sys, c, l; kw...) =
         # (a) the leaves emit exactly `want`, once each; (b) every node and leaf
         # cap bounds its members' cells; (c) `subtree_indices` is the members in
         # traversal order; (d) `split_weight` bounds them and never grows going
-        # down. `pos(k)` is the grid position an emitted `k` names.
+        # down. `pos(k)` is the grid index an emitted `k` names.
         function laws(t, want, grid, pos)
             ok = true
             function visit(n, w0)
@@ -348,16 +349,16 @@ eager_interior(sys, c, l; kw...) =
             ch = GrI.chunks(grid, 1)
             return Any[1:N, 2:(N ÷ 3), (N ÷ 2):N, scatter(5, 1), scatter(N ÷ 4, 2),
                 scatter(N ÷ 2, 3), [N ÷ 2], N:N, Int[], 1:0, ch[1], ch[length(ch)],
-                collect(GrI.parentpositions(ch[(length(ch) + 1) ÷ 2]))]
+                collect(GrI.parentindices(ch[(length(ch) + 1) ÷ 2]))]
         end
         ig = levelgrid(DGG.IGeo7System(), 3)
-        band = PartialGrid(DGG.IGeo7System(), 3, [cellindex(ig, i) for i in 1:ncells(ig) if 0.2 < cell_centroid(ig, cellindex(ig, i))[3] < 0.6])
+        band = PartialGrid(DGG.IGeo7System(), 3, [cell_id(ig, i) for i in 1:ncells(ig) if 0.2 < cell_centroid(ig, cell_id(ig, i))[3] < 0.6])
         for g in (levelgrid(DGG.HEALPixSystem(), 3), ig, levelgrid(DGG.H3System(), 2), band),
             cs in cellsets(g), hint in (GrI.Balanced(), GrI.ForSweeps())
-            cells = collect(Int, cs isa GrI.Subset ? GrI.parentpositions(cs) : cs)
+            cells = collect(Int, cs isa GrI.Subset ? GrI.parentindices(cs) : cs)
             @test laws(GrI.subtree(g, cs; leaf_capacity = hint), cells, g, identity)
             cs isa GrI.Subset && continue
-            # (e) a subset's own tree emits its own positions, naming the parent's cells
+            # (e) a subset's own tree emits its own indices, naming the parent's cells
             s = GrI.subset(g, cells)
             @test laws(GrI.treeify(s; leaf_capacity = hint), collect(1:length(cells)), g, k -> cells[k])
         end

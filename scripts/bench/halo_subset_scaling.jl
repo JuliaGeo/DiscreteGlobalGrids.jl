@@ -22,7 +22,7 @@ best(f, reps = 3) = minimum(begin
 end for _ in 1:reps)
 
 sys = HEALPixSystem()
-root = cellindex(levelgrid(sys, 0), 1)
+root = cell_id(levelgrid(sys, 0), 1)
 
 # Stable control that does not use the subset path.
 whole = subtree(sys, root, 10)
@@ -35,7 +35,7 @@ println("the batch cliff — a contiguous block of the level-8 grid")
 @printf("%10s %10s %10s %8s\n", "members", "halo", "ms", "xctl")
 grid8 = levelgrid(sys, 8)
 for n in (2047, 2048, 2049, 4096)
-    pg = PartialGrid(sys, 8, [cellindex(grid8, p) for p in 1:n])
+    pg = PartialGrid(sys, 8, [cell_id(grid8, p) for p in 1:n])
     h = length(collect(halo(pg)))
     ms = best(() -> collect(halo(pg)))
     @printf("%10d %10d %10.3f %8.1f\n", n, h, ms, ms / control)
@@ -46,7 +46,7 @@ end
 function holed(sys, c, l)
     r = descendant_range(sys, c, l)
     g = levelgrid(sys, l)
-    ids = [cellindex(g, p) for p in r]
+    ids = [cell_id(g, p) for p in r]
     deleteat!(ids, length(ids) ÷ 2)          # create an interior halo component
     return PartialGrid(sys, l, ids; root = c)
 end
@@ -92,7 +92,7 @@ rng = MersenneTwister(7)
 for frac in (0.02, 0.1, 0.5)
     k = round(Int, ncells(grid7) * frac)
     ps = sort(randperm(rng, ncells(grid7))[1:k])
-    pg = PartialGrid(sys, 7, [cellindex(grid7, p) for p in ps])
+    pg = PartialGrid(sys, 7, [cell_id(grid7, p) for p in ps])
     cv = CellVector(pg)
     h = length(collect(halo(cv)))
     mg = best(() -> collect(halo(pg)))

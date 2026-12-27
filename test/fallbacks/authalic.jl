@@ -10,7 +10,7 @@
 #   3. Covering law. The conformance harness is the oracle, but the
 #      necessity of the inflation is shown separately: against the TIGHTEST
 #      sound base cap the warp really does push descendants out, so a wrapper
-#      that forwarded `node_extent` would under-cover.
+#      that forwarded `descendant_extent` would under-cover.
 #   4. FRAME. The wrapper reads its base grid as authalic, so a system that
 #      publishes geodetic latitude itself must be refused rather than converted
 #      twice. Which frame a system is in is measured, not asserted: an
@@ -45,17 +45,17 @@ const BASE = HEALPixSystem()
 const SYS = AuthalicSystem(BASE)
 
 # A stub whose node extent becomes non-convex if inflated. The test only uses
-# its `node_extent` method.
+# its `descendant_extent` method.
 struct WideExtentStub <: DGG.AbstractHierarchicalGridSystem
     radius::Float64
 end
 
-DGG.node_extent(sys::WideExtentStub, ::DGG.AbstractCellIndex) =
+DGG.descendant_extent(sys::WideExtentStub, ::DGG.AbstractCellID) =
     US.SphericalCap(FB.USPoint(0.0, 0.0, 1.0), sys.radius)
 
 # A deterministic spread of cells: no RNG, so a failure names the same cell on
 # every run and on every machine.
-spread(grid, n::Int) = [cellindex(grid, i) for i in 1:max(1, ncells(grid) ÷ n):ncells(grid)]
+spread(grid, n::Int) = [cell_id(grid, i) for i in 1:max(1, ncells(grid) ÷ n):ncells(grid)]
 
 @testset "authalic wrapper" begin
 
@@ -150,14 +150,14 @@ end
         @test level(g) == l
         @test parent(g) === b
         for i in (1, 2, ncells(g) ÷ 3, ncells(g))
-            c = cellindex(g, i)
-            @test c === cellindex(b, i)
+            c = cell_id(g, i)
+            @test c === cell_id(b, i)
             @test globalindex(g, c) == i
         end
         # A cell that is not in the grid is a `nothing`, never an error.
-        l < maxlevel(SYS) && @test globalindex(g, first(children(SYS, cellindex(g, 1)))) === nothing
-        @test_throws BoundsError cellindex(g, 0)
-        @test_throws BoundsError cellindex(g, ncells(g) + 1)
+        l < last(levels(SYS)) && @test globalindex(g, first(children(SYS, cell_id(g, 1)))) === nothing
+        @test_throws BoundsError cell_id(g, 0)
+        @test_throws BoundsError cell_id(g, ncells(g) + 1)
     end
 
     # `system(levelgrid(sys, l)) === sys` is what the cursor and the conformance
@@ -169,10 +169,10 @@ end
     @test system(AuthalicGrid(levelgrid(BASE, 2))) === SYS
 
     # The hierarchical surface is the base system's, verbatim.
-    @test cellindextype(SYS) === cellindextype(BASE)
-    @test cellindextypes(SYS) === cellindextypes(BASE)
+    @test first(cellidtypes(SYS)) === first(cellidtypes(BASE))
+    @test cellidtypes(SYS) === cellidtypes(BASE)
     @test levels(SYS) == levels(BASE)
-    @test maxlevel(SYS) == maxlevel(BASE)
+    @test last(levels(SYS)) == last(levels(BASE))
     @test collect(rootcells(SYS)) == collect(rootcells(BASE))
     @test has_sorted_subtrees(SYS) == has_sorted_subtrees(BASE)
     @test has_congruent_refinement(SYS) == has_congruent_refinement(BASE)
@@ -214,7 +214,7 @@ end
     end))
 
     # A subset composes the other way round: the wrapper goes on the system.
-    ids = [cellindex(levelgrid(BASE, 3), i) for i in 1:20]
+    ids = [cell_id(levelgrid(BASE, 3), i) for i in 1:20]
     @test_throws ArgumentError AuthalicGrid(PartialGrid(BASE, 3, ids))
     @test occursin("PartialGrid(AuthalicSystem(sys), level, ids)",
         sprint(showerror, try
@@ -330,10 +330,10 @@ end
     # The warp is a homeomorphism of the sphere and adjacent cells share their
     # corners, so the warped cells still tile the sphere exactly.
     g = levelgrid(SYS, 3)
-    @test sum(cell_area(g, cellindex(g, i)) for i in 1:ncells(g)) ≈ 4pi rtol = 1e-12
+    @test sum(cell_area(g, cell_id(g, i)) for i in 1:ncells(g)) ≈ 4pi rtol = 1e-12
     # ... but they are no longer equal-area: that is what the warp costs, and
     # what makes the base grid the one to read areas off.
-    areas = [cell_area(g, cellindex(g, i)) for i in 1:ncells(g)]
+    areas = [cell_area(g, cell_id(g, i)) for i in 1:ncells(g)]
     @test maximum(areas) / minimum(areas) > 1.005
 end
 
@@ -342,15 +342,16 @@ end
         g = levelgrid(SYS, l)
         for c in spread(g, 24)
             centroid = cell_centroid(g, c)
-            @test cellat(g, centroid) == c
+            i = localindex(g, c)        # `cellat` answers the index
+            @test cellat(g, centroid) == i
             # Interior points that are not the centroid, so that a lookup that
             # merely matched centroids could not pass.
             for v in cell_boundary(g, c)
-                @test cellat(g, US.slerp(centroid, v, 0.5)) == c
+                @test cellat(g, US.slerp(centroid, v, 0.5)) == i
             end
             # The degree method takes geodetic longitude and latitude.
             lon, lat = FB.lonlat(centroid)
-            @test cellat(g, lon, lat) == c
+            @test cellat(g, lon, lat) == i
         end
     end
 
@@ -365,10 +366,11 @@ end
     for c in spread(fine, 16)
         geodetic = FB.lonlat(cell_centroid(fine, c))
         authalic = FB.lonlat(cell_centroid(unwarped, c))
-        @test cellat(fine, geodetic...) == c
+        i = localindex(fine, c)
+        @test cellat(fine, geodetic...) == i
         abs(geodetic[2] - authalic[2]) < 0.05 && continue
         displaced += 1
-        @test cellat(fine, authalic...) != c
+        @test cellat(fine, authalic...) != i
     end
     @test displaced > 0
 end
@@ -377,13 +379,13 @@ end
 # 4. The covering law
 # ===========================================================================
 
-@testset "node_extent inflates, and has to" begin
+@testset "descendant_extent inflates, and has to" begin
     stretch = FB.authalic_stretch(WGS84)
     for l in 0:3
         g = levelgrid(SYS, l)
         for c in spread(g, 6)
-            basecap = node_extent(BASE, c)
-            cap = node_extent(SYS, c)
+            basecap = descendant_extent(BASE, c)
+            cap = descendant_extent(SYS, c)
             @test cap.radius ≈ stretch * basecap.radius rtol = 1e-12
             @test cap.point == FB.geodetic_point(WGS84, basecap.point)
             # Convex, so the harness's vertex sampling is a sound proxy.
@@ -394,7 +396,7 @@ end
     # NECESSITY. Against the tightest cap that is sound in the base frame — the
     # exact maximum distance from the cell's centroid to any descendant vertex —
     # the warp pushes descendants OUT for some cells: a wrapper that forwarded
-    # `node_extent` unchanged would under-cover, which is the silent kind of
+    # `descendant_extent` unchanged would under-cover, which is the silent kind of
     # wrong. The same measurement shows the bound is not merely necessary but
     # sufficient: `stretch` covers every one of them.
     pushed_out = 0
@@ -436,14 +438,14 @@ end
     # left to a system that might one day grow into it.
     threshold = (pi / 2) / stretch
     c0 = DGG.LevelIndex(0, 0)
-    narrow = node_extent(AuthalicSystem(WideExtentStub(0.999 * threshold)), c0)
+    narrow = descendant_extent(AuthalicSystem(WideExtentStub(0.999 * threshold)), c0)
     @test narrow.radius <= pi / 2
     @test narrow.radius < FB.full_sphere_cap().radius
     # ... and everything above it, including a base extent that is already the
     # full sphere. Note that `1.5` would NOT be here: 1.5 · L is 1.507, still
     # inside the quadrant, which is the arithmetic this threshold is about.
     for r in (1.001 * threshold, 1.57, pi / 2, FB.full_sphere_cap().radius)
-        wide = node_extent(AuthalicSystem(WideExtentStub(r)), c0)
+        wide = descendant_extent(AuthalicSystem(WideExtentStub(r)), c0)
         @test wide.radius == FB.full_sphere_cap().radius
         @test wide.point == FB.full_sphere_cap().point
     end
@@ -454,11 +456,11 @@ end
     for l in (0, 2)
         g = levelgrid(SYS, l)
         for c in spread(g, 4)
-            chain = [(c, node_extent(SYS, c))]
+            chain = [(c, descendant_extent(SYS, c))]
             cur = c
             for _ in 1:3
                 cur = children(SYS, cur)[end]
-                push!(chain, (cur, node_extent(SYS, cur)))
+                push!(chain, (cur, descendant_extent(SYS, cur)))
                 deep = levelgrid(SYS, level(cur))
                 for p in cell_boundary(deep, cur), (_, cap) in chain
                     @test US.spherical_distance(cap.point, p) <= cap.radius + 1e-12
@@ -491,7 +493,7 @@ end
 
 @testset "PartialGrid over an AuthalicSystem" begin
     complete = levelgrid(SYS, 4)
-    ids = [cellindex(complete, i) for i in 1:7:ncells(complete)]
+    ids = [cell_id(complete, i) for i in 1:7:ncells(complete)]
     pg = PartialGrid(SYS, 4, ids)
     @test system(pg) === SYS
     @test ncells(pg) == length(ids)
@@ -504,18 +506,18 @@ end
     for c in ids[1:13:end]
         hits = STI.query(tree, cap -> FB.cap_contains(cap, cell_centroid(pg, c)))
         @test localindex(pg, c) in hits
-        @test cellat(pg, cell_centroid(pg, c)) == c
+        @test cellat(pg, cell_centroid(pg, c)) == localindex(pg, c)
     end
 
     # The subtree form, which is where `descendant_range` has to survive the wrap.
-    root = cellindex(levelgrid(SYS, 1), 5)
+    root = cell_id(levelgrid(SYS, 1), 5)
     sub = subtree(SYS, root, 4)
     @test ncells(sub) == length(descendants(SYS, root, 4))
     @test system(sub) === SYS
     subtree_tree = treeify(sub)
     for i in (1, 7, ncells(sub))
         hits = STI.query(subtree_tree,
-            cap -> FB.cap_contains(cap, cell_centroid(sub, cellindex(sub, i))))
+            cap -> FB.cap_contains(cap, cell_centroid(sub, cell_id(sub, i))))
         @test i in hits
     end
 end
@@ -550,7 +552,7 @@ end
     # and a lon/lat cell's exact average of it is (sin(lat0) + sin(lat1))/2 — an
     # analytic destination truth that owes nothing to either regridder.
     analytic = vec([(sind(lats[j]) + sind(lats[j+1])) / 2 for i in 1:nlon, j in 1:nlat])
-    values = [cell_centroid(src, cellindex(src, i))[3] for i in 1:ncells(src)]
+    values = [cell_centroid(src, cell_id(src, i))[3] for i in 1:ncells(src)]
 
     wrapped = zeros(length(regridder.dst_areas))
     CR.regrid!(wrapped, regridder, values)

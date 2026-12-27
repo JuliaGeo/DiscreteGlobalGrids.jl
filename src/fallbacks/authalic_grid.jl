@@ -180,15 +180,15 @@ Base.parent(grid::AuthalicGrid) = grid.grid
 # --- the base grid interface ----------------------------------------------
 #
 # Identity forwards; geometry warps. Nothing here reorders or filters, so the
-# `cellindex`/`localindex` bijection is the base grid's, unchanged.
+# `cell_id`/`localindex` bijection is the base grid's, unchanged.
 
 ncells(grid::AuthalicGrid) = ncells(grid.grid)
-cellindex(grid::AuthalicGrid, i::Int) = cellindex(grid.grid, i)
-localindex(grid::AuthalicGrid, c::AbstractCellIndex) = localindex(grid.grid, c)
+cell_id(grid::AuthalicGrid, i::Int) = cell_id(grid.grid, i)
+localindex(grid::AuthalicGrid, c::AbstractCellID) = localindex(grid.grid, c)
 # Delegated rather than left to the `AbstractGrid` bridge: the bridge reads a
 # grid's global index off its local one, which is only the same number when the
 # wrapped grid is complete. This wrapper does not require that.
-globalindex(grid::AuthalicGrid, c::AbstractCellIndex) = globalindex(grid.grid, c)
+globalindex(grid::AuthalicGrid, c::AbstractCellID) = globalindex(grid.grid, c)
 level(grid::AuthalicGrid) = level(grid.grid)
 
 function system(grid::AuthalicGrid)
@@ -200,18 +200,18 @@ end
 # `map` rather than a comprehension: a system that returns a static vector of
 # vertices keeps returning one, so a warped boundary allocates exactly where the
 # unwarped one did.
-cell_boundary(grid::AuthalicGrid, c::AbstractCellIndex) =
+cell_boundary(grid::AuthalicGrid, c::AbstractCellID) =
     map(p -> geodetic_point(grid.transform, p), cell_boundary(grid.grid, c))
 
-cell_centroid(grid::AuthalicGrid, c::AbstractCellIndex) =
+cell_centroid(grid::AuthalicGrid, c::AbstractCellID) =
     geodetic_point(grid.transform, cell_centroid(grid.grid, c))
 
-cell_corners(grid::AuthalicGrid, c::AbstractCellIndex) =
+cell_corners(grid::AuthalicGrid, c::AbstractCellID) =
     map(p -> geodetic_point(grid.transform, p), cell_corners(grid.grid, c))
 
 # The tight boundary-derived cap, so that a wrapped grid without a closed-form
 # cap pays nothing for a looser generic bound.
-cell_cap(grid::AuthalicGrid, c::AbstractCellIndex) = points_cap(cell_boundary(grid, c))
+cell_extent(grid::AuthalicGrid, c::AbstractCellID) = points_cap(cell_boundary(grid, c))
 
 # A closed-form base cap can stay closed-form through the latitude warp. The
 # centre is transformed exactly as the cell centroid is, while the angular
@@ -220,11 +220,11 @@ cell_cap(grid::AuthalicGrid, c::AbstractCellIndex) = points_cap(cell_boundary(gr
 #
 #     d(Φp, Φv) <= authalic_stretch(transform) * d(p, v) <= Lr.
 #
-# The wrapped grids with a closed-form `cell_cap` (HEALPix and IGeo7 level
-# grids) route `cell_cap(::AuthalicGrid{<:TheirLevelGrid}, c)` here, beside
+# The wrapped grids with a closed-form `cell_extent` (HEALPix and IGeo7 level
+# grids) route `cell_extent(::AuthalicGrid{<:TheirLevelGrid}, c)` here, beside
 # their own overrides; `PartialGrid` forwards to its complete grid.
-function _stretched_cell_cap(grid::AuthalicGrid, c::AbstractCellIndex)
-    cap = cell_cap(grid.grid, c)
+function _stretched_cell_cap(grid::AuthalicGrid, c::AbstractCellID)
+    cap = cell_extent(grid.grid, c)
     radius = authalic_stretch(grid.transform) * Float64(cap.radius)
     radius > Float64(pi) / 2 && return full_sphere_cap()
     return SphericalCap(
@@ -232,30 +232,31 @@ function _stretched_cell_cap(grid::AuthalicGrid, c::AbstractCellIndex)
 end
 
 # The one input-side warp: the caller's point is in the geodetic frame this grid
-# publishes, and the grid underneath speaks authalic.
+# publishes, and the grid underneath speaks authalic. The wrapper keeps the
+# wrapped grid's indices, so the answer passes through.
 cellat(grid::AuthalicGrid, p::GO.UnitSphericalPoint) =
     cellat(grid.grid, authalic_point(grid.transform, p))
 
 # A monotone latitude warp preserves adjacency and winding.
-neighbors(grid::AuthalicGrid, c::AbstractCellIndex, k::Integer=1;
+neighbors(grid::AuthalicGrid, c::AbstractCellID, k::Integer=1;
     connectivity::Connectivity=Vertex()) =
     neighbors(grid.grid, c, k; connectivity)
 
 # The latitude warp also preserves degree.
-neighborcount(grid::AuthalicGrid, c::AbstractCellIndex;
+neighborcount(grid::AuthalicGrid, c::AbstractCellID;
     connectivity::Connectivity=Vertex()) =
     neighborcount(grid.grid, c; connectivity)
 
-ring(grid::AuthalicGrid, c::AbstractCellIndex, k::Integer;
+ring(grid::AuthalicGrid, c::AbstractCellID, k::Integer;
     connectivity::Connectivity=Vertex()) =
     ring(grid.grid, c, k; connectivity)
 
 # The `Val` forms reach the wrapped grid's own, so its stack path is kept.
-neighbors(grid::AuthalicGrid, c::AbstractCellIndex, ::Val{K};
+neighbors(grid::AuthalicGrid, c::AbstractCellID, ::Val{K};
     connectivity::Connectivity=Vertex()) where {K} =
     neighbors(grid.grid, c, Val(K); connectivity)
 
-ring(grid::AuthalicGrid, c::AbstractCellIndex, ::Val{K};
+ring(grid::AuthalicGrid, c::AbstractCellID, ::Val{K};
     connectivity::Connectivity=Vertex()) where {K} =
     ring(grid.grid, c, Val(K); connectivity)
 
@@ -290,7 +291,7 @@ levels, ordering, and descendant ranges are forwarded unchanged.
 `AuthalicSystem` throws for the same reason, as does wrapping a system that is
 geodetic already (see `Fallbacks.publishes_geodetic_geometry`).
 
-[`node_extent`](@ref) is recomputed with the analytic
+[`descendant_extent`](@ref) is recomputed with the analytic
 [`authalic_stretch`](@ref) bound because the warp is not an isometry.
 """
 struct AuthalicSystem{S<:AbstractHierarchicalGridSystem,T<:AbstractFloat} <:
@@ -325,39 +326,36 @@ Base.parent(sys::AuthalicSystem) = sys.system
 
 # --- forwarded, because ids are not geometry -------------------------------
 
-cellindextype(sys::AuthalicSystem) = cellindextype(sys.system)
-cellindextypes(sys::AuthalicSystem) = cellindextypes(sys.system)
+cellidtypes(sys::AuthalicSystem) = cellidtypes(sys.system)
 levels(sys::AuthalicSystem) = levels(sys.system)
-maxlevel(sys::AuthalicSystem) = maxlevel(sys.system)
 rootcells(sys::AuthalicSystem) = rootcells(sys.system)
-children(sys::AuthalicSystem, c::AbstractCellIndex) = children(sys.system, c)
-Base.parent(sys::AuthalicSystem, c::AbstractCellIndex) = Base.parent(sys.system, c)
+children(sys::AuthalicSystem, c::AbstractCellID) = children(sys.system, c)
+Base.parent(sys::AuthalicSystem, c::AbstractCellID) = Base.parent(sys.system, c)
 has_sorted_subtrees(sys::AuthalicSystem) = has_sorted_subtrees(sys.system)
 # The warp is a bijection of the sphere applied to shared vertices, so cells
 # that tiled their parent still do.
 has_congruent_refinement(sys::AuthalicSystem) = has_congruent_refinement(sys.system)
 # The wrapper's own `cellat` warps the point and forwards, so it locates
 # directly exactly when the system underneath does.
-has_direct_location(sys::AuthalicSystem) = has_direct_location(sys.system)
 maxneighbors(sys::AuthalicSystem, connectivity::Connectivity) =
     maxneighbors(sys.system, connectivity)
-ancestor(sys::AuthalicSystem, c::AbstractCellIndex, l::Integer) =
+ancestor(sys::AuthalicSystem, c::AbstractCellID, l::Integer) =
     ancestor(sys.system, c, l)
-descendants(sys::AuthalicSystem, c::AbstractCellIndex, l::Integer) =
+descendants(sys::AuthalicSystem, c::AbstractCellID, l::Integer) =
     descendants(sys.system, c, l)
-descendant_range(sys::AuthalicSystem, c::AbstractCellIndex, l::Integer) =
+descendant_range(sys::AuthalicSystem, c::AbstractCellID, l::Integer) =
     descendant_range(sys.system, c, l)
-reindex(::Type{T}, sys::AuthalicSystem, c::AbstractCellIndex) where {T<:AbstractCellIndex} =
-    reindex(T, sys.system, c)
+convertid(::Type{T}, sys::AuthalicSystem, c::AbstractCellID) where {T<:AbstractCellID} =
+    convertid(T, sys.system, c)
 
-# The warp preserves refinement geometry; `node_extent` is overridden below.
+# The warp preserves refinement geometry; `descendant_extent` is overridden below.
 cap_inflation(sys::AuthalicSystem) = cap_inflation(sys.system)
 
 levelgrid(sys::AuthalicSystem, l::Integer) =
     AuthalicGrid(levelgrid(sys.system, l), sys.transform)
 
 """
-    node_extent(sys::AuthalicSystem, c) -> SphericalCap
+    descendant_extent(sys::AuthalicSystem, c) -> SphericalCap
 
 Return the base node extent re-centred at its warped centre and inflated by
 [`authalic_stretch`](@ref). For base cap `(c, r)` and warp `Φ`, the Lipschitz
@@ -369,8 +367,8 @@ so `(Φc, Lr)` covers every warped descendant vertex. If `Lr > π/2`, return the
 full sphere because vertex containment no longer guarantees containment of the
 great-circle boundary arcs.
 """
-function node_extent(sys::AuthalicSystem, c::AbstractCellIndex)
-    cap = node_extent(sys.system, c)
+function descendant_extent(sys::AuthalicSystem, c::AbstractCellID)
+    cap = descendant_extent(sys.system, c)
     radius = authalic_stretch(sys.transform) * Float64(cap.radius)
     # A cap wider than a quadrant is not convex, so containing the warped
     # vertices would no longer contain the arcs between them.

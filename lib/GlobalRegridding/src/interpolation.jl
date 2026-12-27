@@ -66,7 +66,7 @@ sampler(::NearestCell, space) = NearestSampler(space)
 Give weight one to the source cell containing `p`.
 
 The row is cleared on entry and left holding that single entry, named by the
-source grid's position. A point the source covers nowhere leaves the row
+source grid's index. A point the source covers nowhere leaves the row
 empty and answers `WeightsOutside`; the missing policy then decides what the
 destination becomes. Nothing here reads source values and nothing here is told
 about chunks.
@@ -85,8 +85,8 @@ end
 # `Structured` grid with face axes — carries a cell chart: its sample sites are
 # the centres between consecutive axis coordinates, a point's chart coordinates
 # are its face coordinates, and the cell at a lattice index is the face
-# position. A transparent wrapper (`AbstractWrappedGrid`) has the chart of the
-# grid it wraps, with the same positions.
+# index. A transparent wrapper (`AbstractWrappedGrid`) has the chart of the
+# grid it wraps, with the same indices.
 
 _chartgrid(grid) = grid
 _chartgrid(g::GridInterface.AbstractWrappedGrid) = _chartgrid(parent(g))
@@ -112,7 +112,7 @@ function _chartcoords(grid, p)
     return (Float64(xy[1]), Float64(xy[2]))
 end
 
-_chartlocalindex(grid, ix::Int, iy::Int) = Int(faceposition(_chartgrid(grid), 1, ix, iy))
+_chartlocalindex(grid, ix::Int, iy::Int) = Int(faceindex(_chartgrid(grid), 1, ix, iy))
 
 # A face period is the chart's (360 for longitude whatever the span); the chart
 # wraps only where the axis spans it, as a regional raster does not.

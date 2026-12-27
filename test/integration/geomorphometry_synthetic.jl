@@ -140,7 +140,7 @@ function battery(sys, root, label, cells)
             @test all(in(indices), clipped)
             @test clipped ⊆ DGG.neighbors(complete, c)
 
-            outside = DGG.cellindex(complete, DGG.ncells(complete))
+            outside = DGG.cell_id(complete, DGG.ncells(complete))
             @test outside ∉ indices
             # String form on purpose: the type form never renders the message,
             # so it cannot catch an unprintable cell in the error.

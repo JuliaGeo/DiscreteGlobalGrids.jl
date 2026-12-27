@@ -23,7 +23,7 @@ import DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGridsZarrExt
 using ..DiscreteGlobalGridsZarrExt: storeidentifier,
     MANIFEST_MARKER, MANIFEST_WRITER, MANIFEST_FORMAT, MANIFEST_VALIDATED
-using DiscreteGlobalGrids: AbstractCellIndex, ArrayEntry,
+using DiscreteGlobalGrids: AbstractCellID, ArrayEntry,
     AbstractCellLookup, CellEncoding, CellLookup, DGGSFormatError,
     DEFAULT_WRITE_CONVENTIONS, DenseEncoding, ENCODING_REGISTRY, ImplicitEncoding,
     RangesEncoding, StoreDescription, StoreSnapshot,
@@ -294,7 +294,7 @@ end
 
 @noinline function _nocellaxis(src)
     for d in DD.dims(src)
-        eltype(DD.val(d)) <: AbstractCellIndex || continue
+        eltype(DD.val(d)) <: AbstractCellID || continue
         throw(DGGSFormatError(check=:noncanonical_cell_axis,
             declared=string(DD.name(d)), observed=nameof(typeof(DD.val(d))),
             detail="the $(DD.name(d)) dimension holds cell ids in a lookup this " *

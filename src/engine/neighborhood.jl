@@ -10,37 +10,25 @@ A cell and its local index in the subset that created the handle. The one-argume
 
 The index is valid only for that subset and is trusted unconditionally
 wherever a handle is accepted: indexing a `Cells`-lookup raster with one reads
-storage at that index directly, with no membership check. Use
-[`cellid`](@ref) and resolve the bare cell when working with another
-collection.
+storage at that index directly, with no membership check. To resolve the cell
+against another collection, take the bare cell first: `convert(C, h)`, or
+`cv[localindex(h)]` in the cell vector `cv` that minted it.
 
 `==`, `hash` and `convert(::Type{C})` delegate to the cell, so a handle
 compares and hashes as its cell; `show` prints the wrapper and the index
 as well. [`localindex`](@ref DGG.localindex)`(h)` returns the stored index.
 
 The read-only cell verbs — [`cell_boundary`](@ref), [`cell_centroid`](@ref),
-[`cell_polygon`](@ref), [`cell_area`](@ref), [`cell_extent`](@ref),
-[`node_extent`](@ref), [`localindex`](@ref DGG.localindex), [`globalindex`](@ref DGG.globalindex),
+[`cell_geometry`](@ref), [`cell_area`](@ref), [`cell_extent`](@ref),
+[`descendant_extent`](@ref), [`localindex`](@ref DGG.localindex), [`globalindex`](@ref DGG.globalindex),
 [`neighbors`](@ref), [`ring`](@ref), [`neighborcount`](@ref),
-[`reindex`](@ref), [`level`](@ref) and [`rawid`](@ref) — accept a handle
+[`convertid`](@ref), [`level`](@ref) and [`rawid`](@ref) — accept a handle
 wherever they accept a cell, and answer for the cell.
 """
-struct SubsetIndexedCell{C<:AbstractCellIndex}
+struct SubsetIndexedCell{C<:AbstractCellID}
     cell::C
     index::Int
 end
-
-"""
-    cellid(h::SubsetIndexedCell)
-    cellid(c::AbstractCellIndex)
-
-Return the bare cell from an indexed handle, or return a bare cell unchanged.
-The escape from a handle's single-axis contract: `localindex(other,
-cellid(h))` resolves against any axis, where the handle's own index is valid
-only against the collection that minted it.
-"""
-cellid(h::SubsetIndexedCell) = h.cell
-cellid(c::AbstractCellIndex) = c
 
 """
     localindex(h::SubsetIndexedCell) -> Int
@@ -53,35 +41,40 @@ level(h::SubsetIndexedCell) = level(h.cell)
 rawid(h::SubsetIndexedCell) = rawid(h.cell)
 
 # The read-only cell verbs answer for the underlying cell, so a handle works
-# wherever the cell it prints does. The collection stays untyped because grids,
-# systems, `CellVector`s and `CellLookup`s all take a cell in this slot.
-localindex(x, h::SubsetIndexedCell) = localindex(x, h.cell)
-globalindex(x, h::SubsetIndexedCell) = globalindex(x, h.cell)
-cell_boundary(x, h::SubsetIndexedCell) = cell_boundary(x, h.cell)
-cell_centroid(x, h::SubsetIndexedCell) = cell_centroid(x, h.cell)
-cell_polygon(x, h::SubsetIndexedCell) = cell_polygon(x, h.cell)
-cell_area(x, h::SubsetIndexedCell) = cell_area(x, h.cell)
-cell_extent(x, h::SubsetIndexedCell) = cell_extent(x, h.cell)
-node_extent(x, h::SubsetIndexedCell) = node_extent(x, h.cell)
-neighbors(x, h::SubsetIndexedCell, k::Integer = 1;
+# wherever the cell it prints does. The collection slot is typed to this
+# package's own grid-like types (grids, systems, cell vectors, multi-order
+# sets), never `Any`: an untyped slot collides with GridInterface's methods on
+# its wrappers and subsets (`localindex(GridAndTree(g), h)` was ambiguous).
+# The `CellLookup` forms widen their own cell slot (`dimensionaldata.jl`).
+const _HandleHost = Union{AbstractGrid, AbstractCellVector, AbstractHierarchicalGridSystem,
+    MultiLevelSet}
+localindex(x::_HandleHost, h::SubsetIndexedCell) = localindex(x, h.cell)
+globalindex(x::_HandleHost, h::SubsetIndexedCell) = globalindex(x, h.cell)
+cell_boundary(x::_HandleHost, h::SubsetIndexedCell) = cell_boundary(x, h.cell)
+cell_centroid(x::_HandleHost, h::SubsetIndexedCell) = cell_centroid(x, h.cell)
+cell_geometry(x::_HandleHost, h::SubsetIndexedCell) = cell_geometry(x, h.cell)
+cell_area(x::_HandleHost, h::SubsetIndexedCell) = cell_area(x, h.cell)
+cell_extent(x::_HandleHost, h::SubsetIndexedCell) = cell_extent(x, h.cell)
+descendant_extent(x::_HandleHost, h::SubsetIndexedCell) = descendant_extent(x, h.cell)
+neighbors(x::_HandleHost, h::SubsetIndexedCell, k::Integer = 1;
     connectivity::Connectivity = Vertex()) = neighbors(x, h.cell, k; connectivity)
-ring(x, h::SubsetIndexedCell, k::Integer;
+ring(x::_HandleHost, h::SubsetIndexedCell, k::Integer;
     connectivity::Connectivity = Vertex()) = ring(x, h.cell, k; connectivity)
-neighborcount(x, h::SubsetIndexedCell;
+neighborcount(x::_HandleHost, h::SubsetIndexedCell;
     connectivity::Connectivity = Vertex()) = neighborcount(x, h.cell; connectivity)
-reindex(T::Type{<:AbstractCellIndex}, sys, h::SubsetIndexedCell) =
-    reindex(T, sys, h.cell)
+convertid(T::Type{<:AbstractCellID}, sys::_HandleHost, h::SubsetIndexedCell) =
+    convertid(T, sys, h.cell)
 
 Base.:(==)(a::SubsetIndexedCell, b::SubsetIndexedCell) = a.cell == b.cell
-Base.:(==)(a::SubsetIndexedCell, b::AbstractCellIndex) = a.cell == b
-Base.:(==)(a::AbstractCellIndex, b::SubsetIndexedCell) = a == b.cell
+Base.:(==)(a::SubsetIndexedCell, b::AbstractCellID) = a.cell == b
+Base.:(==)(a::AbstractCellID, b::SubsetIndexedCell) = a == b.cell
 Base.hash(h::SubsetIndexedCell, u::UInt) = hash(h.cell, u)
 # Print what it is: a bare cell here would hide both the wrapper and the
 # index, which is the pair every handle question turns on.
 Base.show(io::IO, h::SubsetIndexedCell) =
     print(io, "SubsetIndexedCell(", h.cell, ", index ", h.index, ")")
 Base.show(io::IO, ::MIME"text/plain", h::SubsetIndexedCell) = show(io, h)
-Base.convert(::Type{C}, h::SubsetIndexedCell{C}) where {C<:AbstractCellIndex} =
+Base.convert(::Type{C}, h::SubsetIndexedCell{C}) where {C<:AbstractCellID} =
     h.cell
 
 # ===========================================================================
@@ -216,7 +209,7 @@ _checkneighborhood(nb) = throw(ArgumentError(
 # ===========================================================================
 
 _capacity(sys, conn::Connectivity) =
-    static_capacity(maxneighbors(sys, conn), cellindextype(sys))
+    static_capacity(maxneighbors(sys, conn), first(cellidtypes(sys)))
 
 # Capacity of the selected neighbourhood. `grid` is any `AbstractGrid`;
 # `_disc_bound` recurses on `Val{K}` so the disc bound folds where
@@ -225,9 +218,9 @@ _capacity(grid::AbstractGrid, ::Disc{1}, conn::Connectivity) =
     _capacity(system(grid), conn)
 _capacity(grid::AbstractGrid, ::Disc{K}, conn::Connectivity) where {K} =
     static_capacity(Fallbacks._disc_bound(grid, Val(K), conn),
-        cellindextype(system(grid)))
+        first(cellidtypes(system(grid))))
 _capacity(grid::AbstractGrid, ::Ring{K}, conn::Connectivity) where {K} =
-    static_capacity(maxring(grid, K, conn), cellindextype(system(grid)))
+    static_capacity(maxring(grid, K, conn), first(cellidtypes(system(grid))))
 
 _capacity(M, ::Type{T}) where {T} = static_capacity(M, T)
 
@@ -337,7 +330,7 @@ function _neighborhood_next(it::NeighborhoodIterator{CAP}, k::Int, wj::Int,
     k > length(cv) && return nothing
     w = cv.windows
     wj = _advance(w, wj, k)
-    c = cellindex(cv.grid, _leaf_at(w, wj, k))
+    c = cell_id(cv.grid, _leaf_at(w, wj, k))
     nbrs, hj = _indexed(cv, wj, hj,
         _cells(cv.grid, c, it.neighborhood, it.connectivity), CAP())
     return (SubsetIndexedCell(c, k), nbrs), (k + 1, wj, hj)
@@ -368,7 +361,7 @@ function _sweep!(g::G, cv::CellVector, conn::Connectivity, nb::Neighborhood,
     hj = wj
     for k in r
         wj = _advance(w, wj, k)
-        c = cellindex(cv.grid, _leaf_at(w, wj, k))
+        c = cell_id(cv.grid, _leaf_at(w, wj, k))
         nbrs, hj = _indexed(cv, wj, hj, _cells(cv.grid, c, nb, conn), cap)
         g(k, SubsetIndexedCell(c, k), nbrs)
     end
@@ -384,7 +377,7 @@ function _sweep_perm!(g::G, cv::CellVector, conn::Connectivity,
     for j in r
         k = Int(@inbounds perm[j])
         wj = _window_at(w, k)
-        c = cellindex(cv.grid, _leaf_at(w, wj, k))
+        c = cell_id(cv.grid, _leaf_at(w, wj, k))
         nbrs, _ = _indexed(cv, wj, wj, _cells(cv.grid, c, nb, conn), cap)
         g(k, SubsetIndexedCell(c, k), nbrs)
     end
@@ -425,7 +418,7 @@ reports the failure at the lowest index and drops the rest. The sequential
 path lets the callback's exception through untouched.
 """
 struct NeighborCallbackError <: Exception
-    cell::AbstractCellIndex
+    cell::AbstractCellID
     index::Int
     err::Any
     backtrace::Any
@@ -446,12 +439,12 @@ struct _ReportingCallback{G}
     g::G
 end
 
-@inline function (cb::_ReportingCallback)(k::Int, c, nbrs)
+@inline function (cb::_ReportingCallback)(k::Int, c::SubsetIndexedCell, nbrs)
     try
         return cb.g(k, c, nbrs)
     catch err
         err isa NeighborCallbackError && rethrow()
-        throw(NeighborCallbackError(cellid(c), k, err, catch_backtrace()))
+        throw(NeighborCallbackError(c.cell, k, err, catch_backtrace()))
     end
 end
 
@@ -607,7 +600,7 @@ Results follow collection index order. A concrete tuple return produces one
 output vector per component. Neighbor order follows [`neighbors`](@ref);
 clipping preserves order but does not preserve missing directional slots.
 
-`order` is [`StorageOrder`](@ref) or a permutation of local positions.
+`order` is [`StorageOrder`](@ref) or a permutation of local indices.
 Invalid permutations raise `ArgumentError`. Threaded callbacks must be
 order-independent. A callback failure raises [`NeighborCallbackError`](@ref)
 with the cell and index. [`foreachneighbors`](@ref) discards return values and

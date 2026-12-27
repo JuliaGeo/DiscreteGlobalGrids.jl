@@ -38,7 +38,7 @@ function ConcatIds(grid::DGG.AbstractGrid, ranges::Vector{UnitRange{Int}})
     for (k, r) in enumerate(ranges)
         offsets[k+1] = offsets[k] + length(r)
     end
-    ID = typeof(DGG.cellindex(grid, first(starts)))
+    ID = typeof(DGG.cell_id(grid, first(starts)))
     return ConcatIds{typeof(grid),ID}(grid, starts, offsets)
 end
 
@@ -47,7 +47,7 @@ Base.IndexStyle(::Type{<:ConcatIds}) = Base.IndexLinear()
 Base.@propagate_inbounds function Base.getindex(v::ConcatIds, i::Int)
     @boundscheck checkbounds(v, i)
     b = searchsortedlast(v.offsets, i - 1)
-    return DGG.cellindex(v.grid, v.starts[b] + (i - 1 - v.offsets[b]))
+    return DGG.cell_id(v.grid, v.starts[b] + (i - 1 - v.offsets[b]))
 end
 # The runs are ascending and disjoint by construction, so the O(n) ascent check
 # `PartialGrid` would otherwise run over 10^10 ids has nothing to find.
@@ -170,7 +170,7 @@ function main()
         issorted(cols) && allunique(cols))
     g5, g12 = DGG.levelgrid(sys7, 5), DGG.levelgrid(sys7, 12)
     tdst = @elapsed begin
-        dstranges = [let r = DGG.descendant_range(sys7, DGG.cellindex(g5, c), 12)
+        dstranges = [let r = DGG.descendant_range(sys7, DGG.cell_id(g5, c), 12)
                          Int(first(r)):Int(last(r))
                      end for c in cols]
         dstids = ConcatIds(g12, dstranges)

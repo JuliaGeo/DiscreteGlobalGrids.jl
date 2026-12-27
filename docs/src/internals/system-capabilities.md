@@ -34,17 +34,18 @@ Important cross-system traits:
     11 vertex-neighbours and 3 edge-neighbours. Above level 1, ISEA4R has ten
     degree-9 cells at icosahedral vertices 0 and 11, thirty degree-7 cells, and
     degree 8 elsewhere; level 0 is 6-regular.
-  - **[`node_extent`](@ref).** S2, ISEA4R, and HEALPix provide exact uninflated
+  - **[`descendant_extent`](@ref).** S2, ISEA4R, and HEALPix provide exact uninflated
     subtree caps. IGeo7, H3, and A5 use inflated caps; A5 sets
     [`cap_inflation`](@ref) to `1.75`.
   - **[`has_sorted_subtrees`](@ref).** True except for A5, whose canonical order
     has not established the two-sided [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) contract.
   - **[`has_congruent_refinement`](@ref).** True for HEALPix, S2 and ISEA4R,
     whose four children tile their parent exactly; false for IGeo7, H3 and A5.
-    A `maxcells` [`MultiOrderCellSet`](@ref) descends through meeting cells
+    A `maxcells` [`MultiLevelSet`](@ref) descends through meeting cells
     alone where it holds, and through cells that miss as well where it does not.
-  - **[`has_direct_location`](@ref).** True for every system here: each names
-    the cell containing a point from the point's coordinates, so a
+  - **[`location_is_analytic`](@ref)** (on the level grid). True for every
+    system here: each names the cell containing a point from the point's
+    coordinates, so a
     [`PartialGrid`](@ref) over any of them locates through its complete level
     rather than by searching its own cells.
   - **[`border`](@ref) on a subtree region.** IGeo7, H3, HEALPix, ISEA4R, and
@@ -81,7 +82,7 @@ Important cross-system traits:
         not evidence of a square fast path, and none is inferred from them.
 
     The generic outside-first hierarchy walk — canonical-order candidates with
-    [`node_extent`](@ref) cap pruning — is still what every specialization's
+    [`descendant_extent`](@ref) cap pruning — is still what every specialization's
     guards return to and what a newly registered system inherits.
   - **[`halo`](@ref) on any other region.** The same question about an
     arbitrary subset, and always an iterator. A rooted grid holding a complete
@@ -116,7 +117,7 @@ Important cross-system traits:
     package-defined and anchored on vertices `(0, 11)`. Compatibility with
     external ISEA4R identifiers, including DGGAL, is not claimed; establish a
     fixture-derived permutation before interchange.
-  - S2's native 64-bit `s2_cellid` is not an available [`reindex`](@ref) scheme.
+  - S2's native 64-bit `s2_cellid` is not an available [`convertid`](@ref) scheme.
     The scaffold ordinal is the canonical identifier.
 
 Use [`levels`](@ref) and [`levelgrid`](@ref) to construct queryable grids. Each

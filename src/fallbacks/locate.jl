@@ -1,29 +1,26 @@
 # Generic location and adjacency operations for grids without closed-form
 # hierarchy or lattice methods.
 
-"""
-    cellat(grid, p::UnitSphericalPoint) -> Union{AbstractCellIndex,Nothing}
-    cellat(grid, lon::Real, lat::Real)
-
-Return the cell containing a point, or `nothing` outside grid coverage. The
-`(lon, lat)` overload accepts degrees. Candidates are pruned by the spatial tree,
-tested exactly, and ordered by canonical id for deterministic boundary ties.
-"""
+# GridInterface's `cellat` for any grid here without a closed form: the index of
+# the cell containing a point, or `nothing` outside grid coverage. Candidates
+# are pruned by the spatial tree, tested exactly, and ordered by canonical id for
+# deterministic boundary ties (the index order for every grid a system produces).
 function cellat(grid::AbstractGrid, p::GO.UnitSphericalPoint)
     tree = treeify(grid)
     indices = STI.query(tree, cap -> cap_contains(cap, p))
     isempty(indices) && return nothing
-    candidates = sort!([cellindex(grid, i) for i in indices])
+    candidates = sort!([(cell_id(grid, i), Int(i)) for i in indices]; by=first)
     # Preserve one undecidable candidate rather than report it outside coverage.
     undecided = nothing
-    for c in candidates
+    for (c, i) in candidates
         verdict = point_in_cell(cell_boundary(grid, c), p)
-        verdict === true && return c
-        verdict === nothing && undecided === nothing && (undecided = c)
+        verdict === true && return i
+        verdict === nothing && undecided === nothing && (undecided = i)
     end
     return undecided
 end
 
+# The lon/lat form, in degrees.
 cellat(grid::AbstractGrid, lon::Real, lat::Real) = cellat(grid, unit_point(lon, lat))
 
 # ===========================================================================
@@ -41,15 +38,15 @@ The fallback assumes a conforming tessellation with coincident shared vertices.
 Cap intersection safely prunes candidates because touching cells have
 intersecting caps.
 """
-function adjacent_cells(grid::AbstractGrid, c::AbstractCellIndex,
+function adjacent_cells(grid::AbstractGrid, c::AbstractCellID,
         connectivity::Connectivity=Vertex(), tree=treeify(grid))
     boundary = cell_boundary(grid, c)
-    cap = cell_cap(grid, c)
+    cap = cell_extent(grid, c)
     tol = _match_tolerance(boundary)
     needed = connectivity isa Edge ? 2 : 1
     out = typeof(c)[]
     for i in STI.query(tree, Base.Fix1(Extents.intersects, cap))
-        d = cellindex(grid, i)
+        d = cell_id(grid, i)
         d == c && continue
         _shared_vertices(boundary, cell_boundary(grid, d), tol) >= needed && push!(out, d)
     end
@@ -58,7 +55,7 @@ end
 
 # How close two vertices must be to count as the same corner: a thousandth of
 # the cell's own shortest edge. Scaled from the ring rather than from its
-# bounding cap, because `cell_cap` degrades to the full sphere for a cell wider
+# bounding cap, because `cell_extent` degrades to the full sphere for a cell wider
 # than a hemisphere and a tolerance derived from that would be a radian wide.
 function _match_tolerance(boundary)
     ring, n = open_ring(boundary)
@@ -102,7 +99,7 @@ cell.
 This is the generic method of the `one_ring` hook; a system with native adjacency
 overrides the three-argument form.
 """
-function one_ring(grid::AbstractGrid, c::AbstractCellIndex,
+function one_ring(grid::AbstractGrid, c::AbstractCellID,
         connectivity::Connectivity=Vertex(), tree=treeify(grid))
     shell = adjacent_cells(grid, c, connectivity, tree)
     length(shell) <= 1 && return shell
@@ -127,7 +124,7 @@ end
 # Inspect dispatch once per walk: only the geometric fallback needs a shared tree.
 function _neighbor_walk(grid, c, connectivity)
     method = which(one_ring, (typeof(grid), typeof(c), typeof(connectivity)))
-    fallback = which(one_ring, (AbstractGrid, AbstractCellIndex, Connectivity))
+    fallback = which(one_ring, (AbstractGrid, AbstractCellID, Connectivity))
     method === fallback || return x -> _ordered_one_ring(grid, x, connectivity)
     tree = treeify(grid)
     return x -> one_ring(grid, x, connectivity, tree)
@@ -161,27 +158,27 @@ wound about `c`'s centroid from the spoke through ring 1's first cell.
 A walk that exhausts the component stops early, so a shell past the end is
 absent rather than empty.
 """
-adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellIndex,
+adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellID,
     steps::Int) where {W} = adjacency_shells(walk, grid, c, steps, Unordered())
 
 # A declared turn is carried outward; anything else is measured.
-adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellIndex, steps::Int,
+adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellID, steps::Int,
     ::CounterClockwise) where {W} = _shells_wound(walk, grid, c, steps)
 
-adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellIndex, steps::Int,
+adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellID, steps::Int,
     order::Clockwise) where {W} =
     _shells_wound(x -> _counterclockwise(walk(x), order), grid, c, steps)
 
-adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellIndex, steps::Int,
+adjacency_shells(walk::W, grid::AbstractGrid, c::AbstractCellID, steps::Int,
     ::Winding) where {W} = _shells_azimuth(walk, grid, c, steps)
 
-adjacency_shells(grid::AbstractGrid, c::AbstractCellIndex, steps::Int,
+adjacency_shells(grid::AbstractGrid, c::AbstractCellID, steps::Int,
     connectivity::Connectivity) =
     adjacency_shells(x -> one_ring(grid, x, connectivity), grid, c, steps,
         winding(grid, connectivity))
 
 # The geometric walk hoists the spatial tree out of the per-cell one-ring.
-function _geometric_shells(grid::AbstractGrid, c::AbstractCellIndex, steps::Int,
+function _geometric_shells(grid::AbstractGrid, c::AbstractCellID, steps::Int,
         connectivity::Connectivity)
     tree = treeify(grid)
     return adjacency_shells(x -> one_ring(grid, x, connectivity, tree), grid, c,
@@ -190,7 +187,7 @@ end
 
 # --- the measured walk: no declared turn, so every outer shell is sorted -----
 
-function _shells_azimuth(walk::W, grid::AbstractGrid, c::AbstractCellIndex,
+function _shells_azimuth(walk::W, grid::AbstractGrid, c::AbstractCellID,
         steps::Int) where {W}
     T = typeof(c)
     shells = Vector{T}[]
@@ -233,7 +230,7 @@ end
 # What that does NOT give is the shell's PHASE — which of its cells the ring
 # starts at. `_pin_phase!` supplies it, and is the only geometry here.
 
-function _shells_wound(walk::W, grid::AbstractGrid, c::AbstractCellIndex,
+function _shells_wound(walk::W, grid::AbstractGrid, c::AbstractCellID,
         steps::Int) where {W}
     T = typeof(c)
     shells = Vector{T}[]
@@ -402,25 +399,25 @@ heap shells exactly as before.
 """
 # The system entry points: `one_ring`'s three-argument form, so a system with a
 # native automaton reaches it and nothing builds a spatial tree.
-Base.@constprop :aggressive shell_ring(grid::AbstractGrid, c::AbstractCellIndex,
+Base.@constprop :aggressive shell_ring(grid::AbstractGrid, c::AbstractCellID,
     steps::Int, connectivity::Connectivity) =
     _shell_ring(x -> _ordered_one_ring(grid, x, connectivity), grid, c, steps, connectivity)
 
-Base.@constprop :aggressive shell_disc(grid::AbstractGrid, c::AbstractCellIndex,
+Base.@constprop :aggressive shell_disc(grid::AbstractGrid, c::AbstractCellID,
     steps::Int, connectivity::Connectivity) =
     _shell_disc(x -> _ordered_one_ring(grid, x, connectivity), grid, c, steps, connectivity)
 
 # The generic entry points: no native automaton, so the geometric one-ring runs
 # and its spatial tree is hoisted out of the per-cell walk exactly once.
 Base.@constprop :aggressive function _geometric_shell_ring(grid::AbstractGrid,
-        c::AbstractCellIndex, steps::Int, connectivity::Connectivity)
+        c::AbstractCellID, steps::Int, connectivity::Connectivity)
     tree = treeify(grid)
     return _shell_ring(x -> one_ring(grid, x, connectivity, tree), grid, c,
         steps, connectivity)
 end
 
 Base.@constprop :aggressive function _geometric_shell_disc(grid::AbstractGrid,
-        c::AbstractCellIndex, steps::Int, connectivity::Connectivity)
+        c::AbstractCellID, steps::Int, connectivity::Connectivity)
     tree = treeify(grid)
     return _shell_disc(x -> one_ring(grid, x, connectivity, tree), grid, c,
         steps, connectivity)
@@ -564,12 +561,12 @@ function _static_shell_disc(walk::W, grid::AbstractGrid, c::T, ::Val{K},
     return _freeze(out)
 end
 
-shell_ring(grid::AbstractGrid, c::AbstractCellIndex, ::Val{K},
+shell_ring(grid::AbstractGrid, c::AbstractCellID, ::Val{K},
     connectivity::Connectivity) where {K} =
     _static_shell_ring(x -> _ordered_one_ring(grid, x, connectivity), grid, c, Val(K),
         connectivity)
 
-shell_disc(grid::AbstractGrid, c::AbstractCellIndex, ::Val{K},
+shell_disc(grid::AbstractGrid, c::AbstractCellID, ::Val{K},
     connectivity::Connectivity) where {K} =
     _static_shell_disc(x -> _ordered_one_ring(grid, x, connectivity), grid, c, Val(K),
         connectivity)
@@ -661,7 +658,7 @@ two agree at `k == 1` and part company from `k == 2`. The law belongs to the
 named subset types ([`PartialGrid`](@ref), [`CellVector`](@ref), `CellLookup`),
 which override this method; a new subset grid owes its own override.
 """
-Base.@constprop :aggressive function neighbors(grid::AbstractGrid, c::AbstractCellIndex, k::Integer=1;
+Base.@constprop :aggressive function neighbors(grid::AbstractGrid, c::AbstractCellID, k::Integer=1;
         connectivity::Connectivity=Vertex())
     steps = checked_steps(k)
     steps == 0 && return typeof(c)[]
@@ -675,7 +672,7 @@ end
 Return cells at adjacency distance exactly `k`; `k == 0` returns `[c]`. Ordering
 matches the corresponding tail block of [`neighbors`](@ref).
 """
-Base.@constprop :aggressive function ring(grid::AbstractGrid, c::AbstractCellIndex, k::Integer;
+Base.@constprop :aggressive function ring(grid::AbstractGrid, c::AbstractCellID, k::Integer;
         connectivity::Connectivity=Vertex())
     steps = checked_steps(k)
     steps == 0 && return typeof(c)[c]
@@ -704,7 +701,7 @@ a `Val` with a `SmallVector` and an `Integer` with a `Vector`. Only a collection
 is promised either way.
 """
 Base.@constprop :aggressive function neighbors(grid::AbstractGrid,
-        c::AbstractCellIndex, ::Val{K};
+        c::AbstractCellID, ::Val{K};
         connectivity::Connectivity = Vertex()) where {K}
     return neighbors(grid, c, checked_steps(K); connectivity)
 end
@@ -716,7 +713,7 @@ end
 [`neighbors`](@ref) for what it buys and why a system has to opt in.
 """
 Base.@constprop :aggressive function ring(grid::AbstractGrid,
-        c::AbstractCellIndex, ::Val{K};
+        c::AbstractCellID, ::Val{K};
         connectivity::Connectivity = Vertex()) where {K}
     return ring(grid, c, checked_steps(K); connectivity)
 end
@@ -735,7 +732,7 @@ An internal extension point, re-exported as
 pairs it with `_wind!` to get the package's ring ordering rather than a private
 one.
 """
-function _ring_frame(grid, centre, anchor::AbstractCellIndex)
+function _ring_frame(grid, centre, anchor::AbstractCellID)
     p = cell_centroid(grid, anchor)
     e1, e2 = _tangent_basis(centre, p)
     return (e1, e2, _azimuth(centre, e1, e2, p))

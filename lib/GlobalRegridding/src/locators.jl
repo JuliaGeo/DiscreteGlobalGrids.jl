@@ -43,7 +43,7 @@ struct AnalyticLocator <: CandidateLocator end
     overlappairs(locator, dst_grid, dst_inds, src_grid, src_inds; threaded)
         -> Vector{Tuple{Int,Int}}
 
-Candidate `(src, dst)` pairs, in the grids' own positions, for cells of
+Candidate `(src, dst)` pairs, in the grids' own indices, for cells of
 `src_inds` and `dst_inds` whose bounding caps intersect. Same contract as the
 dual-tree search of `ConservativeRegridding.intersection_areas`: every pair
 that truly overlaps is listed, a listed pair need not overlap, and no pair is
@@ -95,8 +95,8 @@ end
 _splitrange(n::Int, k::Int) =
     (round(Int, (i - 1) * n / k) + 1:round(Int, i * n / k) for i in 1:k)
 
-function _walkrange!(out, queue, seedspace, seedinds, positions, walkspace, walkmap)
-    for k in positions
+function _walkrange!(out, queue, seedspace, seedinds, ks, walkspace, walkmap)
+    for k in ks
         _walk!(out, queue, seedspace, Int(seedinds[k]), walkspace, walkmap)
     end
     return out

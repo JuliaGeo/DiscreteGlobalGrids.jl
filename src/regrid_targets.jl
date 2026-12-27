@@ -17,7 +17,7 @@ import DimensionalData as DD
 
 Return the grid over the cells a regridding target names. A grid stands for
 itself; a [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup), a
-[`CellVector`](@ref) and a [`MultiOrderCellSet`](@ref) name the
+[`CellVector`](@ref) and a [`MultiLevelSet`](@ref) name the
 [`PartialGrid`](@ref) of their cells.
 
 A bare system names no cells until a level is chosen. As a destination it takes
@@ -29,7 +29,7 @@ _asgrid(lk::AbstractCellLookup, name::AbstractString) = PartialGrid(lk)
 
 _asgrid(cv::AbstractCellVector, name::AbstractString) = PartialGrid(cv)
 
-_asgrid(set::MultiOrderCellSet, name::AbstractString) = PartialGrid(CellVector(set))
+_asgrid(set::MultiLevelSet, name::AbstractString) = PartialGrid(CellVector(set))
 
 _asgrid(sys::AbstractHierarchicalGridSystem, name::AbstractString) =
     throw(ArgumentError(

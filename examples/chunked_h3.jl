@@ -35,7 +35,7 @@ const CHUNK_LEVEL = 2
 const LEAF_LEVEL = 6
 # A fixed level-2 hexagon over the western Alps — nothing about the demo depends
 # on which cell it is, only that it is the same one on every run.
-const CHUNK = DGG.cellat(DGG.levelgrid(SYS, CHUNK_LEVEL), 10.0, 45.0)
+const CHUNK = (g -> DGG.cell_id(g, DGG.cellat(g, 10.0, 45.0)))(DGG.levelgrid(SYS, CHUNK_LEVEL))
 
 println("="^78)
 println("chunked_h3.jl — H3 level-$CHUNK_LEVEL chunk $CHUNK, leaves at level $LEAF_LEVEL")
@@ -53,22 +53,22 @@ expected = length(DGG.descendant_range(SYS, CHUNK, LEAF_LEVEL))
 check("ncells == the chunk's descendant range", DGG.ncells(grid) == expected;
     detail="$(DGG.ncells(grid)) cells")
 check("every cell is a chunk descendant",
-    all(DGG.ancestor(SYS, DGG.cellindex(grid, i), CHUNK_LEVEL) == CHUNK
+    all(DGG.ancestor(SYS, DGG.cell_id(grid, i), CHUNK_LEVEL) == CHUNK
         for i in 1:DGG.ncells(grid)))
 check("indices are chunk-local and round trip",
-    all(DGG.localindex(grid, DGG.cellindex(grid, i)) == i
+    all(DGG.localindex(grid, DGG.cell_id(grid, i)) == i
         for i in (1, 2, 1200, expected)))
 check("the tree's leaf i is the grid's index i",
     DGG.ncells(tree) == expected &&
-    all(DGG.getcell(tree, i) == DGG.cell_polygon(grid, DGG.cellindex(grid, i))
+    all(DGG.cell_geometry(grid, i) == DGG.cell_geometry(grid, DGG.cell_id(grid, i))
         for i in (1, 2, 1200, expected)))
 
 # The globe at the same level is O(1) to build too, but its indices are global
 # ordinals, so a per-chunk data array no longer indexes through it.
 globe = DGG.levelgrid(SYS, LEAF_LEVEL)
 check("chunk index 1 is not globe index 1",
-    DGG.cellindex(grid, 1) != DGG.cellindex(globe, 1);
-    detail="$(DGG.cellindex(grid, 1)) vs $(DGG.cellindex(globe, 1))")
+    DGG.cell_id(grid, 1) != DGG.cell_id(globe, 1);
+    detail="$(DGG.cell_id(grid, 1)) vs $(DGG.cell_id(globe, 1))")
 note("globe at level $LEAF_LEVEL: $(DGG.ncells(globe)) cells " *
      "($(round(Int, DGG.ncells(globe) / expected))x the chunk)")
 
@@ -89,7 +89,7 @@ check("in-chunk query hits index the chunk", !isempty(hits) &&
                                              all(p -> p isa Int && 1 <= p <= expected, indices);
     detail="$(length(hits)) cells")
 check("hits really do meet the target",
-    all(DGG.cellindex(grid, p) in hits for p in indices))
+    all(DGG.cell_id(grid, p) in hits for p in indices))
 check("out-of-chunk query returns nothing",
     isempty(DGG.query(grid, DGG.Intersects(far))))
 
@@ -126,17 +126,17 @@ check("border and interior partition the chunk",
 
 fetch_indices = collect(DGG.halo(grid))
 check("the halo is outside the chunk, and reaches it",
-    all(DGG.localindex(grid, DGG.cellindex(globe, p)) === nothing
+    all(DGG.localindex(grid, DGG.cell_id(globe, p)) === nothing
         for p in fetch_indices) &&
     all(any(DGG.localindex(grid, nb) !== nothing
-            for nb in DGG.neighbors(globe, DGG.cellindex(globe, p)))
+            for nb in DGG.neighbors(globe, DGG.cell_id(globe, p)))
         for p in fetch_indices);
     detail="$(length(fetch_indices)) cells to fetch")
 check("the fetch list is ascending, so no receiver has to sort it",
     issorted(fetch_indices) && allunique(fetch_indices))
 check("the send and fetch lists are disjoint and adjacent",
-    isempty(intersect(Set(border), Set(DGG.cellindex(globe, p) for p in fetch_indices))) &&
-    all(any(DGG.cellindex(globe, p) in Set(DGG.neighbors(globe, c)) for c in border)
+    isempty(intersect(Set(border), Set(DGG.cell_id(globe, p) for p in fetch_indices))) &&
+    all(any(DGG.cell_id(globe, p) in Set(DGG.neighbors(globe, c)) for c in border)
         for p in fetch_indices))
 halo_it = DGG.halo(grid)
 check("sizehint bounds it, and is not a count",
@@ -183,14 +183,15 @@ println("  system            chunk cells   ids materialised")
 for sys in (DGG.systems()..., DGG.AuthalicSystem(DGG.H3System()))
     base = sys isa DGG.AuthalicSystem ? parent(sys) : sys
     root_level, leaf_level = 2, base isa Union{DGG.H3System,DGG.IGeo7System} ? 5 : 6
-    chunk = DGG.cellat(DGG.levelgrid(sys, root_level), 10.0, 45.0)
+    rootgrid = DGG.levelgrid(sys, root_level)
+    chunk = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, 10.0, 45.0))
     g = DGG.subtree(sys, chunk, leaf_level)
     lazy = !DGG.has_sorted_subtrees(sys)
     name = sys isa DGG.AuthalicSystem ?
            "Authalic($(nameof(typeof(base))))" : string(nameof(typeof(sys)))
     println("  ", rpad(name, 18), lpad(DGG.ncells(g), 11), "   ", lazy ? "yes" : "no")
     check("$name: chunk grid is rooted and local",
-        DGG.ncells(g) > 0 && DGG.localindex(g, DGG.cellindex(g, 1)) == 1)
+        DGG.ncells(g) > 0 && DGG.localindex(g, DGG.cell_id(g, 1)) == 1)
 end
 
 println()

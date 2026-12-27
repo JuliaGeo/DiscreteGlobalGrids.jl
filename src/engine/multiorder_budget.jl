@@ -12,7 +12,7 @@
 # lands under an ancestor.
 #
 # PHANTOMS carry the descent through cells that miss the target but pass both
-# `node_extent` prunes: under non-congruent refinement a cell can meet the
+# `descendant_extent` prunes: under non-congruent refinement a cell can meet the
 # target while its parent misses it. Phantoms are free; the meeting cells
 # found beneath them are ENTRANTS and cost one whole slot each. On a
 # congruent system every meeting cell has a meeting parent, and phantoms stay
@@ -42,7 +42,7 @@ function _multi_order_budget(sys::AbstractHierarchicalGridSystem, target_value,
     maxlevel in levels(sys) || throw(ArgumentError(
         "maxlevel $maxlevel is outside $(typeof(sys))'s levels $(levels(sys))"))
     target = _query_target(target_value)
-    ID = cellindextype(sys)
+    ID = first(cellidtypes(sys))
     top = first(levels(sys))
     grids = [levelgrid(sys, l) for l in top:maxlevel]
 
@@ -72,7 +72,7 @@ function _multi_order_budget(sys::AbstractHierarchicalGridSystem, target_value,
     # phantoms are outside it.
     total = length(contained) + length(current)
     schedule_key(c) = (level(c), _budget_key(grids[level(c)-top+1], c))
-    cellcap(c) = cell_cap(grids[level(c)-top+1], c)
+    cellcap(c) = cell_extent(grids[level(c)-top+1], c)
     # What a redeeming entrant must contain whole (see `_claim_match`).
     pieces = congruent ? nothing : _target_pieces(target_value, target)
 
@@ -139,14 +139,14 @@ function _multi_order_budget(sys::AbstractHierarchicalGridSystem, target_value,
             # claim's own cell: one refusal there already justifies the whole
             # hand-back.
             if entrant_refused
-                ext = node_extent(sys, p)
+                ext = descendant_extent(sys, p)
                 keep = false
                 for k in eachindex(live)
                     i = live[k]
                     covered[i] && continue
                     Extents.intersects(livecaps[k], ext) || continue
                     if !evidenced[i] || !_cell_contains_cap(
-                            cell_cap(grids[level(p)-top+1], p),
+                            cell_extent(grids[level(p)-top+1], p),
                             grids[level(pending[i])-top+1], pending[i])
                         keep = true
                         break
@@ -201,9 +201,9 @@ function _multi_order_budget(sys::AbstractHierarchicalGridSystem, target_value,
             for i in eachindex(pending)
                 covered[i] && continue
                 cap = cellcap(pending[i])
-                any(p -> Extents.intersects(cap, node_extent(sys, p)),
+                any(p -> Extents.intersects(cap, descendant_extent(sys, p)),
                     next_phantoms) && continue
-                any(a -> Extents.intersects(cap, node_extent(sys, a)),
+                any(a -> Extents.intersects(cap, descendant_extent(sys, a)),
                     Iterators.flatten((abandoned, refused))) && continue
                 covered[i] = true
                 if !settled[i]
@@ -227,11 +227,11 @@ function _multi_order_budget(sys::AbstractHierarchicalGridSystem, target_value,
     return _sorted_cell_set(sys, cells, flags, reference)
 end
 
-# `node_extent` bounds the whole subtree, so a cell failing these prunes
+# `descendant_extent` bounds the whole subtree, so a cell failing these prunes
 # shelters nothing that meets the target. The same test `_coverage_visit!`
 # descends on.
 function _budget_reaches(sys, target, c)
-    extent = node_extent(sys, c)
+    extent = descendant_extent(sys, c)
     Extents.intersects(target.cap, extent) || return false
     return !_subtree_outside(target, extent)
 end
@@ -315,7 +315,7 @@ function _claim_match(grid, child, pieces, live, livecaps, settled, total::Int,
         maxcells::Int)
     total <= maxcells || return 0
     isempty(live) && return 0
-    childcap = cell_cap(grid, child)
+    childcap = cell_extent(grid, child)
     holds = zeros(UInt8, length(pieces))    # 0 unknown, 1 contains, 2 does not
     for k in eachindex(live)
         settled[live[k]] && continue
@@ -351,7 +351,7 @@ function _budget_resolve!(stalled, contained, sys, pending, settled, covered,
     (isempty(unresolved) && isempty(refused)) && return nothing
     room = maxcells - (length(contained) + length(stalled))
     ev = vcat(refused, abandoned)
-    evcaps = [cell_cap(grids[level(a)-top+1], a) for a in ev]
+    evcaps = [cell_extent(grids[level(a)-top+1], a) for a in ev]
     members = Iterators.flatten((contained, stalled))
     evlive = [j > length(refused) ||
               !_refused_covered(sys, ev[j], evcaps[j], members, grids, top)
@@ -373,7 +373,7 @@ function _budget_resolve!(stalled, contained, sys, pending, settled, covered,
         end
         mmax = maximum(mcount; init=0)
         rescues(c) = any(j -> 2 * mcount[j] < mmax && Extents.intersects(
-                cell_cap(grids[level(c)-top+1], c), pieces[j][1]),
+                cell_extent(grids[level(c)-top+1], c), pieces[j][1]),
             eachindex(pieces))
         sort!(cands; by=((c, _),) -> begin
             r = rescues(c)
@@ -428,7 +428,7 @@ end
 # covered: not a candidate, and not evidence either.
 function _refused_covered(sys, e, ecap, members, grids, top)
     for m in members
-        mcap = cell_cap(grids[level(m)-top+1], m)
+        mcap = cell_extent(grids[level(m)-top+1], m)
         US.spherical_distance(mcap.point, ecap.point) <= mcap.radius || continue
         _cell_contains_cap(ecap, grids[level(m)-top+1], m) && return true
     end

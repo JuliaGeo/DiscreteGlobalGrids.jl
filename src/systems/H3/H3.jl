@@ -11,19 +11,19 @@ Canonical order is base-cell-major, then H3 child position with deleted
 pentagon paths omitted. It matches raw-id order within a resolution and makes
 subtrees contiguous, enabling exact [`descendant_range`](@ref DGG.descendant_range) values. Geometry,
 location, hierarchy, and adjacency use libh3; `border.jl` implements the
-digit-arc subtree border. [`node_extent`](@ref) uses the generic inflated cap.
+digit-arc subtree border. [`descendant_extent`](@ref) uses the generic inflated cap.
 """
 module H3
 
-# `node_extent` uses the generic inflated cell cap.
+# `descendant_extent` uses the generic inflated cell cap.
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
-    AbstractCellIndex, Connectivity, Vertex, Edge, HierarchicalLevelGrid,
-    ncells, cellindex, cell_boundary, cell_centroid,
+    AbstractCellID, Connectivity, Vertex, Edge, HierarchicalLevelGrid,
+    ncells, cell_id, cell_boundary, cell_centroid,
     globalindex, rawid,
     cellat, neighbors, ring, one_ring, system, level,
-    cellindextype, levels, levelgrid, rootcells, children,
-    cap_inflation, maxneighbors, has_sorted_subtrees, has_direct_location,
+    cellidtypes, levels, levelgrid, rootcells, children,
+    cap_inflation, maxneighbors, has_sorted_subtrees,
     ancestor, descendants, descendant_range
 
 import GeometryOps as GO

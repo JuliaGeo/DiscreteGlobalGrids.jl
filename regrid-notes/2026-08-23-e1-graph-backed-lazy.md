@@ -412,7 +412,7 @@ measurements are the exercise:
 - `graphmisscheck` was run on the real pair from a scratch harness that includes
   the production script and builds the layout with `DGG.SubzoneLayout(sys7, 12,
   5)` — the same object the store holds — after asserting `columncell(layout, c)
-  == cellindex(levelgrid(sys7, 5), c)` on a sample, so the mapping under test is
+  == cell_id(levelgrid(sys7, 5), c)` on a sample, so the mapping under test is
   the mapping the run uses. Result: **PASS, 16 columns sampled, 0 misses, in
   0.430 s**, with the `FAILURES` counter left at 0. A **negative control** — the
   same call against a deliberately edgeless relation — correctly **FAILED** with

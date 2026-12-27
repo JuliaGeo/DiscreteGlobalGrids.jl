@@ -41,7 +41,7 @@ const SWEEP = [
 function expand(sys, set, l::Int)
     grid = DGG.levelgrid(sys, l)
     DGG.has_sorted_subtrees(sys) &&
-        return [DGG.cellindex(grid, p) for r in DGG.level_ranges(set, l) for p in r]
+        return [DGG.cell_id(grid, p) for r in DGG.level_ranges(set, l) for p in r]
     return sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in set]))
 end
 
@@ -101,12 +101,12 @@ end
     ids = expand(sys, set, leaf)
 
     @testset "what it is" begin
-        @test cv isa AbstractVector{DGG.cellindextype(sys)}
+        @test cv isa AbstractVector{first(DGG.cellidtypes(sys))}
         @test DGG.level(cv) == leaf
         @test DGG.system(cv) == sys
         @test DGG.cellset(cv) === set
         @test length(cv) == length(ids)
-        @test eltype(cv) === DGG.cellindextype(sys)
+        @test eltype(cv) === first(DGG.cellidtypes(sys))
         # A mixed-level backing standing for a single-level vector is the whole
         # premise; a set that happened to be flat would make the rest vacuous.
         @test length(unique(DGG.level.(collect(set)))) > 1
@@ -136,7 +136,7 @@ end
 
     @testset "index <-> id round trips" begin
         @test all(DGG.localindex(cv, cv[k]) == k for k in eachindex(ids))
-        outside = DGG.cellat(grid, FARAWAY...)
+        outside = DGG.cell_id(grid, DGG.cellat(grid, FARAWAY...))
         @test outside !== nothing
         @test DGG.localindex(cv, outside) === nothing
         @test !(outside in cv)
@@ -153,7 +153,7 @@ end
         complete = DGG.CellVector(grid)
         @test length(complete) == DGG.ncells(grid)
         @test nwin(complete) == 1
-        @test all(complete[k] == DGG.cellindex(grid, k) for k in (1, 7, DGG.ncells(grid)))
+        @test all(complete[k] == DGG.cell_id(grid, k) for k in (1, 7, DGG.ncells(grid)))
         @test all(DGG.localindex(complete, c) == DGG.globalindex(grid, c) for c in cv)
 
         # An arbitrary ascending subset, by both spellings.
@@ -175,7 +175,7 @@ end
         pg = DGG.PartialGrid(cv)
         @test DGG.ncells(pg) == length(cv)
         @test DGG.level(pg) == leaf
-        @test all(DGG.cellindex(pg, k) == cv[k] for k in eachindex(ids))
+        @test all(DGG.cell_id(pg, k) == cv[k] for k in eachindex(ids))
         @test all(DGG.localindex(pg, cv[k]) == k for k in eachindex(ids))
         # The round trip is exact, and it is the same windows rather than a
         # re-derivation of them.
@@ -191,12 +191,12 @@ end
         # read through the compression.
         for k in (1, length(ids) ÷ 3, length(ids) ÷ 2, length(ids))
             lon, lat = LONLAT(DGG.cell_centroid(grid, ids[k]))
-            @test DGG.localindex(cv, lon, lat) == k
-            @test DGG.cellat(cv, lon, lat) == ids[k]
+            # `cellat` on a vector answers its local index.
+            @test DGG.cellat(cv, lon, lat) == k
+            @test cv[DGG.cellat(cv, lon, lat)] == ids[k]
         end
         @test DGG.cellat(grid, FARAWAY...) !== nothing
         @test DGG.cellat(cv, FARAWAY...) === nothing
-        @test DGG.localindex(cv, FARAWAY...) === nothing
 
         # The two subset containers over the same cells answer the same
         # question the same way: each reduces to a location on the level and a
@@ -205,7 +205,7 @@ end
         pg = DGG.PartialGrid(cv)
         for k in (1, length(ids) ÷ 2, length(ids))
             lon, lat = LONLAT(DGG.cell_centroid(grid, ids[k]))
-            @test DGG.cellat(cv, lon, lat) == DGG.cellat(pg, lon, lat) == ids[k]
+            @test DGG.cellat(cv, lon, lat) == DGG.cellat(pg, lon, lat) == k
         end
         @test DGG.cellat(pg, FARAWAY...) === nothing
 
@@ -362,7 +362,7 @@ end
     n = DGG.ncells(materialised)
     @test DGG.ncells(compressed) == n
     @test DGG.level(compressed) == DGG.level(materialised) == leaf
-    @test all(DGG.cellindex(compressed, i) == DGG.cellindex(materialised, i)
+    @test all(DGG.cell_id(compressed, i) == DGG.cell_id(materialised, i)
               for i in (1, 2, n ÷ 3, n ÷ 2, n))
     @test collect(DGG.CellVector(compressed)) == DGG.cellindices(set, leaf)
 

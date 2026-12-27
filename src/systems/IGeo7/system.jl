@@ -2,7 +2,7 @@
 # names remain local; package interface methods are qualified with `DGG.`.
 
 """
-    Z7Cell(id::UInt64) <: AbstractCellIndex
+    Z7Cell(id::UInt64) <: AbstractCellID
     Z7Cell(s::AbstractString)
 
 Canonical Z7 cell identifier. The `UInt64` stores a 4-bit base followed by
@@ -19,7 +19,7 @@ julia> level(c)
 5
 ```
 """
-struct Z7Cell <: AbstractCellIndex
+struct Z7Cell <: AbstractCellID
     id::UInt64
 end
 
@@ -28,7 +28,7 @@ Z7Cell(id::Unsigned) = Z7Cell(UInt64(id))
 Z7Cell(s::AbstractString) = Z7Cell(z7_from_string(s))
 
 # `_z7_leading_resolution` rather than `z7_resolution`: `level` is total on
-# `AbstractCellIndex` by contract, so it reports the leading-digit count of
+# `AbstractCellID` by contract, so it reports the leading-digit count of
 # whatever it is handed rather than validating the padding tail. Ids that are
 # not cells are rejected where they meet a grid or a geometry call.
 level(c::Z7Cell) = _z7_leading_resolution(c.id)
@@ -91,14 +91,14 @@ pentagons six; child cells can overhang the parent boundary.
 """
 struct IGeo7System <: AbstractHierarchicalGridSystem end
 
-DGG.cellindextype(::IGeo7System) = Z7Cell
+DGG.cellidtypes(::IGeo7System) = (Z7Cell,)
 
 DGG.levels(::IGeo7System) = 0:MAX_RESOLUTION
 
 DGG.has_sorted_subtrees(::IGeo7System) = true
 
 # The gnomonic inverse and the Z7 digit walk name the cell from the point.
-DGG.has_direct_location(::IGeo7System) = true
+GridInterface.location_is_analytic(::DGG.HierarchicalLevelGrid{IGeo7System}) = true
 
 # Hexagons and pentagons: vertex adjacency and edge adjacency coincide, so the
 # bound is 6 under either connectivity (a pentagon reaches 5).
@@ -161,7 +161,7 @@ subtree while the digit prefix is still all zero. Appending a digit is one shift
 and one or, so ascending digit order is ascending id order and the result needs
 no sort.
 
-Throws an `ArgumentError` at `maxlevel`, where a child would need a
+Throws an `ArgumentError` at the last level, where a child would need a
 twenty-first digit slot that has no geometry.
 """
 function DGG.children(::IGeo7System, c::Z7Cell)
@@ -199,7 +199,7 @@ digit-lexicographic depth-first, which *is* ascending id order, so the result
 needs no sort. The count is `7^d` for a hexagon and `(5·7^d + 1)/6` for a
 pentagon, `d = l - level(c)`.
 
-Throws an `ArgumentError` for `l` outside `level(c):maxlevel`. This
+Throws an `ArgumentError` for `l` outside `level(c):last(levels(sys))`. This
 materialises — reach for [`descendant_range`](@ref DGG.descendant_range) when indices will do.
 """
 function DGG.descendants(::IGeo7System, c::Z7Cell, l::Integer)
@@ -236,7 +236,7 @@ The contiguous index interval of `c`'s level-`l` descendants. Prefix order
 makes this an `O(level)` calculation; the size is `7^d` for a hexagon and
 `(5·7^d + 1)/6` for a pentagon.
 
-Throws an `ArgumentError` for `l` outside `level(c):maxlevel`.
+Throws an `ArgumentError` for `l` outside `level(c):last(levels(sys))`.
 """
 function DGG.descendant_range(::IGeo7System, c::Z7Cell, l::Integer)
     res = _geometry_checked(c.id)
@@ -264,14 +264,14 @@ level 19 (1.14e17).
 DGG.ncells(::IGeo7System, l::Integer) = Int(num_cells(Int(l)))
 
 """
-    cellindex(::IGeo7System, l::Integer, i::Int) -> Z7Cell
+    cell_id(::IGeo7System, l::Integer, i::Int) -> Z7Cell
 
 The cell at index `i` of level `l`, by inverting the index-rank walk: peel the
 base cell's block, then at each level take the pentagon child while the
 remainder fits its subtree and otherwise divide by `7^depth` to pick the hexagon
 sibling, re-inserting the deleted digit's gap. O(level), allocation-free.
 """
-DGG.cellindex(::IGeo7System, l::Integer, i::Int) = Z7Cell(index_to_cell(i, Int(l)))
+DGG.cell_id(::IGeo7System, l::Integer, i::Int) = Z7Cell(index_to_cell(i, Int(l)))
 
 """
     globalindex(::IGeo7System, c::Z7Cell) -> Union{Int,Nothing}
@@ -335,21 +335,21 @@ end
 # Override only the complete IGeo7 level. `PartialGrid` forwards to its
 # complete grid, so rooted subtrees and compressed multi-root coverages take
 # this method too without duplicating dispatch here.
-DGG.Fallbacks.cell_cap(::IGeo7LevelGrid, c::Z7Cell) = _analytical_cell_cap(c)
+DGG.cell_extent(::IGeo7LevelGrid, c::Z7Cell) = _analytical_cell_cap(c)
 # closed form, so the authalic wrapper keeps it closed form (centre warped, radius stretched)
-DGG.Fallbacks.cell_cap(g::DGG.Fallbacks.AuthalicGrid{<:IGeo7LevelGrid}, c::Z7Cell) =
+DGG.cell_extent(g::DGG.Fallbacks.AuthalicGrid{<:IGeo7LevelGrid}, c::Z7Cell) =
     DGG.Fallbacks._stretched_cell_cap(g, c)
 
 """
-    cellat(g::IGeo7LevelGrid, p::UnitSphericalPoint) -> Z7Cell
+    cellat(g::IGeo7LevelGrid, p::UnitSphericalPoint) -> Int
 
-Return the cell containing `p` by Snyder projection and strict lattice
-re-encoding. Complete levels never return `nothing`. Boundary ties choose an
+Return the index of the cell containing `p` by Snyder projection and strict
+lattice re-encoding. Complete levels never return `nothing`. Boundary ties choose an
 incident cell by ascending Voronoi margin; exact ties may differ across
 floating-point platforms.
 """
 DGG.cellat(g::IGeo7LevelGrid, p::GO.UnitSphericalPoint) =
-    Z7Cell(_xyz_to_z7((Float64(p[1]), Float64(p[2]), Float64(p[3])), g.level))
+    DGG.localindex(g, Z7Cell(_xyz_to_z7((Float64(p[1]), Float64(p[2]), Float64(p[3])), g.level)))
 
 # `cell_area` uses the boundary ring; `equal_area_steradians` reports the
 # distinct Snyder-chart area.

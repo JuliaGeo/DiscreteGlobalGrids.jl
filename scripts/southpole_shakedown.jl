@@ -1099,7 +1099,7 @@ function polediagnostic()
         candidate_out_of_range = count(v -> isfinite(v) && !( -1400.0 <= v <= 1600.0), a)
 
         row = worst === nothing ? nothing : worst
-        cell = row === nothing ? nothing : DGG.cellindex(grid,
+        cell = row === nothing ? nothing : DGG.cell_id(grid,
             first(DGG.columnindices(layout, column)) + row - 1)
         point = cell === nothing ? nothing : DGG.cell_centroid(grid, cell)
         lon = point === nothing ? nothing : atand(point[2], point[1])

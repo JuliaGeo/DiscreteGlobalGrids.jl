@@ -14,10 +14,10 @@
 module DGGSZarrSubzones
 
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: AbstractCellIndex, AbstractHierarchicalGridSystem,
+using DiscreteGlobalGrids: AbstractCellID, AbstractHierarchicalGridSystem,
     AbstractCellLookup, CellLookup, Cells, DGGSFormatError, SubzoneLayout,
     ANCESTOR_COORDINATE, ANCESTOR_DIMENSION, SUBZONE_DIMENSION,
-    cellindex, columnindex, columnlength, columnindices, level, ncells,
+    cell_id, columnindex, columnlength, columnindices, level, ncells,
     columnrow, rawid, subzone_attrs, subzone_cellvector, subzone_columns,
     subzone_layout, subzone_runs, system, with_store_context
 import ..DiscreteGlobalGridsZarrExt
@@ -143,7 +143,7 @@ end
 # cell axis — which is exactly true of it and costs nothing to say.
 function _writecoordinate(group, layout::SubzoneLayout, name::AbstractString)
     agrid = layout.ancestorgrid
-    ids = [rawid(cellindex(agrid, i)) for i in 1:layout.ncolumns]
+    ids = [rawid(cell_id(agrid, i)) for i in 1:layout.ncolumns]
     z = Zarr.zcreate(eltype(ids), group, String(name), length(ids);
         chunks=(min(length(ids), 1 << 16),),
         attrs=Dict{String,Any}(ARRAY_DIMENSIONS => [ANCESTOR_DIMENSION],
@@ -345,7 +345,7 @@ function DGG.dggwrite!(store::SubzoneStore, src::Union{DD.AbstractDimArray,DD.Ab
     end
 end
 
-_column(layout, a::AbstractCellIndex) = columnindex(layout, a)
+_column(layout, a::AbstractCellID) = columnindex(layout, a)
 _column(layout, i::Integer) = (1 <= i <= layout.ncolumns ? Int(i) : throw(ArgumentError(
     "column $i is outside the store's 1:$(layout.ncolumns) columns.")))
 

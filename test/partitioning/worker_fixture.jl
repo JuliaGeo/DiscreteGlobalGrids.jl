@@ -29,8 +29,8 @@ end
 
 function regrid_fixture()
     system = DGG.S2System()
-    source = GrI.mockchunks(DGG.levelgrid(system, 1), GrI.LevelChunks(0))
-    destination = GrI.mockchunks(DGG.levelgrid(system, 2), GrI.LevelChunks(1))
+    source = GrI.mockchunks(DGG.levelgrid(system, 1), DGG.Hierarchy.LevelChunks(0))
+    destination = GrI.mockchunks(DGG.levelgrid(system, 2), DGG.Hierarchy.LevelChunks(1))
     data = Float64.(1:GR.ncells(source))
     plan = GR.ChunkedPlan(GR.NearestCell(), GR.Weighted(1.0), destination, source;
         dependencies=true)

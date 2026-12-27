@@ -1,5 +1,5 @@
 # The machinery no system overrides: the region containers — `PartialGrid`,
-# `CellVector`, `MultiOrderCellSet` — the tree cursor and index tree, the
+# `CellVector`, `MultiLevelSet` — the tree cursor and index tree, the
 # query planner, and the halo, adjacency and neighbourhood walks over all of
 # them. One implementation each, reached through the exported verbs.
 #
@@ -14,32 +14,33 @@ module Engine
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
-    AbstractCellIndex, LevelIndex, AbstractCellVector, Connectivity, Vertex, Edge,
+    AbstractCellID, LevelIndex, AbstractCellVector, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
-    ncells, cellindex, cell_boundary, cell_corners, cell_centroid,
-    localindex, globalindex, rawid, reindex, cellindextypes,
-    cell_polygon, cell_area, cell_extent, getcell,
+    ncells, cell_id, cell_boundary, cell_corners, cell_centroid,
+    localindex, globalindex, rawid, convertid, cellidtypes,
+    cell_geometry, cell_area, cell_extent,
     cellat, cellindices, neighbors, ring, one_ring, neighborcount,
     halo, border, interior, adjacency,
     treeify, query,
     raster_tiles, raster_shape, raster_localindex, raster_cap,
     system, level,
-    cellindextype, levels, maxlevel, levelgrid, rootcells, children,
-    node_extent, cap_inflation, maxneighbors, maxring, winding,
+    levels, levelgrid, rootcells, children,
+    descendant_extent, cap_inflation, maxneighbors, maxring, winding,
     static_capacity, STATIC_RING_CAP, STATIC_RING_BYTES,
-    has_sorted_subtrees, has_congruent_refinement, has_direct_location,
+    has_sorted_subtrees, has_congruent_refinement,
     ancestor, descendants, descendant_range,
     subtree,
     border_engine, interior_engine, halo_engine,
     lattice_decode, lattice_cell, face_orientation,
     hex_child_direction, seeded_border_engine
 import ..DiscreteGlobalGrids: Helpers
+import ..Hierarchy: MultiLevelSet, iscontained, coarsest_contained
 import ..Fallbacks
 import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid,
     EdgeCellIterator, InnerCellIterator, collect_subtree,
     MortonCurve, quadrant_step, _SQUARE_CAP,
     checked_id, subtree_curve, nside,
-    cap_contains, cell_cap, full_sphere_cap,
+    cap_contains, full_sphere_cap,
     points_cap, lonlat, unit_point, query_point,
     point_in_cell, open_ring, closed_ring,
     _canonical, _match_tolerance, _shared_vertices,
@@ -55,8 +56,8 @@ import GeometryOps.SpatialTreeInterface: split_weight, subtree_indices
 # The intent layer the cursors answer: `treeify(grid, hint)` and the chunk and
 # subset vocabulary the region verbs are read through.
 import GridInterface
-import GridInterface: LeafHint, Balanced, ForSweeps, ForQueries, leaf_capacity, grow,
-    chunks, chunkat, gridrelation, parentpositions, cellshape, isglobal, position_span
+import GridInterface: CentroidIn, LeafHint, Balanced, ForSweeps, ForQueries, leaf_capacity, grow,
+    chunks, chunkat, gridrelation, parentindices, cellshape, isglobal, index_span
 # Only for the `getindex` tie-break in `cell_vector.jl`: a neighbour list is one
 # of SmallCollections' vectors, and indexing a cell vector by one is otherwise
 # ambiguous against that package's own method.

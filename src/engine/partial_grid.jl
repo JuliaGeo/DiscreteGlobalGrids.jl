@@ -14,7 +14,7 @@ struct SubtreeIds{G<:AbstractGrid,ID} <: AbstractVector{ID}
 end
 
 function SubtreeIds(grid::AbstractGrid, first::Integer, n::Integer)
-    ID = typeof(cellindex(grid, Int(first)))
+    ID = typeof(cell_id(grid, Int(first)))
     return SubtreeIds{typeof(grid),ID}(grid, Int(first), Int(n))
 end
 
@@ -24,10 +24,10 @@ Base.IndexStyle(::Type{<:SubtreeIds}) = Base.IndexLinear()
 # The check is written out rather than left to Base: a `getindex(::T, ::Int)`
 # defined directly is the whole method, so without it an index past the end
 # resolves an id from the NEXT subtree instead of throwing — and `PartialGrid`'s
-# `cellindex`, which the index contract says bounds-checks, is this call.
+# `cell_id`, which the index contract says bounds-checks, is this call.
 Base.@propagate_inbounds function Base.getindex(v::SubtreeIds, i::Int)
     @boundscheck checkbounds(v, i)
-    return cellindex(v.grid, v.first + i - 1)
+    return cell_id(v.grid, v.first + i - 1)
 end
 
 # Indices of a complete level grid ascend in canonical id order, so the O(n)
@@ -71,7 +71,7 @@ struct PartialGrid{S<:AbstractHierarchicalGridSystem,V<:AbstractVector,ID,G<:Abs
         # `levelgrid` is the level validator, and its result is the grid every
         # geometry call below delegates to, so it is asked once and kept.
         complete = levelgrid(sys, l)
-        ID = cellindextype(sys)
+        ID = first(cellidtypes(sys))
         eltype(ids) === ID || throw(ArgumentError(
             "ids must be a $ID vector for $(typeof(sys)), got eltype $(eltype(ids))"))
         Int(bucket_size) >= 0 || throw(ArgumentError("bucket_size must be non-negative"))
@@ -99,7 +99,7 @@ struct PartialGrid{S<:AbstractHierarchicalGridSystem,V<:AbstractVector,ID,G<:Abs
     end
 end
 
-function subtree(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function subtree(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         l::Integer; bucket_size::Integer=0)
     target = Int(l)
     target >= level(c) || throw(ArgumentError(
@@ -125,8 +125,8 @@ function _check_rooted(sys, complete, ids, root, l)
         # The sorted endpoints bound every id, so two comparisons decide the
         # whole vector — and they decide it completely, not as a guard.
         range = descendant_range(sys, root, l)
-        lo = cellindex(complete, first(range))
-        hi = cellindex(complete, last(range))
+        lo = cell_id(complete, first(range))
+        hi = cell_id(complete, last(range))
         (!isless(first(ids), lo) && !isless(hi, last(ids))) || throw(ArgumentError(
             "ids must all be descendants of the root cell $root"))
     else
@@ -140,40 +140,40 @@ end
 # --- the base grid interface ----------------------------------------------
 
 ncells(grid::PartialGrid) = length(grid.ids)
-cellindex(grid::PartialGrid, i::Int) = grid.ids[i]
+cell_id(grid::PartialGrid, i::Int) = grid.ids[i]
 system(grid::PartialGrid) = grid.system
 level(grid::PartialGrid) = grid.level
 
 # To GridInterface a `PartialGrid` is a subset of its complete level: its
-# `globalindex` answers are positions in `parent(grid)`, which is what the
+# `globalindex` answers are indices in `parent(grid)`, which is what the
 # `Index(Global())` forms and the subset laws read.
 gridrelation(::PartialGrid) = GridInterface.ParentGrid()
 Base.parent(grid::PartialGrid) = grid.complete
-cell_boundary(grid::PartialGrid, c::AbstractCellIndex) = cell_boundary(grid.complete, c)
-cell_corners(grid::PartialGrid, c::AbstractCellIndex) = cell_corners(grid.complete, c)
-cell_centroid(grid::PartialGrid, c::AbstractCellIndex) = cell_centroid(grid.complete, c)
+cell_boundary(grid::PartialGrid, c::AbstractCellID) = cell_boundary(grid.complete, c)
+cell_corners(grid::PartialGrid, c::AbstractCellID) = cell_corners(grid.complete, c)
+cell_centroid(grid::PartialGrid, c::AbstractCellID) = cell_centroid(grid.complete, c)
 
 # A subset changes membership, never cell geometry. Forward the cap hook as
 # well as the public geometry hooks so a system's analytical implementation is
 # not lost merely because its level is stored as a `PartialGrid`.
-Fallbacks.cell_cap(grid::PartialGrid, c::AbstractCellIndex) =
-    Fallbacks.cell_cap(grid.complete, c)
+cell_extent(grid::PartialGrid, c::AbstractCellID) =
+    cell_extent(grid.complete, c)
 
 # Forwarded, not derived. The generic `cell_area` is the ring's polygon area,
 # right only where the ring IS the cell: HEALPix and ISEA4R have curvilinear
 # edges and override it on their level grid with the exact `4pi/ncells`. A
 # subset changes which cells exist, never their geometry, so the complete grid
 # is the authority.
-cell_area(grid::PartialGrid, c::AbstractCellIndex) = cell_area(grid.complete, c)
+cell_area(grid::PartialGrid, c::AbstractCellID) = cell_area(grid.complete, c)
 
 # Membership as a predicate, which is what the subset law in `neighbors`'
 # contract is written with: `filter(in(sub), ring(complete, c, k))` has to RUN,
 # and Base's fallback would need a grid to be iterable. `CellVector` carries the
 # same method for the same reason.
-Base.in(c::AbstractCellIndex, grid::PartialGrid) = localindex(grid, c) !== nothing
+Base.in(c::AbstractCellID, grid::PartialGrid) = localindex(grid, c) !== nothing
 
 # The ids are sorted, so the O(n) generic scan is two comparisons here.
-function localindex(grid::PartialGrid, c::AbstractCellIndex)
+function localindex(grid::PartialGrid, c::AbstractCellID)
     target = _canonical(grid, c)
     target === nothing && return nothing
     i = searchsortedfirst(grid.ids, target)
@@ -183,19 +183,20 @@ end
 
 # A subset's storage is carved out of the complete level, so its global index
 # is the complete grid's — not its own local index into `ids`.
-globalindex(grid::PartialGrid, c::AbstractCellIndex) = globalindex(grid.complete, c)
+globalindex(grid::PartialGrid, c::AbstractCellID) = globalindex(grid.complete, c)
 
 """
-    cellat(grid::PartialGrid, p::UnitSphericalPoint) -> Union{AbstractCellIndex,Nothing}
+    cellat(grid::PartialGrid, p::UnitSphericalPoint) -> Union{Int,Nothing}
     cellat(grid::PartialGrid, lon::Real, lat::Real)
 
-The cell **of `grid`** containing the point, or `nothing` when the point falls
-outside the cells the subset holds. The `(lon, lat)` overload takes degrees.
+The index **in `grid`** of the cell containing the point, or `nothing` when the
+point falls outside the cells the subset holds. The `(lon, lat)` overload takes
+degrees.
 
   - Same contract as [`cellat`](@ref) on a grid, restricted to the subset: a
     point inside the complete level but outside this subset answers `nothing`
     rather than naming a cell that is not here.
-  - Where the system declares [`has_direct_location`](@ref), the answer is the
+  - Where the complete level declares [`location_is_analytic`](@ref), the answer is the
     complete level's own, kept when it is a member: no tree is built and no
     boundary polygon is tested. Coverage is then exactly the complete level's
     verdict restricted to `ids`, so **a point the complete level assigns to a
@@ -204,22 +205,14 @@ outside the cells the subset holds. The `(lon, lat)` overload takes degrees.
     rule decides it. That set of points has measure zero.
   - Any other system keeps the generic search over the subset's own cells.
 """
+# One search on the complete level, then the membership test that produces the
+# subset's own index.
 function cellat(grid::PartialGrid, p::GO.UnitSphericalPoint)
-    has_direct_location(grid.system) || return invoke(cellat,
+    GridInterface.location_is_analytic(grid) || return invoke(cellat,
         Tuple{AbstractGrid,GO.UnitSphericalPoint}, grid, p)
-    c = cellat(grid.complete, p)
-    c === nothing && return nothing
-    return localindex(grid, c) === nothing ? nothing : c
-end
-
-# One search: `cellat` above is this method with the index thrown away, and the
-# membership test it makes is what produces that index.
-function localindex(grid::PartialGrid, p::GO.UnitSphericalPoint)
-    has_direct_location(grid.system) || return invoke(localindex,
-        Tuple{AbstractGrid,GO.UnitSphericalPoint}, grid, p)
-    c = cellat(grid.complete, p)
-    c === nothing && return nothing
-    return localindex(grid, c)
+    i = cellat(grid.complete, p)
+    i === nothing && return nothing
+    return localindex(grid, cell_id(grid.complete, i))
 end
 
 # [`subset_span`](@ref) over a sorted id vector. Ids ascend with indices on
@@ -231,10 +224,10 @@ end
 function subset_span(grid::PartialGrid, lo::Int, hi::Int)
     ids = grid.ids
     isempty(ids) && return _SPAN_NONE
-    idlo = cellindex(grid.complete, lo)
+    idlo = cell_id(grid.complete, lo)
     i = searchsortedfirst(ids, idlo)
     i <= length(ids) || return _SPAN_NONE
-    idhi = cellindex(grid.complete, hi)
+    idhi = cell_id(grid.complete, hi)
     isless(idhi, @inbounds ids[i]) && return _SPAN_NONE
     if @inbounds(ids[i]) == idlo
         j = i + (hi - lo)

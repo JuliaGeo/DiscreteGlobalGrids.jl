@@ -87,7 +87,7 @@ end
 function GridCtx(sys, level::Integer; connectivity::Connectivity = Vertex())
     g = DGG.levelgrid(sys, level)
     n = DGG.ncells(g)
-    cs = [DGG.cellindex(g, p) for p in 1:n]
+    cs = [DGG.cell_id(g, p) for p in 1:n]
     cent = Vector{NTuple{3,Float64}}(undef, n)
     for p in 1:n
         q = DGG.cell_centroid(g, cs[p])

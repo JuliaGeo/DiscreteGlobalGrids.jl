@@ -176,7 +176,8 @@ function leaf_misses(sys, set, samples)
     emitted = Set(collect(set))
     n = 0
     for (lon, lat) in samples
-        c = DGG.cellat(grid, lon, lat)
+        i = DGG.cellat(grid, lon, lat)
+        c = i === nothing ? nothing : DGG.cell_id(grid, i)
         if c === nothing
             n += 1
             continue
@@ -236,10 +237,7 @@ expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
     @test_throws ArgumentError DGG.query(sys, cov; maxcells=10, maxlevel=-1)
     # `level` mode is untouched by any of it.
     @test length(DGG.query(sys, cov; level=5)) > 0
-    # The type constructor is the same two modes and the same errors.
-    @test EN.MultiOrderCellSet(sys, cov; maxcells=12) isa DGG.MultiOrderCellSet
-    @test_throws ArgumentError EN.MultiOrderCellSet(sys, cov)
-    @test_throws ArgumentError EN.MultiOrderCellSet(sys, cov; level=5, maxcells=10)
+    @test DGG.query(sys, cov; maxcells=12) isa DGG.MultiLevelSet
 end
 
 # ---------------------------------------------------------------------------
@@ -259,15 +257,15 @@ end
     @testset "shape" begin
         for b in BUDGETS
             set = sets[b]
-            @test set isa DGG.MultiOrderCellSet
+            @test set isa DGG.MultiLevelSet
             @test DGG.system(set) === sys
-            @test eltype(set) === DGG.cellindextype(sys)
+            @test eltype(set) === first(DGG.cellidtypes(sys))
             @test !isempty(set)
             cells = collect(set)
             @test allunique(cells)
             @test isempty(emitted_ancestors(sys, set))
             @test set.reference_level == maximum(DGG.level, cells)
-            @test length(DGG.cell_polygons(set)) == length(set)
+            @test length([DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)]) == length(set)
             if DGG.has_sorted_subtrees(sys)
                 intervals = [DGG.descendant_range(sys, c, set.reference_level) for c in cells]
                 @test issorted(intervals; by=first)
@@ -479,12 +477,12 @@ end
 
 @testset "an empty answer is still a set" begin
     sys = DGG.S2System()
-    empty = EN._sorted_cell_set(sys, DGG.cellindextype(sys)[], falses(0),
+    empty = EN._sorted_cell_set(sys, first(DGG.cellidtypes(sys))[], falses(0),
         first(DGG.levels(sys)))
     @test isempty(empty)
     @test length(empty) == 0
     @test DGG.coarsest_contained(empty) === nothing
-    @test isempty(DGG.cell_polygons(empty))
+    @test isempty([DGG.cell_geometry(empty, i) for i in 1:DGG.ncells(empty)])
 end
 
 # ---------------------------------------------------------------------------

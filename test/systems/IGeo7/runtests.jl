@@ -38,7 +38,7 @@ const Z7Cell = I.Z7Cell
 
 @testset "relative Z7 cells" begin
     grid = DGG.subtree(S, Z7Cell("023"), 4)
-    c = DGG.cellindex(grid, 10)
+    c = DGG.cell_id(grid, 10)
     ns = DGG.neighbors(DGG.levelgrid(S, 4), c)
     ds = ns .- Ref(c)
     @test all(d -> d isa DGG.RelativeZ7Cell, ds)
@@ -52,8 +52,8 @@ const Z7Cell = I.Z7Cell
     @test_throws I.RelativeZ7Error Z7Cell("023") - Z7Cell("0230")
 
     complete = DGG.levelgrid(S, 4)
-    first_cell = DGG.cellindex(complete, 1)
-    last_cell = DGG.cellindex(complete, DGG.ncells(complete))
+    first_cell = DGG.cell_id(complete, 1)
+    last_cell = DGG.cell_id(complete, DGG.ncells(complete))
     @test first_cell + (last_cell - first_cell) == last_cell
     @test_throws I.RelativeZ7Error first_cell + DGG.RelativeZ7Cell(first_cell, -1)
     # An offset that would overflow a widened target index is still just an
@@ -72,13 +72,13 @@ const Z7Cell = I.Z7Cell
         @test occursin("Z7Cell", sprint(showerror, e))
     end
     @test occursin("-1:24010", sprint(showerror,
-        I.RelativeZ7Error(:out_of_range, DGG.cellindex(complete, 2), first_cell, -5)))
+        I.RelativeZ7Error(:out_of_range, DGG.cell_id(complete, 2), first_cell, -5)))
 
     # Exhaust every face seam, pentagon, and cone-cut case at small levels.
     for l in 0:2
         level_grid = DGG.levelgrid(S, l)
         for p in 1:DGG.ncells(level_grid)
-            origin = DGG.cellindex(level_grid, p)
+            origin = DGG.cell_id(level_grid, p)
             for (code, target) in enumerate(DGG.neighbors(level_grid, origin))
                 displacement = target - origin
                 @test origin + displacement == target
@@ -179,10 +179,10 @@ const CLEAN = (0, "")
         @test hash(a) == hash(Z7Cell("0941054"))
         @test isbits(a)
 
-        # a cell index is an identity: no grid needed to read its level
+        # a cell id is an identity: no grid needed to read its level
         @test DGG.level(Z7Cell("00")) == 0
-        @test DGG.cellindextype(S) === Z7Cell
-        @test DGG.cellindextypes(S) === (Z7Cell,)
+        @test first(DGG.cellidtypes(S)) === Z7Cell
+        @test DGG.cellidtypes(S) === (Z7Cell,)
     end
 
     # =======================================================================
@@ -225,7 +225,7 @@ const CLEAN = (0, "")
 
         # roots ARE indices 1:12 of the level-0 grid
         g0 = DGG.levelgrid(S, 0)
-        @test [DGG.cellindex(g0, i) for i in 1:12] == roots
+        @test [DGG.cell_id(g0, i) for i in 1:12] == roots
 
         # every root is a pentagon with five vertices
         #
@@ -291,7 +291,7 @@ const CLEAN = (0, "")
             for (z, lon, lat) in rows
                 c = Z7Cell(z)
                 worst = max(worst, lldist(DGG.cell_centroid(grid, c), lon, lat))
-                DGG.cellat(grid, lon, lat) == c || (ndecode += 1)
+                DGG.cellat(grid, lon, lat) == DGG.localindex(grid, c) || (ndecode += 1)
                 # the published cell is a cell of this grid, at this level
                 DGG.globalindex(grid, c) === nothing && (npos += 1)
             end
@@ -424,7 +424,7 @@ const CLEAN = (0, "")
         for r in 0:4
             g = DGG.levelgrid(S, r)
             n = DGG.ncells(g)
-            cells = [DGG.cellindex(g, i) for i in 1:n]
+            cells = [DGG.cell_id(g, i) for i in 1:n]
             @test ascending(cells)                       # index order IS id order
             @test all(i -> DGG.globalindex(g, cells[i]) == i, 1:n)
             @test allunique(cells)
@@ -439,12 +439,12 @@ const CLEAN = (0, "")
         @test DGG.globalindex(g2, Z7Cell("0000")) == 1
 
         # bounds
-        @test_throws BoundsError DGG.cellindex(g2, 0)
-        @test_throws BoundsError DGG.cellindex(g2, DGG.ncells(g2) + 1)
+        @test_throws BoundsError DGG.cell_id(g2, 0)
+        @test_throws BoundsError DGG.cell_id(g2, DGG.ncells(g2) + 1)
 
         # descendant_range is two-sided and tight, and siblings partition
         for (lvl, leaf) in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 4))
-            parents = [DGG.cellindex(DGG.levelgrid(S, lvl), i)
+            parents = [DGG.cell_id(DGG.levelgrid(S, lvl), i)
                        for i in 1:DGG.ncells(DGG.levelgrid(S, lvl))]
             leafgrid = DGG.levelgrid(S, leaf)
             previous_hi = 0
@@ -466,12 +466,12 @@ const CLEAN = (0, "")
         # self-range is the cell's own single index (the cursor depends on it)
         g3 = DGG.levelgrid(S, 3)
         for i in (1, 17, 500, DGG.ncells(g3))
-            c = DGG.cellindex(g3, i)
+            c = DGG.cell_id(g3, i)
             @test DGG.descendant_range(S, c, 3) == i:i
         end
 
         # sibling ranges concatenate, in `children` order, to the parent's
-        c = DGG.cellindex(DGG.levelgrid(S, 2), 200)
+        c = DGG.cell_id(DGG.levelgrid(S, 2), 200)
         kids = DGG.children(S, c)
         @test reduce(vcat, collect.(DGG.descendant_range(S, k, 3) for k in kids)) ==
               collect(DGG.descendant_range(S, c, 3))
@@ -483,7 +483,7 @@ const CLEAN = (0, "")
 
     @testset "8. error shapes" begin
         @test_throws ArgumentError parent(S, Z7Cell("00"))
-        @test_throws ArgumentError DGG.children(S, DGG.cellindex(DGG.levelgrid(S, 19), 1))
+        @test_throws ArgumentError DGG.children(S, DGG.cell_id(DGG.levelgrid(S, 19), 1))
         @test_throws ArgumentError DGG.levelgrid(S, -1)
         @test_throws ArgumentError DGG.levelgrid(S, 20)
         @test_throws ArgumentError DGG.ancestor(S, Z7Cell("000"), 2)
@@ -513,7 +513,7 @@ const CLEAN = (0, "")
             npent = 0
             nbad = 0
             for i in 1:n
-                c = DGG.cellindex(g, i)
+                c = DGG.cell_id(g, i)
                 ns = DGG.neighbors(g, c)
                 # hexagons have six neighbours, pentagons five
                 expected = I.is_pentagon(c) ? 5 : 6
@@ -543,7 +543,7 @@ const CLEAN = (0, "")
         nccw = 0
         ntested = 0
         for i in 1:200:DGG.ncells(g)
-            c = DGG.cellindex(g, i)
+            c = DGG.cell_id(g, i)
             p = DGG.cell_centroid(g, c)
             ns = collect(DGG.neighbors(g, c))
             cen = [DGG.cell_centroid(g, nb) for nb in ns]
@@ -570,7 +570,7 @@ const CLEAN = (0, "")
         # documented rule (the six Eisenstein unit steps in lattice order from
         # the dev frame's +1 reference), not typed in from an external oracle.
         let g2 = DGG.levelgrid(S, 2)
-            hexagon = DGG.cellindex(g2, 100)
+            hexagon = DGG.cell_id(g2, 100)
             @test I.z7_string(hexagon) == "0234"
             @test !I.is_pentagon(hexagon)
             @test [I.z7_string(x) for x in DGG.neighbors(g2, hexagon, 1)] ==
@@ -599,7 +599,7 @@ const CLEAN = (0, "")
 
         # k = 0, and the ring/neighbours relation
         g1 = DGG.levelgrid(S, 2)
-        c = DGG.cellindex(g1, 40)
+        c = DGG.cell_id(g1, 40)
         @test isempty(DGG.neighbors(g1, c, 0))
         @test collect(DGG.ring(g1, c, 0)) == [c]
         @test collect(DGG.ring(g1, c, 1)) == collect(DGG.neighbors(g1, c, 1))
@@ -648,7 +648,7 @@ const CLEAN = (0, "")
         # every cell of every complete level to 3
         for r in 0:3
             g = DGG.levelgrid(S, r)
-            @test count(i -> !agrees(DGG.rawid(DGG.cellindex(g, i))), 1:DGG.ncells(g)) == 0
+            @test count(i -> !agrees(DGG.rawid(DGG.cell_id(g, i))), 1:DGG.ncells(g)) == 0
         end
 
         # deep samples, where the carry ripples further and the frame rotation
@@ -691,7 +691,7 @@ const CLEAN = (0, "")
         for r in 1:3
             g = DGG.levelgrid(S, r)
             @test all(1:DGG.ncells(g)) do i
-                c = DGG.cellindex(g, i)
+                c = DGG.cell_id(g, i)
                 ns = I._cell_neighbors_ccw(DGG.rawid(c))
                 allunique(ns) && length(ns) == (I.is_pentagon(c) ? 5 : 6)
             end
@@ -699,7 +699,7 @@ const CLEAN = (0, "")
 
         # k = 1 stays allocation-free, which is what makes it usable as the
         # primitive every halo and stencil is built from.
-        let g = DGG.levelgrid(S, 8), c = DGG.cellindex(g, 12345)
+        let g = DGG.levelgrid(S, 8), c = DGG.cell_id(g, 12345)
             DGG.neighbors(g, c, 1)
             @test (@allocated DGG.neighbors(g, c, 1)) == 0 broken = VERSION < v"1.12"
         end
@@ -764,7 +764,7 @@ const CLEAN = (0, "")
             g = DGG.levelgrid(S, r)
             nbad = 0
             for i in 1:DGG.ncells(g)
-                c = DGG.cellindex(g, i)
+                c = DGG.cell_id(g, i)
                 shells = reference_shells(g, c, 3)
                 for k in 0:3, conn in (Vertex(), Edge())
                     want = k == 0 ? Z7Cell[] :
@@ -793,7 +793,7 @@ const CLEAN = (0, "")
             step = max(1, n ÷ 200)
             nbad = 0
             for i in 1:step:n
-                c = DGG.cellindex(g, i)
+                c = DGG.cell_id(g, i)
                 ring = DGG.cell_boundary(g, c)
                 length(ring) == (I.is_pentagon(c) ? 5 : 6) || (nbad += 1)
                 # unit norm
@@ -802,10 +802,10 @@ const CLEAN = (0, "")
                 # implicitly closed: the first vertex is NOT repeated
                 (first(ring) == last(ring)) && (nbad += 1)
                 # counter-clockwise seen from outside => positive spherical area
-                GO.area(GO.Spherical(radius=1.0), DGG.cell_polygon(g, c)) > 0 ||
+                GO.area(GO.Spherical(radius=1.0), DGG.cell_geometry(g, c)) > 0 ||
                     (nbad += 1)
                 # the centroid is strictly inside, and is where cellat sends it
-                DGG.cellat(g, DGG.cell_centroid(g, c)) == c || (nbad += 1)
+                DGG.cellat(g, DGG.cell_centroid(g, c)) == DGG.localindex(g, c) || (nbad += 1)
             end
             @test nbad == 0
         end
@@ -817,8 +817,8 @@ const CLEAN = (0, "")
         for r in 0:4
             g = DGG.levelgrid(S, r)
             for i in 1:DGG.ncells(g)
-                c = DGG.cellindex(g, i)
-                cap = DGG.Fallbacks.cell_cap(g, c)
+                c = DGG.cell_id(g, i)
+                cap = DGG.cell_extent(g, c)
                 @test cap.point == DGG.cell_centroid(g, c)
                 @test cap.radius == I.CELL_CAP_RADIUS[r+1]
                 @test cap.radius < pi / 2
@@ -830,10 +830,10 @@ const CLEAN = (0, "")
         rng = Random.MersenneTwister(0x1ca7)
         for r in (6, 13, 19)
             g = DGG.levelgrid(S, r)
-            samples = [DGG.cellindex(g, rand(rng, 1:DGG.ncells(g))) for _ in 1:400]
+            samples = [DGG.cell_id(g, rand(rng, 1:DGG.ncells(g))) for _ in 1:400]
             append!(samples, pentagon(b, r) for b in 0:11)
             for c in samples
-                cap = DGG.Fallbacks.cell_cap(g, c)
+                cap = DGG.cell_extent(g, c)
                 @test all(p -> DGG.Fallbacks.cap_contains(cap, p),
                     DGG.cell_boundary(g, c))
             end
@@ -841,14 +841,14 @@ const CLEAN = (0, "")
 
         # A small sparse cursor node encloses the analytical cell caps directly.
         # This is the MOC boundary-node path: no cell boundary or retained cap cache.
-        root = DGG.cellindex(DGG.levelgrid(S, 10), 1000)
+        root = DGG.cell_id(DGG.levelgrid(S, 10), 1000)
         ids = collect(Iterators.take(DGG.descendants(S, root, 13), 49))
         sparse = DGG.treeify(DGG.PartialGrid(S, 13, ids;
             root, bucket_size = length(ids)))
         @test GO.SpatialTreeInterface.isleaf(sparse)
         extent = @inferred GO.SpatialTreeInterface.node_extent(sparse)
         @test all(ids) do c
-            cap = DGG.Fallbacks.cell_cap(sparse.grid, c)
+            cap = DGG.cell_extent(sparse.grid, c)
             US.spherical_distance(extent.point, cap.point) + cap.radius <= extent.radius &&
                 all(p -> DGG.Fallbacks.cap_contains(extent, p),
                     DGG.cell_boundary(sparse.grid, c))
@@ -868,7 +868,7 @@ const CLEAN = (0, "")
         @test full.complete_subtree
         full_entries = GO.SpatialTreeInterface.child_indices_extents(full)
         @test first.(full_entries) == collect(eachindex(full_ids))
-        @test last.(full_entries) == DGG.Fallbacks.cell_cap.(Ref(full.grid), full_ids)
+        @test last.(full_entries) == DGG.cell_extent.(Ref(full.grid), full_ids)
         @test full_entries isa Vector
 
         # the published corner rings tile the sphere exactly: adjacent cells
@@ -876,7 +876,7 @@ const CLEAN = (0, "")
         # to 4pi
         for r in 1:3
             g = DGG.levelgrid(S, r)
-            total = sum(DGG.cell_area(g, DGG.cellindex(g, i)) for i in 1:DGG.ncells(g))
+            total = sum(DGG.cell_area(g, DGG.cell_id(g, i)) for i in 1:DGG.ncells(g))
             @test total ≈ 4pi rtol = 1e-12
         end
 
@@ -885,12 +885,12 @@ const CLEAN = (0, "")
         # `equal_area_steradians`)
         for r in 0:3
             g = DGG.levelgrid(S, r)
-            total = sum(I.equal_area_steradians(DGG.cellindex(g, i))
+            total = sum(I.equal_area_steradians(DGG.cell_id(g, i))
                         for i in 1:DGG.ncells(g))
             @test total ≈ 4pi rtol = 1e-12
         end
         g1 = DGG.levelgrid(S, 1)
-        hex = DGG.cellindex(g1, 5)
+        hex = DGG.cell_id(g1, 5)
         @test !I.is_pentagon(hex)
         @test I.equal_area_steradians(hex) ≈ 4pi / 70
         @test I.equal_area_steradians(pentagon(0, 1)) ≈ (5 / 6) * 4pi / 70
@@ -913,8 +913,8 @@ const CLEAN = (0, "")
         for (lvl, depth) in ((0, 3), (1, 2))
             g = DGG.levelgrid(S, lvl)
             for i in 1:DGG.ncells(g)
-                c = DGG.cellindex(g, i)
-                cap = DGG.node_extent(S, c)
+                c = DGG.cell_id(g, i)
+                cap = DGG.descendant_extent(S, c)
                 @test cap.radius <= pi / 2          # convex, so vertices suffice
                 raw = maximum(US.spherical_distance(cap.point, p)
                               for p in DGG.cell_boundary(g, c))
@@ -947,7 +947,7 @@ const CLEAN = (0, "")
         # neighbours is not in the subtree
         for (lvl, i, depth) in ((0, 1, 3), (1, 5, 3), (2, 100, 2))
             g = DGG.levelgrid(S, lvl)
-            c = DGG.cellindex(g, i)
+            c = DGG.cell_id(g, i)
             for d in 1:depth
                 leaf = lvl + d
                 leafgrid = DGG.levelgrid(S, leaf)
@@ -994,16 +994,16 @@ const CLEAN = (0, "")
         @test allunique(hits)
         # pruning may only ever over-select relative to a vertex test, never
         # drop a cell: every cell with a vertex in the cap must be in the answer
-        brute = [DGG.cellindex(g, i) for i in 1:DGG.ncells(g)
+        brute = [DGG.cell_id(g, i) for i in 1:DGG.ncells(g)
                  if any(p -> US.spherical_distance(cap.point, p) <= cap.radius,
-                     DGG.cell_boundary(g, DGG.cellindex(g, i)))]
+                     DGG.cell_boundary(g, DGG.cell_id(g, i)))]
         @test !isempty(brute)
         @test issubset(Set(brute), Set(hits))
 
         # the ConservativeRegridding.Trees surface works off dense indices.
         # (`isa Any` was here and asserted nothing — every value is an `Any`.
         # The trait check below is the real assertion.)
-        @test GO.GI.geomtrait(DGG.getcell(g, 1)) isa GO.GI.PolygonTrait
+        @test GO.GI.geomtrait(DGG.cell_geometry(g, 1)) isa GO.GI.PolygonTrait
         @test DGG.ncells(g) == 3432
     end
 
@@ -1015,7 +1015,7 @@ const CLEAN = (0, "")
         # Known gaps: near-edge point location disagrees with the densified
         # boundary in the 1 % band, and the counter-clockwise one-ring starts
         # on the system's own spoke rather than across edge (corner 1, 2).
-        known = ["cellat(p) contains p, sampled near edges", "alignment: Edge neighbour k lies across edge"]
+        known = ["cellat(p) contains p, sampled near edges", "alignment: Edge neighbours follow increasing boundary-edge indices"]
         for l in (0, 1)
             conformance_grid(DGG.levelgrid(S, l); name="IGeo7 level $l", known)
         end

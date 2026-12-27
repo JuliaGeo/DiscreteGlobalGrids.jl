@@ -14,7 +14,7 @@ module DGGSubzoneTests
 using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, A5System, Z7Cell,
-    CellLookup, CellVector, DGGSFormatError, SubzoneLayout, cellindex, children,
+    CellLookup, CellVector, DGGSFormatError, SubzoneLayout, cell_id, children,
     columncell, columnindex, columnlength, columnindices, descendants,
     descendant_range, issubzonestore, levelgrid, ncells, columnrow,
     rootcells, subzone_attrs, subzone_capacity, subzone_cellvector,
@@ -92,16 +92,16 @@ end
 
 @testset "cell <-> (column, row)" begin
     for p in (1, 2, 41, 42, 1000, ncells(GRID))
-        c = cellindex(GRID, p)
+        c = cell_id(GRID, p)
         col, row = subzoneindex(LAYOUT, c)
         @test (col, row) == columnrow(LAYOUT, p)
         r = columnindices(LAYOUT, col)
         @test 1 <= row <= length(r)
         # The inverse: row `row` of column `col` is this cell and no other.
-        @test cellindex(GRID, first(r) + row - 1) == c
+        @test cell_id(GRID, first(r) + row - 1) == c
     end
     # A cell of another level has no place in the store.
-    @test_throws ArgumentError subzoneindex(LAYOUT, cellindex(levelgrid(SYS, 3), 1))
+    @test_throws ArgumentError subzoneindex(LAYOUT, cell_id(levelgrid(SYS, 3), 1))
 end
 
 @testset "runs and the axis are inverse" begin
@@ -117,7 +117,7 @@ end
     # And the cells really are the ones the runs claim.
     for r in runs
         window = columnindices(LAYOUT, r.column)
-        @test collect(cv[r.axis]) == [cellindex(GRID, p) for p in window]
+        @test collect(cv[r.axis]) == [cell_id(GRID, p) for p in window]
     end
 
     # The whole store: every column, which is the complete level in one window.
@@ -138,7 +138,7 @@ end
     # One cell short of a complete subtree, at both ends and in the middle.
     full = collect(columnindices(LAYOUT, 5))
     for indices in (full[2:end], full[1:end-1], [full[1:10]; full[12:end]])
-        cells = [cellindex(GRID, p) for p in indices]
+        cells = [cell_id(GRID, p) for p in indices]
         err = try
             subzone_runs(LAYOUT, cells)
             nothing
@@ -153,7 +153,7 @@ end
     # A pentagon column is complete at p(d) cells and NOT at 7^d: the padding is
     # not part of the axis.
     pentcol = columnindex(LAYOUT, first(pentagons(SYS, ANCESTOR)))
-    cells = [cellindex(GRID, p) for p in columnindices(LAYOUT, pentcol)]
+    cells = [cell_id(GRID, p) for p in columnindices(LAYOUT, pentcol)]
     @test length(cells) == pent(2)
     @test length(subzone_runs(LAYOUT, cells)) == 1
 end

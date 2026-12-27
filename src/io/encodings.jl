@@ -27,9 +27,9 @@ from a store's vocabulary through [`ENCODING_REGISTRY`](@ref).
 module Encodings
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellIndex,
+import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID,
     HierarchicalLevelGrid, IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
-    ncells, cellindex, level, rawid
+    ncells, cell_id, level, rawid
 # The Z7 digit tables, validity predicate and inverse-rank walk are the system's
 # own; this file adds only the rank that is total on ids naming no cell.
 import ..DiscreteGlobalGrids: IGeo7
@@ -81,7 +81,7 @@ inverse of [`idrank`](@ref):
     idrank(grid, idselect(grid, r)) == r          for r in 0:ncells(grid)-1
     idselect(grid, idrank(grid, x)) == x          for every cell id x
 
-Equivalently `rawid(cellindex(grid, r + 1))`, without constructing the typed id.
+Equivalently `rawid(cell_id(grid, r + 1))`, without constructing the typed id.
 `r` outside `0:ncells(grid)-1` throws a `BoundsError`.
 """
 function idselect end
@@ -134,7 +134,7 @@ answer.
 idlevel(::AbstractGrid, ::Integer) = nothing
 
 """
-    idcell(grid::AbstractGrid, id::Integer) -> AbstractCellIndex
+    idcell(grid::AbstractGrid, id::Integer) -> AbstractCellID
 
 The typed cell id for a raw stored integer at this grid's level. The inverse of
 `rawid` given the level, which the raw integer does not always carry.
@@ -148,7 +148,7 @@ The integer type this grid's raw ids are stored in. The generic implementation
 asks the first cell, which is exact but not free; grids with a fixed width
 should say so directly.
 """
-idtype(grid::AbstractGrid) = typeof(rawid(cellindex(grid, 1)))
+idtype(grid::AbstractGrid) = typeof(rawid(cell_id(grid, 1)))
 
 """
     storedid(::Type{I}, x) -> I
@@ -448,7 +448,7 @@ end
 # A typed id from another level is not a cell of this grid, and says so by
 # answering `nothing` rather than by handing over a raw id that would validate.
 _rawid(grid::AbstractGrid, x::Integer) = convert(idtype(grid), x)
-_rawid(grid::AbstractGrid, c::AbstractCellIndex) =
+_rawid(grid::AbstractGrid, c::AbstractCellID) =
     level(c) == level(grid) ? convert(idtype(grid), rawid(c)) : nothing
 
 """

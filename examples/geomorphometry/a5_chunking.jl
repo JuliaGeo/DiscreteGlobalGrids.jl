@@ -27,7 +27,7 @@ function contiguity(sys, rootlevel, target, nroots)
         p = 1 + (i - 1) * max(1, n ÷ nroots)
         p > n && break
         ps = sort!([DGG.localindex(g, c)
-                    for c in DGG.descendants(sys, DGG.cellindex(groot, p), target)])
+                    for c in DGG.descendants(sys, DGG.cell_id(groot, p), target)])
         ps == first(ps):last(ps) || (bad += 1)
     end
     return bad
@@ -44,7 +44,7 @@ function main()
     println("### cost of naming the chunk's index block")
     for (sys, rl, tl) in ((DGG.HEALPixSystem(), 4, 12), (DGG.S2System(), 4, 12),
                           (DGG.ISEA4RSystem(), 4, 12), (DGG.A5System(), 4, 12))
-        root = DGG.cellindex(DGG.levelgrid(sys, rl), 3)
+        root = DGG.cell_id(DGG.levelgrid(sys, rl), 3)
         nm = string(nameof(typeof(sys)))
         if DGG.has_sorted_subtrees(sys)
             DGG.descendant_range(sys, root, tl)
@@ -69,12 +69,13 @@ function main()
     for (sys, rl) in ((DGG.HEALPixSystem(), 6), (DGG.S2System(), 6),
                       (DGG.ISEA4RSystem(), 6), (DGG.IGeo7System(), 6),
                       (DGG.H3System(), 6), (DGG.A5System(), 6))
-        root = DGG.cellat(DGG.levelgrid(sys, rl), 12.3, 41.7)
+        rootgrid = DGG.levelgrid(sys, rl)
+        root = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, 12.3, 41.7))
         nm = string(nameof(typeof(sys)))
         print(rpad("  " * nm, 18))
         for d in 1:6
             tl = rl + d
-            tl > DGG.maxlevel(sys) && continue
+            tl > last(DGG.levels(sys)) && continue
             t = @elapsed h = collect(DGG.halo(DGG.subtree(sys, root, tl)))
             @printf(" d%d:%d/%.3fs", d, length(h), t)
             t > 60 && (print(" [stopped: over a minute]"); break)

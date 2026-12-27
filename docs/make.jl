@@ -76,6 +76,7 @@ const GlobalRegridding = parentmodule(DiscreteGlobalGrids.regrid)
 
 const DOCS_MODULES = [
     DiscreteGlobalGrids,
+    DiscreteGlobalGrids.Hierarchy,
     DiscreteGlobalGrids.Fallbacks,
     DiscreteGlobalGrids.Engine,
     DiscreteGlobalGrids.Encodings,
@@ -106,6 +107,7 @@ const DOCS_PAGES = [
     "Writing a grid system" => "extending.md",
     "API" => [
         "The grid interface" => "api/grid-interface.md",
+        "The generic hierarchy layer" => "api/hierarchy.md",
         "Selecting cells" => "api/selecting-cells.md",
         "Rasterize, extract, and zonal" => "api/raster-work.md",
         "Regridding calls and plans" => "api/regridding.md",

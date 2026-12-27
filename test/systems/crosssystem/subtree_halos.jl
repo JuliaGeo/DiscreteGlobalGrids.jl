@@ -10,8 +10,8 @@ module SubtreeHaloTests
 
 using Test
 using DiscreteGlobalGrids
-using DiscreteGlobalGrids: systems, levelgrid, level, maxlevel, ncells,
-    cellindex, localindex, globalindex, neighbors, ancestor, Vertex, Edge,
+using DiscreteGlobalGrids: systems, levelgrid, level, levels, ncells,
+    cell_id, localindex, globalindex, neighbors, ancestor, Vertex, Edge,
     SubtreeHaloIterator, halo_indices, sizehint
 import DiscreteGlobalGrids as DGG
 
@@ -64,7 +64,7 @@ end
 
 CountingSubset(inner) = CountingSubset{typeof(inner)}(inner, 0)
 
-DGG.localindex(cs::CountingSubset, c::DGG.AbstractCellIndex) =
+DGG.localindex(cs::CountingSubset, c::DGG.AbstractCellID) =
     (cs.calls += 1; DGG.localindex(cs.inner, c))
 
 DGG.Engine.subset_span(cs::CountingSubset, lo::Int, hi::Int) =
@@ -104,7 +104,7 @@ DGG.neighbors(cg::CountingGrid, x, k::Int; kwargs...) =
 
 # Uncounted forwards: the scan engine walks indices off the grid itself.
 DGG.ncells(cg::CountingGrid) = DGG.ncells(cg.inner)
-DGG.cellindex(cg::CountingGrid, i::Int) = DGG.cellindex(cg.inner, i)
+DGG.cell_id(cg::CountingGrid, i::Int) = DGG.cell_id(cg.inner, i)
 DGG.level(cg::CountingGrid) = DGG.level(cg.inner)
 
 # The same engine, field for field, reading a counting grid.
@@ -182,13 +182,13 @@ state_size(it) = Base.summarysize(it)
     @testset "depth zero is the cell's own one-ring" begin
         for sys in systems()
             grid = levelgrid(sys, 1)
-            c = cellindex(grid, 1)
+            c = cell_id(grid, 1)
             for conn in (Vertex(), Edge())
                 expected = sort!(collect(neighbors(grid, c, 1; connectivity = conn)))
                 it = SubtreeHaloIterator(sys, c, 1; connectivity = conn)
                 @test collect(it) == expected
                 @test eager_halo(sys, c, 1; connectivity = conn) == expected
-                @test eltype(it) == DGG.cellindextype(sys)
+                @test eltype(it) == first(DGG.cellidtypes(sys))
             end
         end
     end
@@ -203,8 +203,8 @@ state_size(it) = Base.summarysize(it)
         end
         for sys in systems()
             grid = levelgrid(sys, 1)
-            c = cellindex(grid, 1)
-            mx = maxlevel(sys)
+            c = cell_id(grid, 1)
+            mx = last(levels(sys))
             @test msg(() -> SubtreeHaloIterator(sys, c, 0)) ==
                 "halo: level 0 is above the cell's own level 1"
             @test msg(() -> SubtreeHaloIterator(sys, c, mx + 1)) ==
@@ -218,9 +218,9 @@ state_size(it) = Base.summarysize(it)
     function law_halo(sys, c, l; connectivity = Vertex())
         grid = levelgrid(sys, l)
         lc = level(c)
-        out = DGG.cellindextype(sys)[]
+        out = first(DGG.cellidtypes(sys))[]
         for p in 1:ncells(grid)
-            x = cellindex(grid, p)
+            x = cell_id(grid, p)
             ancestor(sys, x, lc) == c && continue
             any(nb -> ancestor(sys, nb, lc) == c,
                 neighbors(grid, x, 1; connectivity)) && push!(out, x)
@@ -234,11 +234,11 @@ state_size(it) = Base.summarysize(it)
 
     # Deterministic, evenly spaced root sample.
     sample_cells(grid, n::Int) =
-        [cellindex(grid, i) for i in 1:max(1, ncells(grid) ÷ n):ncells(grid)]
+        [cell_id(grid, i) for i in 1:max(1, ncells(grid) ÷ n):ncells(grid)]
 
     # Select cells whose one-ring size differs from the grid's modal degree.
     function irregular_cells(grid, limit::Int)
-        cells = [cellindex(grid, i) for i in 1:ncells(grid)]
+        cells = [cell_id(grid, i) for i in 1:ncells(grid)]
         degrees = [length(neighbors(grid, c, 1)) for c in cells]
         counts = Dict{Int,Int}()
         for d in degrees
@@ -253,10 +253,10 @@ state_size(it) = Base.summarysize(it)
     @testset "$(syslabel(sys)): the defining law" for sys in systems()
         grid0 = levelgrid(sys, 0)
         n0 = ncells(grid0)
-        mx = maxlevel(sys)
+        mx = last(levels(sys))
 
         for i in 1:n0, conn in (Vertex(), Edge())
-            check_law(sys, cellindex(grid0, i), 1, conn)
+            check_law(sys, cell_id(grid0, i), 1, conn)
         end
 
         # A spread of level-0 roots deeper. Depth 2 everywhere; depth 3 on the five
@@ -310,7 +310,7 @@ state_size(it) = Base.summarysize(it)
         for sys in systems()
             for base in 0:1
                 grid = levelgrid(sys, base)
-                for c in (cellindex(grid, 1), cellindex(grid, ncells(grid))),
+                for c in (cell_id(grid, 1), cell_id(grid, ncells(grid))),
                     conn in (Vertex(), Edge())
                     @test forced_geometry_halo(sys, c, base, conn) ==
                           collect(SubtreeHaloIterator(sys, c, base; connectivity = conn))
@@ -323,13 +323,13 @@ state_size(it) = Base.summarysize(it)
         grid0 = levelgrid(sys, 0)
         n0 = ncells(grid0)
         for i in 1:n0, conn in (Vertex(), Edge())
-            c = cellindex(grid0, i)
+            c = cell_id(grid0, i)
             @test forced_geometry_halo(sys, c, 1, conn) ==
                   collect(SubtreeHaloIterator(sys, c, 1; connectivity = conn))
         end
-        if maxlevel(sys) >= 2
+        if last(levels(sys)) >= 2
             for i in 1:max(1, n0 ÷ 4):n0, conn in (Vertex(), Edge())
-                c = cellindex(grid0, i)
+                c = cell_id(grid0, i)
                 @test forced_geometry_halo(sys, c, 2, conn) ==
                       collect(SubtreeHaloIterator(sys, c, 2; connectivity = conn))
             end
@@ -338,7 +338,7 @@ state_size(it) = Base.summarysize(it)
             # degree marks them as a seam, pole or pentagon child.
             grid1 = levelgrid(sys, 1)
             n1 = ncells(grid1)
-            roots1 = unique(vcat([cellindex(grid1, i) for i in 1:max(1, n1 ÷ 4):n1],
+            roots1 = unique(vcat([cell_id(grid1, i) for i in 1:max(1, n1 ÷ 4):n1],
                 irregular_cells(grid1, 2)))
             for c in roots1, conn in (Vertex(), Edge())
                 @test forced_geometry_halo(sys, c, 2, conn) ==
@@ -348,7 +348,7 @@ state_size(it) = Base.summarysize(it)
     end
 
 
-    sweep_bases(sys) = filter(b -> b <= maxlevel(sys),
+    sweep_bases(sys) = filter(b -> b <= last(levels(sys)),
         hassortedsubtrees(sys) ? (0, 1, 2) : (0, 1))
 
     sweep_roots(sys, base::Int) = (grid = levelgrid(sys, base);
@@ -359,7 +359,7 @@ state_size(it) = Base.summarysize(it)
     # system rather than the same number of levels.
     function deep_depth(sys, base::Int, budget::Int = 70_000)
         d = 0
-        while base + d + 1 <= maxlevel(sys) &&
+        while base + d + 1 <= last(levels(sys)) &&
             ncells(levelgrid(sys, base + d + 1)) ÷ ncells(levelgrid(sys, base)) <= budget
             d += 1
         end
@@ -390,7 +390,7 @@ state_size(it) = Base.summarysize(it)
 
     @testset "$(syslabel(sys)) at level $base" for sys in systems(),
             base in sweep_bases(sys)
-        for c in sweep_roots(sys, base), l in base:min(base + 2, maxlevel(sys))
+        for c in sweep_roots(sys, base), l in base:min(base + 2, last(levels(sys)))
             hv = check_halo_case(sys, c, l, Vertex())
             he = check_halo_case(sys, c, l, Edge())
             @test issubset(Set(he), Set(hv))
@@ -401,7 +401,7 @@ state_size(it) = Base.summarysize(it)
             forsystems(sortedsubtrees = true)
         d = deep_depth(sys, 0)
         d >= 1 || continue
-        check_halo_case(sys, cellindex(levelgrid(sys, 0), 1), d, Vertex())
+        check_halo_case(sys, cell_id(levelgrid(sys, 0), 1), d, Vertex())
     end
 
     # -----------------------------------------------------------------------
@@ -411,10 +411,10 @@ state_size(it) = Base.summarysize(it)
 
     function classify_roots(sys, base::Int, l::Int, conn)
         grid = levelgrid(sys, base)
-        C = DGG.cellindextype(sys)
+        C = first(DGG.cellidtypes(sys))
         inface, seam, fallback = C[], C[], C[]
         for i in 1:ncells(grid)
-            c = cellindex(grid, i)
+            c = cell_id(grid, i)
             e = SubtreeHaloIterator(sys, c, l; connectivity = conn).engine
             if e isa DGG.Engine.SquareBandEngine
                 push!(e.check isa DGG.Engine.NoCheck ? inface : seam, c)
@@ -450,7 +450,7 @@ state_size(it) = Base.summarysize(it)
             SQUARE_SYSTEMS
         for base in BAND_BASES, d in 1:2, conn in (Vertex(), Edge())
             l = base + d
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             inface, seam, fallback = classify_roots(sys, base, l, conn)
             # The specialization was reached, and reached on exactly the blocks the
             # lattice says it should be. See `inface_root_count`.
@@ -472,7 +472,7 @@ state_size(it) = Base.summarysize(it)
             SQUARE_SYSTEMS
         for base in BAND_BASES, conn in (Vertex(), Edge())
             l = base + 2
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             inface, _, _ = classify_roots(sys, base, l, conn)
             for c in spread(inface, 4)
                 @test collect(SubtreeHaloIterator(sys, c, l; connectivity = conn)) ==
@@ -485,7 +485,7 @@ state_size(it) = Base.summarysize(it)
             SQUARE_SYSTEMS
         for base in BAND_BASES, d in 1:4
             l = base + d
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             side = 1 << d
             for conn in (Vertex(), Edge())
                 inface, _, _ = classify_roots(sys, base, l, conn)
@@ -558,7 +558,7 @@ state_size(it) = Base.summarysize(it)
             SQUARE_SYSTEMS
         for base in (0, 1, 2, 3), d in 1:3, conn in (Vertex(), Edge())
             l = base + d
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             inface, seam, fallback = classify_roots(sys, base, l, conn)
             check_root_classes(sys, base, inface, seam, fallback)
             @test !isempty(seam)                 # the seam path was reached
@@ -581,7 +581,7 @@ state_size(it) = Base.summarysize(it)
             SQUARE_SYSTEMS
         for base in (0, 1), conn in (Vertex(), Edge())
             l = base + 2
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             _, seam, _ = classify_roots(sys, base, l, conn)
             for c in spread(seam, 4)
                 @test collect(SubtreeHaloIterator(sys, c, l; connectivity = conn)) ==
@@ -598,7 +598,7 @@ state_size(it) = Base.summarysize(it)
     @testset "the seam walk declares no length" begin
         for sys in SQUARE_SYSTEMS, base in (0, 1)
             l = base + 2
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             _, seam, _ = classify_roots(sys, base, l, Vertex())
             isempty(seam) && continue
             it = SubtreeHaloIterator(sys, first(seam), l)
@@ -613,7 +613,7 @@ state_size(it) = Base.summarysize(it)
     # monotonicity argument were wrong anywhere, the gap would be widest here.
     @testset "the seam walk at depth five" begin
         for sys in SQUARE_SYSTEMS, conn in (Vertex(), Edge())
-            c = cellindex(levelgrid(sys, 0), 1)
+            c = cell_id(levelgrid(sys, 0), 1)
             it = SubtreeHaloIterator(sys, c, 5; connectivity = conn)
             @test it.engine isa DGG.Engine.SquareBandEngine
             @test collect(it) == forced_geometry_halo(sys, c, 5, conn)
@@ -626,13 +626,13 @@ state_size(it) = Base.summarysize(it)
 
     @testset "the band walk at maxlevel and at level 20" begin
         for sys in SQUARE_SYSTEMS
-            mx = maxlevel(sys)
+            mx = last(levels(sys))
             for base in (mx - 1, 19), conn in (Vertex(), Edge())
                 l = base + 1
                 # Index 1 is lattice (0, 0) of face 0 under both curves: the
                 # Morton systems because min-code is min-corner, S2 because the
                 # Hilbert curve enters face 0 at its origin.
-                c = cellindex(levelgrid(sys, base), 1)
+                c = cell_id(levelgrid(sys, base), 1)
                 it = SubtreeHaloIterator(sys, c, l; connectivity = conn)
                 @test it.engine isa DGG.Engine.SquareBandEngine
                 @test it.engine.check isa DGG.Engine.NativeCheck
@@ -646,8 +646,8 @@ state_size(it) = Base.summarysize(it)
         end
         for (sys, nv) in ((HEALPixSystem(), 12), (S2System(), 11),
                           (ISEA4RSystem(), 11))
-            mx = maxlevel(sys)
-            c = cellindex(levelgrid(sys, mx - 1), 1)
+            mx = last(levels(sys))
+            c = cell_id(levelgrid(sys, mx - 1), 1)
             @test length(collect(SubtreeHaloIterator(sys, c, mx))) == nv
             @test length(collect(SubtreeHaloIterator(sys, c, mx;
                 connectivity = Edge()))) == 8
@@ -670,9 +670,9 @@ state_size(it) = Base.summarysize(it)
     # the whole level-`base` pentagon set in twelve short walks.
     function hex_pentagons(sys, base::Int)
         grid0 = levelgrid(sys, 0)
-        out = DGG.cellindextype(sys)[]
+        out = first(DGG.cellidtypes(sys))[]
         for i in 1:ncells(grid0)
-            c = cellindex(grid0, i)
+            c = cell_id(grid0, i)
             hex_ispentagon(sys, c) || continue
             for _ in 1:base
                 c = first(DGG.children(sys, c))
@@ -690,13 +690,13 @@ state_size(it) = Base.summarysize(it)
         @test length(pents) == 12
         n = ncells(grid)
         step = max(1, n ÷ nhex)
-        rest = [cellindex(grid, i) for i in 1:step:n][1:min(nhex, end)]
+        rest = [cell_id(grid, i) for i in 1:step:n][1:min(nhex, end)]
         around = unique(vcat([collect(neighbors(grid, p, 1)) for p in pents[1:2]]...))
         return unique(vcat(pents, around, rest))
     end
 
     function classify_hex_roots(sys, roots, l::Int, conn)
-        C = DGG.cellindextype(sys)
+        C = first(DGG.cellidtypes(sys))
         child, arc, fallback = C[], C[], C[]
         for c in roots
             e = SubtreeHaloIterator(sys, c, l; connectivity = conn).engine
@@ -727,8 +727,8 @@ state_size(it) = Base.summarysize(it)
             HEX_SYSTEMS
         for base in (0, 1), conn in (Vertex(), Edge())
             grid = levelgrid(sys, base)
-            roots = [cellindex(grid, i) for i in 1:ncells(grid)]
-            for l in (base + 1):min(base + 4, maxlevel(sys))
+            roots = [cell_id(grid, i) for i in 1:ncells(grid)]
+            for l in (base + 1):min(base + 4, last(levels(sys)))
                 check_hex_classes(sys, roots, base, l, conn)
             end
         end
@@ -741,10 +741,10 @@ state_size(it) = Base.summarysize(it)
         # them, and an index-based spread. Depth 4 is in every base because it is
         # the first at which a seeded arc has been through three transitions.
         base = 8
-        if base + 1 <= maxlevel(sys)
+        if base + 1 <= last(levels(sys))
             roots = hex_roots(sys, base, 4)
             for conn in (Vertex(), Edge()),
-                    l in (base + 1):min(base + 4, maxlevel(sys))
+                    l in (base + 1):min(base + 4, last(levels(sys)))
                 check_hex_classes(sys, roots, base, l, conn)
             end
         end
@@ -753,11 +753,11 @@ state_size(it) = Base.summarysize(it)
     @testset "$(syslabel(sys)): the directed walk against forced geometry" for
             sys in HEX_SYSTEMS
         for base in (0, 1, 5, 8)
-            base + 1 <= maxlevel(sys) || continue
+            base + 1 <= last(levels(sys)) || continue
             roots = hex_roots(sys, base, 4)
             for c in roots, d in 1:3, conn in (Vertex(), Edge())
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 it = SubtreeHaloIterator(sys, c, l; connectivity = conn)
                 @test collect(it) == forced_geometry_halo(sys, c, l, conn)
             end
@@ -792,7 +792,7 @@ state_size(it) = Base.summarysize(it)
             HEX_SYSTEMS
         for base in (0, 1, 2), d in 2:3, conn in (Vertex(), Edge())
             l = base + d
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             for c in spread(hex_roots(sys, base, 3), 5)
                 it = SubtreeHaloIterator(sys, c, l; connectivity = conn)
                 @test it.engine isa DGG.Engine.HexArcHaloEngine
@@ -810,9 +810,9 @@ state_size(it) = Base.summarysize(it)
     @testset "$(syslabel(sys)): the directed walk keeps the contract" for sys in
             HEX_SYSTEMS
         for base in (0, 2), conn in (Vertex(), Edge())
-            base + 1 <= maxlevel(sys) || continue
+            base + 1 <= last(levels(sys)) || continue
             for c in spread(hex_roots(sys, base, 2), 6),
-                    l in (base + 1):min(base + 3, maxlevel(sys))
+                    l in (base + 1):min(base + 3, last(levels(sys)))
                 check_halo_case(sys, c, l, conn)
             end
         end
@@ -855,7 +855,7 @@ state_size(it) = Base.summarysize(it)
             # at base 0 there is no hexagon to take; base 3 supplies both.
             cells = isempty(hexes) ? [first(pents)] : [first(pents), first(hexes)]
             for d in 1:4
-                base + d <= maxlevel(sys) || continue
+                base + d <= last(levels(sys)) || continue
                 for c in cells
                     n = length(collect(SubtreeHaloIterator(sys, c, base + d)))
                     @test n == (hex_ispentagon(sys, c) ? (5 * (3^d + 1)) ÷ 2 :
@@ -869,7 +869,7 @@ state_size(it) = Base.summarysize(it)
     # is evidence, not an API promise, so neither hex engine declares a length.
     @testset "the directed walk declares no length" begin
         for sys in HEX_SYSTEMS, d in 1:2
-            c = cellindex(levelgrid(sys, 1), 1)
+            c = cell_id(levelgrid(sys, 1), 1)
             it = SubtreeHaloIterator(sys, c, 1 + d)
             @test Base.IteratorSize(typeof(it)) isa Base.SizeUnknown
             @test_throws MethodError length(it)
@@ -881,8 +881,8 @@ state_size(it) = Base.summarysize(it)
         for sys in HEX_SYSTEMS
             base = 5
             grid = levelgrid(sys, base)
-            root = cellindex(grid, ncells(grid) ÷ 2 + 1)
-            depths = filter(d -> base + d <= maxlevel(sys), [3, 5, 7])
+            root = cell_id(grid, ncells(grid) ÷ 2 + 1)
+            depths = filter(d -> base + d <= last(levels(sys)), [3, 5, 7])
             # The arc walk native-checks one candidate per emitted cell at
             # every depth, so a ten-cell prefix asks ten one-ring questions
             # however large the halo underneath is.
@@ -896,7 +896,7 @@ state_size(it) = Base.summarysize(it)
         end
         sys = IGeo7System()
         grid = levelgrid(sys, 5)
-        root = cellindex(grid, ncells(grid) ÷ 2 + 1)
+        root = cell_id(grid, ncells(grid) ÷ 2 + 1)
         target = levelgrid(sys, 12)
         gen = DGG.Engine.generic_halo_engine(sys, root, 12, Vertex())
         dir = SubtreeHaloIterator(sys, root, 12).engine
@@ -968,8 +968,8 @@ state_size(it) = Base.summarysize(it)
     end
 
     @testset "$(syslabel(sys)): halo on subsets" for sys in systems()
-        l = min(2, maxlevel(sys))
-        c = cellindex(levelgrid(sys, 0), 1)
+        l = min(2, last(levels(sys)))
+        c = cell_id(levelgrid(sys, 0), 1)
         pg = subtree(sys, c, l)
         cv = CellVector(pg)
         expected = eager_halo(sys, c, l)
@@ -1025,13 +1025,13 @@ state_size(it) = Base.summarysize(it)
         for sys in systems()
             escaped = Tuple{Int,Int}[]
             for l in 1:6
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 grid = levelgrid(sys, l)
                 ncells(grid) <= 300_000 || continue
                 coarse = levelgrid(sys, l - 1)
                 out = 0
                 for p in 1:ncells(grid)
-                    x = cellindex(grid, p)
+                    x = cell_id(grid, p)
                     a = ancestor(sys, x, l - 1)
                     ring = neighbors(coarse, a, 1; connectivity = Vertex())
                     for y in neighbors(grid, x, 1; connectivity = Vertex())
@@ -1051,7 +1051,7 @@ state_size(it) = Base.summarysize(it)
     function holed_subtree(sys, c, l)
         r = DGG.descendant_range(sys, c, l)
         grid = levelgrid(sys, l)
-        ids = [cellindex(grid, p) for p in r]
+        ids = [cell_id(grid, p) for p in r]
         deleteat!(ids, length(ids) ÷ 2)
         return PartialGrid(sys, l, ids; root = c)
     end
@@ -1059,10 +1059,10 @@ state_size(it) = Base.summarysize(it)
     @testset "the subset walk's cost follows the halo, not the subset" begin
         for sys in systems()
             DGG.has_sorted_subtrees(sys) || continue
-            c = cellindex(levelgrid(sys, 0), 1)
+            c = cell_id(levelgrid(sys, 0), 1)
             # Choose depths with comparable subtree sizes across apertures.
             depths = sys in HEX_SYSTEMS ? (3, 6) : (4, 9)
-            all(l -> l <= maxlevel(sys), depths) || continue
+            all(l -> l <= last(levels(sys)), depths) || continue
             calls = Int[]; members = Int[]; halos = Int[]
             for l in depths
                 cv = CellVector(holed_subtree(sys, c, l))
@@ -1084,8 +1084,8 @@ state_size(it) = Base.summarysize(it)
 
     @testset "a mixed-level set has no halo" begin
         for sys in systems()
-            c = cellindex(levelgrid(sys, 1), 1)
-            set = DGG.MultiOrderCellSet(sys, [c], [1], trues(1), level(c))
+            c = cell_id(levelgrid(sys, 1), 1)
+            set = DGG.MultiLevelSet(sys, [c]; contained=trues(1))
             @test_throws MethodError hcells(set)
         end
     end
@@ -1119,8 +1119,8 @@ state_size(it) = Base.summarysize(it)
             @test collect(it) == full        # a second pass gives the same walk
         end
         for sys in systems()
-            c = cellindex(levelgrid(sys, 1), 1)
-            l = min(level(c) + 2, maxlevel(sys))
+            c = cell_id(levelgrid(sys, 1), 1)
+            l = min(level(c) + 2, last(levels(sys)))
             check_prefix(SubtreeHaloIterator(sys, c, l))              # shipped
             check_prefix(SubtreeHaloIterator(sys, c, level(c)))       # one-ring
             # The generic walk is no longer reachable through the keyword
@@ -1133,7 +1133,7 @@ state_size(it) = Base.summarysize(it)
         # Depth one on the aperture-7 systems is the automaton-free child walk,
         # which the `l = level(c) + 2` cases above never reach.
         for sys in HEX_SYSTEMS
-            check_prefix(SubtreeHaloIterator(sys, cellindex(levelgrid(sys, 1), 1), 2))
+            check_prefix(SubtreeHaloIterator(sys, cell_id(levelgrid(sys, 1), 1), 2))
         end
         for sys in SQUARE_SYSTEMS
             inface, seam, _ = classify_roots(sys, 2, 4, Vertex())
@@ -1144,8 +1144,8 @@ state_size(it) = Base.summarysize(it)
         # forwards the whole protocol itself, so resumability is a property of
         # the wrapper as much as of the engine inside it.
         for sys in systems()
-            l = min(2, maxlevel(sys))
-            c = cellindex(levelgrid(sys, 0), 1)
+            l = min(2, last(levels(sys)))
+            c = cell_id(levelgrid(sys, 0), 1)
             loose = PartialGrid(sys, l, collect(subtree(sys, c, l).ids))
             check_prefix(hcells(loose))
             check_prefix(hcells(CellVector(loose)))
@@ -1158,20 +1158,20 @@ state_size(it) = Base.summarysize(it)
     # Type stability in `eltype`, on every engine and every system
     # -----------------------------------------------------------------------
 
-    @testset "eltype is the system's cell index type, on every engine" begin
+    @testset "eltype is the system's cell id type, on every engine" begin
         seen = Set{Symbol}()
         wrappers = Set{Symbol}()
         function check_eltype(sys, it)
             push!(seen, engine_tag(it.engine))
             push!(wrappers, nameof(typeof(it)))
-            C = DGG.cellindextype(sys)
+            C = first(DGG.cellidtypes(sys))
             @test eltype(typeof(it)) === C
             @test isconcretetype(eltype(typeof(it)))
             @test collect(it) isa Vector{C}
         end
         for sys in systems()
-            mx = maxlevel(sys)
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            mx = last(levels(sys))
+            c0 = cell_id(levelgrid(sys, 0), 1)
             check_eltype(sys, SubtreeHaloIterator(sys, c0, 0))       # the one-ring
             for l in 1:min(2, mx)
                 check_eltype(sys, SubtreeHaloIterator(sys, c0, l))   # what it ships
@@ -1197,10 +1197,10 @@ state_size(it) = Base.summarysize(it)
 
     @testset "the collected halo's element type is inferred, not just correct" begin
         for sys in systems()
-            c = cellindex(levelgrid(sys, 0), 1)
+            c = cell_id(levelgrid(sys, 0), 1)
             T = Tuple{typeof(SubtreeHaloIterator(sys, c, 1))}
             @test only(Base.return_types(collect, T)) ===
-                Vector{DGG.cellindextype(sys)}
+                Vector{first(DGG.cellidtypes(sys))}
         end
     end
 
@@ -1224,8 +1224,8 @@ state_size(it) = Base.summarysize(it)
             end
         end
         for sys in systems()
-            mx = maxlevel(sys)
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            mx = last(levels(sys))
+            c0 = cell_id(levelgrid(sys, 0), 1)
             check_count(SubtreeHaloIterator(sys, c0, 0))
             for l in 1:min(2, mx)
                 check_count(SubtreeHaloIterator(sys, c0, l))
@@ -1239,7 +1239,7 @@ state_size(it) = Base.summarysize(it)
         for sys in SQUARE_SYSTEMS
             for d in 1:3
                 l = 2 + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 check_count(SubtreeHaloIterator(sys, inface_root(sys, 2, l), l))
             end
         end
@@ -1284,8 +1284,8 @@ state_size(it) = Base.summarysize(it)
             @test collect(hp) == ps
         end
         for sys in systems()
-            mx = maxlevel(sys)
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            mx = last(levels(sys))
+            c0 = cell_id(levelgrid(sys, 0), 1)
             for l in 0:min(2, mx)
                 check_indices(levelgrid(sys, l), SubtreeHaloIterator(sys, c0, l))
             end
@@ -1304,8 +1304,8 @@ state_size(it) = Base.summarysize(it)
         # `cells = false` is the same stream by another name, on both
         # connectivities.
         for sys in systems()
-            l = min(2, maxlevel(sys))
-            pg = subtree(sys, cellindex(levelgrid(sys, 0), 1), l)
+            l = min(2, last(levels(sys)))
+            pg = subtree(sys, cell_id(levelgrid(sys, 0), 1), l)
             for conn in (Vertex(), Edge())
                 @test collect(halo(pg; connectivity = conn)) ==
                       [globalindex(levelgrid(sys, l), x)
@@ -1326,10 +1326,10 @@ state_size(it) = Base.summarysize(it)
             s = Set{Int}()
             for base in 0:2, d in 1:3
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 g = levelgrid(sys, base)
                 for i in 1:ncells(g)
-                    it = SubtreeHaloIterator(sys, cellindex(g, i), l;
+                    it = SubtreeHaloIterator(sys, cell_id(g, i), l;
                         connectivity = conn)
                     n = length(collect(it))
                     h = sizehint(it)
@@ -1351,7 +1351,7 @@ state_size(it) = Base.summarysize(it)
         # constant that drifted with the perimeter would be thousands off.
         let sys = ISEA4RSystem(), g = levelgrid(sys, 2)
             for d in (6, 12)
-                it = SubtreeHaloIterator(sys, cellindex(g, 11), 2 + d)
+                it = SubtreeHaloIterator(sys, cell_id(g, 11), 2 + d)
                 @test length(collect(it)) == 4 * 2^d + 5
                 @test sizehint(it) == 4 * 2^d + 8
             end
@@ -1360,11 +1360,11 @@ state_size(it) = Base.summarysize(it)
         # --- the aperture-7 census -----------------------------------------
         for sys in HEX_SYSTEMS, base in 0:1, d in 1:4
             l = base + d
-            l <= maxlevel(sys) || continue
+            l <= last(levels(sys)) || continue
             g = levelgrid(sys, base)
             step = max(1, ncells(g) ÷ 8)
             for i in 1:step:ncells(g)
-                it = SubtreeHaloIterator(sys, cellindex(g, i), l)
+                it = SubtreeHaloIterator(sys, cell_id(g, i), l)
                 n = length(collect(it))
                 @test n in (3^(d + 1) + 3, (5 * (3^d + 1)) ÷ 2)
                 @test sizehint(it) == 3^(d + 1) + 3
@@ -1374,15 +1374,15 @@ state_size(it) = Base.summarysize(it)
 
         # --- where nothing is known ----------------------------------------
         for sys in systems()
-            l = min(2, maxlevel(sys))
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            l = min(2, last(levels(sys)))
+            c0 = cell_id(levelgrid(sys, 0), 1)
             @test sizehint(generic_iterator(sys, c0, l)) === nothing
             loose = PartialGrid(sys, l, collect(subtree(sys, c0, l).ids))
             @test sizehint(hcells(loose)) === nothing
             @test sizehint(hcells(CellVector(loose))) === nothing
         end
         let sys = A5System(), g = levelgrid(sys, 1)
-            c = cellindex(g, 1)
+            c = cell_id(g, 1)
             @test sizehint(SubtreeHaloIterator(sys, c, 2)) === nothing
             @test [length(eager_halo(sys, c, 1 + d)) for d in 1:3] == [12, 22, 42]
         end
@@ -1405,13 +1405,13 @@ state_size(it) = Base.summarysize(it)
             end
         end
         for sys in SQUARE_SYSTEMS
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            c0 = cell_id(levelgrid(sys, 0), 1)
             check_not_a_count(SubtreeHaloIterator(sys, c0, 0))     # the one-ring
             check_not_a_count(SubtreeHaloIterator(sys, c0, 3))     # the seam band
             check_not_a_count(SubtreeHaloIterator(sys, inface_root(sys, 2, 4), 4))
         end
         for sys in HEX_SYSTEMS
-            c1 = cellindex(levelgrid(sys, 1), 1)
+            c1 = cell_id(levelgrid(sys, 1), 1)
             check_not_a_count(SubtreeHaloIterator(sys, c1, 2))
             check_not_a_count(SubtreeHaloIterator(sys, c1, 4))
         end
@@ -1444,8 +1444,8 @@ state_size(it) = Base.summarysize(it)
             end
         end
         for sys in systems()
-            l = min(2, maxlevel(sys))
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            l = min(2, last(levels(sys)))
+            c0 = cell_id(levelgrid(sys, 0), 1)
             check_batches(SubtreeHaloIterator(sys, c0, l))
             check_batches(generic_iterator(sys, c0, l))
             loose = PartialGrid(sys, l, collect(subtree(sys, c0, l).ids))
@@ -1464,11 +1464,11 @@ state_size(it) = Base.summarysize(it)
         sys = HEALPixSystem()
         for base in (1, 2, 3), lat in (89.999, -89.999)
             grid = levelgrid(sys, base)
-            p = DGG.cellat(grid, 0.0, lat)
+            p = cell_id(grid, DGG.cellat(grid, 0.0, lat))
             @test p !== nothing
             for d in 1:2, conn in (Vertex(), Edge())
                 l = base + d
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 @test collect(SubtreeHaloIterator(sys, p, l; connectivity = conn)) ==
                       forced_geometry_halo(sys, p, l, conn)
                 check_halo_case(sys, p, l, conn)
@@ -1476,7 +1476,7 @@ state_size(it) = Base.summarysize(it)
         end
         grid = levelgrid(sys, 1)
         for lat in (89.999, -89.999), conn in (Vertex(), Edge())
-            p = DGG.cellat(grid, 0.0, lat)
+            p = cell_id(grid, DGG.cellat(grid, 0.0, lat))
             @test collect(SubtreeHaloIterator(sys, p, 3; connectivity = conn)) ==
                   law_halo(sys, p, 3; connectivity = conn)
         end
@@ -1488,11 +1488,11 @@ state_size(it) = Base.summarysize(it)
 
     @testset "construction state does not grow with the halo" begin
         for sys in systems()
-            c = cellindex(levelgrid(sys, 0), 1)
+            c = cell_id(levelgrid(sys, 0), 1)
             # A5's targets stop at 3: its halo at level 4 is a
             # 3840-cell scan whose per-cell cost is a `Set`-allocating
             # `neighbors`, and the law here needs only two comparable points.
-            depths = filter(l -> l <= maxlevel(sys),
+            depths = filter(l -> l <= last(levels(sys)),
                 hassortedsubtrees(sys) ? (3, 5, 7) : (1, 2, 3))
             ship = [state_size(SubtreeHaloIterator(sys, c, l)) for l in depths]
             gen = [state_size(generic_iterator(sys, c, l)) for l in depths]
@@ -1505,8 +1505,8 @@ state_size(it) = Base.summarysize(it)
 
     @testset "the specialized prefix costs the same at every depth" begin
         for sys in DEPTH_FLAT_SYSTEMS
-            c = cellindex(levelgrid(sys, 0), 1)
-            depths = filter(l -> l <= maxlevel(sys), (3, 5, 7))
+            c = cell_id(levelgrid(sys, 0), 1)
+            depths = filter(l -> l <= last(levels(sys)), (3, 5, 7))
             # One native check per emitted cell, at every depth: a four-cell
             # prefix asks four one-ring questions however deep the target is,
             # and asking at all means the walk is not precomputed.
@@ -1521,7 +1521,7 @@ state_size(it) = Base.summarysize(it)
         end
         for sys in SQUARE_SYSTEMS
             c = inface_root(sys, 3, 4)
-            depths = filter(l -> l <= maxlevel(sys), (4, 6, 9))
+            depths = filter(l -> l <= last(levels(sys)), (4, 6, 9))
             # An in-face block keeps the closed-form band at every depth,
             # which never asks the grid a one-ring question at all.
             engines = [SubtreeHaloIterator(sys, c, l).engine for l in depths]
@@ -1537,9 +1537,9 @@ state_size(it) = Base.summarysize(it)
 
     @testset "a short prefix is a small, non-growing fraction of the collect" begin
         for sys in systems()
-            c = cellindex(levelgrid(sys, 0), 1)
+            c = cell_id(levelgrid(sys, 0), 1)
             depths = hassortedsubtrees(sys) ? (3, 7) : (1, 4)
-            all(l -> l <= maxlevel(sys), depths) || continue
+            all(l -> l <= last(levels(sys)), depths) || continue
             fracs = map(depths) do l
                 e = SubtreeHaloIterator(sys, c, l).engine
                 g = levelgrid(sys, l)
@@ -1557,9 +1557,9 @@ state_size(it) = Base.summarysize(it)
     @testset "the generic walk obeys the same fraction law" begin
         for sys in systems()
             hassortedsubtrees(sys) || continue
-            c = cellindex(levelgrid(sys, 0), 1)
+            c = cell_id(levelgrid(sys, 0), 1)
             depths = (3, 6)
-            all(l -> l <= maxlevel(sys), depths) || continue
+            all(l -> l <= last(levels(sys)), depths) || continue
             fracs = Float64[]
             sizes = Int[]
             for l in depths
@@ -1577,8 +1577,8 @@ state_size(it) = Base.summarysize(it)
 
     @testset "an eager engine with the same surface fails every laziness law" begin
         for sys in systems()
-            c = cellindex(levelgrid(sys, 0), 1)
-            depths = filter(l -> l <= maxlevel(sys),
+            c = cell_id(levelgrid(sys, 0), 1)
+            depths = filter(l -> l <= last(levels(sys)),
                 hassortedsubtrees(sys) ? (3, 5, 7) : (1, 2, 3))
             @test collect(fixture_iterator(sys, c, last(depths))) ==
                   eager_halo(sys, c, last(depths))
@@ -1603,11 +1603,11 @@ state_size(it) = Base.summarysize(it)
 
     @testset "the subset walk is lazy, and its construction is O(1)" begin
         for sys in systems()
-            mx = maxlevel(sys)
+            mx = last(levels(sys))
             ctor = (grid = Int[], vector = Int[])
             sizes = Int[]
             for l in unique((1, min(4, mx)))
-                c = cellindex(levelgrid(sys, 0), 1)
+                c = cell_id(levelgrid(sys, 0), 1)
                 loose = PartialGrid(sys, l, collect(subtree(sys, c, l).ids))
                 push!(sizes, ncells(loose))
                 for (built, sub) in ((ctor.grid, loose),
@@ -1623,7 +1623,7 @@ state_size(it) = Base.summarysize(it)
             @test maximum(ctor.vector) - minimum(ctor.vector) <= 64
             # Check traversal work on the larger subset.
             deep = min(4, mx)
-            root = cellindex(levelgrid(sys, 0), 1)
+            root = cell_id(levelgrid(sys, 0), 1)
             cv = CellVector(PartialGrid(sys, deep,
                 collect(subtree(sys, root, deep).ids)))
             complete = levelgrid(sys, deep)
@@ -1661,7 +1661,7 @@ state_size(it) = Base.summarysize(it)
                                   (S2System(), 2, 6, 14),
                                   (H3System(), 0, 1, 8),
                                   (IGeo7System(), 0, 1, 8))
-            check_hint(sys, cellindex(levelgrid(sys, base), i), l)
+            check_hint(sys, cell_id(levelgrid(sys, base), i), l)
         end
     end
 
@@ -1678,8 +1678,8 @@ state_size(it) = Base.summarysize(it)
         for sys in forsystems(authalic = true)
             wrapped = DGG.AuthalicSystem(sys)
             grid0 = levelgrid(sys, 0)
-            c = cellindex(grid0, 1)
-            for l in level(c):min(level(c) + 2, maxlevel(sys))
+            c = cell_id(grid0, 1)
+            for l in level(c):min(level(c) + 2, last(levels(sys)))
                 it = SubtreeHaloIterator(wrapped, c, l)
                 push!(seen, engine_tag(it.engine))
                 @test collect(it) == collect(SubtreeHaloIterator(sys, c, l))
@@ -1687,8 +1687,8 @@ state_size(it) = Base.summarysize(it)
         end
         for sys in forsystems(authalic = true)
             wrapped = DGG.AuthalicSystem(sys)
-            c = cellindex(levelgrid(sys, 0), 1)
-            l = min(2, maxlevel(sys))
+            c = cell_id(levelgrid(sys, 0), 1)
+            l = min(2, last(levels(sys)))
             it = SubtreeHaloIterator(wrapped, c, l, Vertex(),
                 DGG.Engine.generic_halo_engine(wrapped, c, l, Vertex()))
             push!(seen, engine_tag(it.engine))
@@ -1699,7 +1699,7 @@ state_size(it) = Base.summarysize(it)
             wrapped = DGG.AuthalicSystem(sys)
             for base in BAND_BASES
                 l = base + 2
-                l <= maxlevel(sys) || continue
+                l <= last(levels(sys)) || continue
                 inface, _, _ = classify_roots(sys, base, l, Vertex())
                 isempty(inface) && continue
                 c = last(spread(inface, 5))
@@ -1715,7 +1715,7 @@ state_size(it) = Base.summarysize(it)
         # And on the aperture-7 specialization, for the same reason.
         for sys in HEX_SYSTEMS
             wrapped = DGG.AuthalicSystem(sys)
-            c = cellindex(levelgrid(sys, 1), 1)
+            c = cell_id(levelgrid(sys, 1), 1)
             for d in 1:2, conn in (Vertex(), Edge())
                 it = SubtreeHaloIterator(wrapped, c, 1 + d; connectivity = conn)
                 push!(seen, engine_tag(it.engine))
@@ -1732,8 +1732,8 @@ state_size(it) = Base.summarysize(it)
                        ALL_ENGINE_TAGS : setdiff(ALL_ENGINE_TAGS, [:ScanHaloEngine]))
         for sys in forsystems(authalic = true)
             wrapped = DGG.AuthalicSystem(sys)
-            l = min(2, maxlevel(sys))
-            c = cellindex(levelgrid(sys, 0), 1)
+            l = min(2, last(levels(sys)))
+            c = cell_id(levelgrid(sys, 0), 1)
             pg = subtree(wrapped, c, l)
             loose = PartialGrid(wrapped, l, collect(pg.ids))
             expected = eager_halo(sys, c, l)
@@ -1753,8 +1753,8 @@ state_size(it) = Base.summarysize(it)
     # and the `Set` must be exactly its membership.
     @testset "collect and Set are the walk, and nothing else" begin
         for sys in systems()
-            l = min(2, maxlevel(sys))
-            c0 = cellindex(levelgrid(sys, 0), 1)
+            l = min(2, last(levels(sys)))
+            c0 = cell_id(levelgrid(sys, 0), 1)
             pg = subtree(sys, c0, l)
             for walk in (hcells(pg), halo(pg), border(pg; cells = true),
                          border(pg), interior(pg; cells = true), interior(pg))
@@ -1768,13 +1768,13 @@ state_size(it) = Base.summarysize(it)
             # An index walk and its id twin are the same stream, so `Set`
             # membership answers the same question in either currency.
             g = levelgrid(sys, l)
-            @test Set(cellindex(g, p) for p in halo(pg)) == Set(hcells(pg))
+            @test Set(cell_id(g, p) for p in halo(pg)) == Set(hcells(pg))
         end
     end
 
     @testset "collect is the guarded path" begin
         sys = HEALPixSystem()
-        c = cellindex(levelgrid(sys, 1), 1)
+        c = cell_id(levelgrid(sys, 1), 1)
         lying = SubtreeHaloIterator(sys, c, 1, Vertex(), MiscountingEngine())
         @test_throws ErrorException collect(lying)
     end

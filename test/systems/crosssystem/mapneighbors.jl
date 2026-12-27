@@ -8,10 +8,10 @@ import DimensionalData as DD
 import Extents
 using Random: shuffle, Xoshiro
 
-using DiscreteGlobalGrids: levelgrid, cellindex, localindex, neighbors, ring,
+using DiscreteGlobalGrids: levelgrid, cell_id, localindex, neighbors, ring,
     mapneighbors, foreachneighbors, StorageOrder, adjacency, subtree,
     PartialGrid, CellVector, CellLookup, Cells, MultiOrderCoverage,
-    AuthalicSystem, Vertex, Edge, query, system, cellid, level, neighborcount,
+    AuthalicSystem, Vertex, Edge, query, system, level, neighborcount,
     Neighbors, Values, NeighborSlices, Disc, Ring, Cell
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
@@ -38,7 +38,7 @@ end
 const TILE = Extents.Extent(X=(10.0, 11.0), Y=(46.0, 47.0))
 
 rooted_pg(sys, base, depth) =
-    subtree(sys, cellindex(levelgrid(sys, base), 3), base + depth)
+    subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth)
 
 # Include cell index, neighbour indices, and ring order in one result.
 probe(c, nbrs) =
@@ -302,7 +302,7 @@ end
     @test accV[] ≈ sum(cubedata)
     res = collect(neighbors(cube))
     @test length(res) == n
-    @test cellid(res[1][1]) == cv[1]
+    @test cv[localindex(res[1][1])] == cv[1]
 
     # The positional `dims` form names the cell dimension the way
     # `DimensionalData.dims(A, dims)` reads it, and agrees with discovery.

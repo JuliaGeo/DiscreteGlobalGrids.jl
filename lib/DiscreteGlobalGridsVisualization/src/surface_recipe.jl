@@ -19,7 +19,7 @@ for a categorical one, where the cell boundaries are the point.
 
 `cells` is anything [`cellregion`](@ref) accepts: an `AbstractGrid`, a
 `PartialGrid`, a `CellVector` or a `CellLookup`.  Unlike `dggpoly` it takes
-neither a bare list of ids nor a `MultiOrderCellSet`, neither of which says
+neither a bare list of ids nor a `MultiLevelSet`, neither of which says
 which cells touch which.
 
 `color` is a single colour, or one value or colour **per cell**.

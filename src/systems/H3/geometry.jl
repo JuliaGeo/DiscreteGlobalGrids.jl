@@ -86,28 +86,15 @@ end
 # Location
 # ===========================================================================
 
-"""
-    cellat(grid::H3LevelGrid, p::UnitSphericalPoint) -> H3Cell
-    cellat(grid::H3LevelGrid, lon::Real, lat::Real) -> H3Cell
-
-The cell containing a point, computed by libh3's O(1) `latLngToCell` inverse.
-
-Never `nothing`: H3 tessellates the whole sphere, so every point is in a cell.
-
-Shared-edge ties follow libh3's deterministic rule.
-
-The `(lon, lat)` overload takes degrees.
-"""
-function cellat(grid::H3LevelGrid, p::GO.UnitSphericalPoint)
+# libh3's own O(1) `latLngToCell` inverse, as a cell; `cellat` below repairs it
+# to the straight ring `cell_boundary` reports.
+function _libh3_cell(grid::H3LevelGrid, p::GO.UnitSphericalPoint)
     lon = atand(p[2], p[1])
     lat = asind(clamp(p[3], -1.0, 1.0))
     return H3Cell(H3Native.lonlat_to_cell(lon, lat, grid.level))
 end
 
-cellat(grid::H3LevelGrid, lon::Real, lat::Real) =
-    H3Cell(H3Native.lonlat_to_cell(lon, lat, grid.level))
-
-# GridInterface's position form: libh3's location, repaired to the straight
+# GridInterface's index form: libh3's location, repaired to the straight
 # ring `cell_boundary` reports. At class III (odd) levels libh3 locates by its
 # bent boundary, which differs from the straight one only in the sliver between
 # a cell edge and its distortion vertex on an icosahedron edge. A point farther
@@ -167,9 +154,21 @@ function _in_straight_ring(id, p)
     return true
 end
 
-function GridInterface.cellat(grid::H3LevelGrid, p)
-    q = GridInterface.check_point(GridInterface.best_manifold(grid), p)
-    c = cellat(grid, q)
+"""
+    cellat(grid::H3LevelGrid, p::UnitSphericalPoint) -> Int
+    cellat(grid::H3LevelGrid, lon::Real, lat::Real) -> Int
+
+The index of the cell containing a point: libh3's O(1) `latLngToCell` inverse,
+repaired at class III levels to the straight ring [`cell_boundary`](@ref)
+reports (libh3 locates by its bent boundary there).
+
+Never `nothing`: H3 tessellates the whole sphere, so every point is in a cell.
+
+Shared-edge ties follow libh3's deterministic rule. The `(lon, lat)` overload
+takes degrees.
+"""
+function cellat(grid::H3LevelGrid, q::GO.UnitSphericalPoint)
+    c = _libh3_cell(grid, q)
     if isodd(grid.level) && _near_icosa_edge(q, grid.level) && !_in_straight_ring(c.id, q)
         for nb in one_ring(grid, c, Edge())
             _in_straight_ring(nb.id, q) && return DGG.localindex(grid, nb)

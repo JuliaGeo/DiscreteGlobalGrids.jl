@@ -336,11 +336,11 @@ function boundingcap(geom)
     return US.SphericalCap(centre, radius)
 end
 
-# `cell_polygon` returns a cell as a closed unit-sphere polygon for a cell id
+# `cell_geometry` returns a cell as a closed unit-sphere polygon for a cell id
 # at any level, given that level's grid; `levelgrid` is a lightweight view of
 # the system, so the walk asks for one at each cell it visits:
 
-cellpolygon(sys, c) = DGG.cell_polygon(DGG.levelgrid(sys, DGG.level(c)), c)
+cellpolygon(sys, c) = DGG.cell_geometry(DGG.levelgrid(sys, DGG.level(c)), c)
 
 #
 
@@ -350,7 +350,7 @@ function coverage(sys, region, maxlevel)
     prepared = GO.prepare(GO.RelateNG(; manifold = GO.Spherical()), target)
     meets(poly) = GO.relate_predicate(prepared, GO.pred_intersects(), poly)
     inside(poly) = GO.relate_predicate(prepared, GO.pred_contains(), poly)
-    out = DGG.cellindextype(sys)[]
+    out = first(DGG.cellidtypes(sys))[]
     function visit(node)
         Extents.intersects(cap, STI.node_extent(node)) || return nothing
         c = DGG.node_cell(node)   # `nothing` at the synthetic root above the base cells

@@ -13,7 +13,7 @@ import GridInterface
 # Types that implement nothing at all. Every generic must bounce off them.
 struct UnimplementedGrid <: AbstractGrid end
 struct UnimplementedSystem <: AbstractHierarchicalGridSystem end
-struct UnimplementedIndex <: AbstractCellIndex end
+struct UnimplementedIndex <: AbstractCellID end
 
 # A system that declares its id scheme and its levels, and stops there. Its
 # methods are below, beside the testset that reads them.
@@ -42,7 +42,7 @@ const EXPORTED = filter(n -> Base.isexported(DiscreteGlobalGrids, n), PUBLIC)
 const SYSTEM_TYPE_NAMES = sort!(unique!(reduce(vcat,
     [[nameof(typeof(s)),
       nameof(typeof(DGG.levelgrid(s, first(DGG.levels(s))))),
-      nameof(DGG.cellindextype(s))] for s in DGG.systems()])))
+      nameof(first(DGG.cellidtypes(s)))] for s in DGG.systems()])))
 
 """
     docstring(mod, name) -> String
@@ -75,24 +75,24 @@ end
 @testset "module surface" begin
     @test AbstractGrid isa Type
     @test AbstractHierarchicalGridSystem isa Type
-    @test AbstractCellIndex isa Type
+    @test AbstractCellID isa Type
     @test UnimplementedGrid() isa AbstractGrid
     @test UnimplementedSystem() isa AbstractHierarchicalGridSystem
-    @test UnimplementedIndex() isa AbstractCellIndex
+    @test UnimplementedIndex() isa AbstractCellID
 
     # Required interface names are exported.
-    for n in (:ncells, :cellindex, :cell_boundary, :cell_corners, :cell_centroid, :cell_polygon, :localindex,
-              :globalindex, :rawid, :reindex, :cellindextypes,
-              :cell_area, :cell_extent, :getcell, :cellat, :neighbors, :ring,
-              :treeify, :query, :system, :level, :cellindextype, :levels,
-              :maxlevel, :levelgrid, :rootcells, :children, :node_extent,
+    for n in (:ncells, :cell_id, :cell_boundary, :cell_corners, :cell_centroid, :cell_geometry, :localindex,
+              :globalindex, :rawid, :convertid, :cellidtypes,
+              :cell_area, :cell_extent, :cellat, :neighbors, :ring,
+              :treeify, :query, :system, :level, :cellidtypes, :levels,
+              :levelgrid, :rootcells, :children, :descendant_extent,
               :maxneighbors, :has_sorted_subtrees, :has_congruent_refinement,
-              :has_direct_location,
+              :location_is_analytic,
               :ancestor, :descendants,
               :descendant_range, :LevelIndex, :Connectivity, :Vertex, :Edge,
               :cellsize, :levelfor, :subtree, :halo, :border, :interior,
               :adjacency, :AdjacencyTable, :halocells, :haloindices,
-              :CentroidCovered)
+              :CentroidIn)
         @test n in EXPORTED
     end
 
@@ -106,7 +106,7 @@ end
               :StoreSnapshot, :StoreDescription, :ArrayEntry, :ChunkManifest,
               :GridReference, :CONVENTION_REGISTRY, :DEFAULT_WRITE_CONVENTIONS,
               :ENCODING_REGISTRY, :GRID_REFERENCE, :XDGGS_GRIDS,
-              :require_xdggs_readable, :xdggs_ellipsoid_attrs)
+              :require_xdggs_readable, :xdggs_ellipsoid_attrs, :Hierarchy)
         @test n in PUBLIC
         @test !Base.isexported(DiscreteGlobalGrids, n)
     end
@@ -124,7 +124,13 @@ end
               :supports_prefix_ranges, :subtree_grid, :HEALPixDGGS,
               :subtree_halo, :subtree_border, :subtree_interior, :halo_table,
               :stencil_table, :HaloTable, :StencilTable, :halo_sizehint,
-              :is_contained, :max_level, :max_neighbors)
+              :is_contained, :max_level, :max_neighbors,
+              # Replaced by GridInterface's functions and types.
+              :cellposition, :globalindices, :cellid, :maxlevel, :getcell,
+              :cell_polygon, :cell_polygons, :CentroidCovered,
+              :has_direct_location, :cellidtype,
+              # Folded into `Hierarchy.MultiLevelSet`.
+              :MultiOrderCellSet)
         @test !isdefined(DiscreteGlobalGrids, n)
     end
 
@@ -132,20 +138,36 @@ end
     # method added here is a method every GridInterface consumer dispatches to,
     # and the id supertype is GridInterface's, so the typed-id forms apply.
     @test DGG.ncells === GridInterface.ncells
-    @test DGG.cellindex === GridInterface.cellindex
+    @test DGG.cell_id === GridInterface.cell_id
     @test DGG.cell_boundary === GridInterface.cell_boundary
     @test DGG.treeify === GridInterface.treeify
     @test DGG.neighbors === GridInterface.neighbors
     @test DGG.subtree === GridInterface.subtree
-    @test DGG.AbstractCellIndex === GridInterface.AbstractCellIndex
-    @test DGG.LevelIndex <: GridInterface.AbstractCellIndex
+    @test DGG.AbstractCellID === GridInterface.AbstractCellID
+    @test DGG.LevelIndex <: GridInterface.AbstractCellID
     @test DGG.Vertex === GridInterface.Vertex
     @test GridInterface.isgrid(levelgrid(HEALPixSystem(), 2))
-    @test GridInterface.issystem(HEALPixSystem())
-    # `getcell` and `cellat` are this package's own (GridInterface spells the
-    # first `cell_geometry` and answers a position for the second).
-    @test DGG.getcell !== GridInterface.cell_geometry
-    @test DGG.cellat !== GridInterface.cellat
+    @test DGG.Hierarchy.issystem(HEALPixSystem())
+    @test DGG.cell_geometry === GridInterface.cell_geometry
+    @test DGG.cell_extent === GridInterface.cell_extent
+    @test DGG.cellat === GridInterface.cellat
+    @test DGG.CentroidIn === GridInterface.CentroidIn
+    @test DGG.cellidtypes === GridInterface.cellidtypes
+    @test DGG.location_is_analytic === GridInterface.location_is_analytic
+
+    # The hierarchy verbs are the generic hierarchy layer's (`DGG.Hierarchy`,
+    # which GridInterface no longer has), and every system here is one of its
+    # systems; the package's own supertype is a subtype, so the defaults it
+    # writes for its systems reach no other.
+    @test !isdefined(GridInterface, :Hierarchy) && !isdefined(GridInterface, :levels)
+    @test DGG.AbstractHierarchicalGridSystem <: DGG.Hierarchy.AbstractHierarchicalGridSystem
+    @test DGG.AbstractHierarchicalGridSystem !== DGG.Hierarchy.AbstractHierarchicalGridSystem
+    @test HEALPixSystem() isa DGG.Hierarchy.AbstractHierarchicalGridSystem
+    @test DGG.levels === DGG.Hierarchy.levels
+    @test DGG.levelgrid === DGG.Hierarchy.levelgrid
+    @test DGG.system === DGG.Hierarchy.system
+    @test DGG.level === DGG.Hierarchy.level
+    @test DGG.descendant_range === DGG.Hierarchy.descendant_range
 
     # DE9IM predicates are re-exported, and `parent` unwraps the target.
     @test Intersects <: DE9IMPredicate
@@ -182,10 +204,10 @@ end
     # covering law (without it, generic tree pruning is silently unsound) and
     # the index-vs-identity rule (without it, `Int` arguments are a coin
     # flip). Both must be explicit in the public documentation.
-    node_extent_doc = docstring(DiscreteGlobalGrids, :node_extent)
-    @test occursin("covering law", lowercase(node_extent_doc))
-    @test occursin("every descendant", node_extent_doc)
-    @test occursin("every level", node_extent_doc)
+    descendant_extent_doc = docstring(DiscreteGlobalGrids, :descendant_extent)
+    @test occursin("covering law", lowercase(descendant_extent_doc))
+    @test occursin("every descendant", descendant_extent_doc)
+    @test occursin("every level", descendant_extent_doc)
 
     grid_doc = docstring(DiscreteGlobalGrids, :AbstractGrid)
     @test occursin("index", lowercase(grid_doc))
@@ -195,7 +217,7 @@ end
 @testset "LevelIndex" begin
     c = LevelIndex(3, 17)
 
-    @test c isa AbstractCellIndex
+    @test c isa AbstractCellID
     @test isbits(c)
     @test sizeof(LevelIndex) == 16
 
@@ -209,7 +231,7 @@ end
     @test level(LevelIndex(200, 1)) === 200
     @test rawid(LevelIndex(0, 5_000_000_000)) == 5_000_000_000
 
-    # Value equality and hashing agree, as required of a cell index.
+    # Value equality and hashing agree, as required of a cell id.
     @test c == LevelIndex(3, 17)
     @test hash(c) == hash(LevelIndex(3, 17))
     @test c != LevelIndex(3, 18)
@@ -274,16 +296,15 @@ end
     c = LevelIndex(0, 0)
 
     @test_throws MethodError ncells(g)
-    @test_throws MethodError cellindex(g, 1)
-    @test_throws MethodError cellindex(g, 1, LevelIndex)
+    @test_throws MethodError cell_id(g, 1)
+    @test_throws MethodError cell_id(g, 1, LevelIndex)
     @test_throws MethodError cell_boundary(g, c)
     @test_throws MethodError cell_centroid(g, c)
     @test_throws MethodError globalindex(g, c)
-    @test_throws MethodError cell_polygon(g, c)
-    @test !hasmethod(cell_polygon, Tuple{AbstractHierarchicalGridSystem,AbstractCellIndex})
+    @test_throws MethodError cell_geometry(g, c)
     @test_throws MethodError cell_area(g, c)
     @test_throws MethodError cell_extent(g, c)
-    @test_throws MethodError getcell(g, 1)
+    @test_throws MethodError cell_geometry(g, 1)
     @test_throws MethodError cellat(g, 0.0, 0.0)
     @test_throws MethodError neighbors(g, c)
     @test_throws MethodError neighbors(g, c, 2; connectivity=Edge())
@@ -302,7 +323,7 @@ end
 # required method must refuse to answer and every defaulted one must answer
 # anyway. A default handed to a required method, or taken from a defaulted one,
 # rewrites the documented contract without touching the documentation.
-DGG.cellindextype(::IdentifiedSystem) = LevelIndex
+DGG.cellidtypes(::IdentifiedSystem) = (LevelIndex,)
 DGG.levels(::IdentifiedSystem) = 0:2
 
 @testset "system required/defaulted split" begin
@@ -310,7 +331,7 @@ DGG.levels(::IdentifiedSystem) = 0:2
     c = LevelIndex(1, 0)
 
     # Declared, so they answer.
-    @test cellindextype(s) === LevelIndex
+    @test first(cellidtypes(s)) === LevelIndex
     @test levels(s) == 0:2
 
     # Required: identity and hierarchy.
@@ -320,7 +341,7 @@ DGG.levels(::IdentifiedSystem) = 0:2
 
     # Required: the five level-grid primitives, in their system-level arity.
     @test_throws Exception ncells(s, 1)
-    @test_throws Exception cellindex(s, 1, 1)
+    @test_throws Exception cell_id(s, 1, 1)
     @test_throws Exception globalindex(s, c)
     @test_throws Exception cell_boundary(s, c)
     @test_throws Exception cell_centroid(s, c)
@@ -329,34 +350,33 @@ DGG.levels(::IdentifiedSystem) = 0:2
     @test maxneighbors(s, Vertex()) === nothing
     @test levelgrid(s, 1) === HierarchicalLevelGrid(s, 1)
     @test DGG.cap_inflation(s) === 1.2
-    @test maxlevel(s) == 2
+    @test last(levels(s)) == 2
     @test has_sorted_subtrees(s) === false
-    # `node_extent`'s default needs the geometry this system does not have, so
+    # `descendant_extent`'s default needs the geometry this system does not have, so
     # only its existence is pinned here; the covering law it must satisfy is in
     # the fallbacks suite.
-    @test hasmethod(node_extent, Tuple{AbstractHierarchicalGridSystem,AbstractCellIndex})
+    @test hasmethod(descendant_extent, Tuple{AbstractHierarchicalGridSystem,AbstractCellID})
 end
 
 @testset "unimplemented system generics throw MethodError" begin
     s = UnimplementedSystem()
     c = LevelIndex(1, 0)
 
-    @test_throws MethodError cellindextype(s)
+    @test_throws MethodError cellidtypes(s)
     @test_throws MethodError levels(s)
     # The default `levelgrid` validates against the unimplemented `levels(s)`.
     @test_throws MethodError levelgrid(s, 0)
     @test_throws MethodError rootcells(s)
     @test_throws MethodError parent(s, c)
     @test_throws MethodError children(s, c)
-    @test_throws MethodError node_extent(s, c)
+    @test_throws MethodError descendant_extent(s, c)
     @test_throws MethodError ancestor(s, c, 0)
     @test_throws MethodError descendants(s, c, 2)
     @test_throws MethodError descendant_range(s, c, 2)
-    @test_throws MethodError reindex(LevelIndex, s, c)
+    @test_throws MethodError convertid(LevelIndex, s, c)
 
     # The derived trait defaults are total only once their primitive is wired.
-    @test_throws MethodError maxlevel(s)          # -> levels(s)
-    @test_throws MethodError cellindextypes(s)     # -> cellindextype(s)
+    @test_throws MethodError last(levels(s))          # -> levels(s)
 
     # `maxneighbors` is total: a system that declares no static degree bound
     # answers `nothing`, and the subset neighbour machinery buffers its

@@ -6,7 +6,7 @@
 # and this file writes only what the cube-face chart decides:
 #
 #   * `cellat` is closed-form (`point_to_xyf`) — no tree descent.
-#   * `node_extent` is the exact four-corner cap.
+#   * `descendant_extent` is the exact four-corner cap.
 #   * `neighbors` / `ring` walk the lattice and the seam table, not the geometry.
 #
 # Native `s2_cellid` reindexing is unavailable because compatibility has not
@@ -43,7 +43,7 @@ overflow `Int64`.
 # Traits
 
 `has_sorted_subtrees` is `true`. [`maxneighbors`](@ref) is 8 for `Vertex()` and
-4 for `Edge()`. [`node_extent`](@ref) uses the exact four-corner subtree cap.
+4 for `Edge()`. [`descendant_extent`](@ref) uses the exact four-corner subtree cap.
 [`border`](@ref) on a subtree is an `O(border)` walk over its square block.
 """
 struct S2System <: DGG.AbstractQuadFaceGridSystem end
@@ -127,7 +127,7 @@ function DGG.cell_centroid(sys::S2System, c::DGG.LevelIndex)
 end
 
 # ===========================================================================
-# node_extent — the exact four-corner cap
+# descendant_extent — the exact four-corner cap
 # ===========================================================================
 
 # Bounding cap for an S2 cell and its subtree. Children tile their parent, and
@@ -144,7 +144,7 @@ function _cell_cap(ix::Integer, iy::Integer, face::Integer, nside::Integer)
 end
 
 """
-    node_extent(S2System(), c) -> SphericalCap
+    descendant_extent(S2System(), c) -> SphericalCap
 
 The cell's four-corner cap, used without [`cap_inflation`](@ref).
 
@@ -156,7 +156,7 @@ outside it — the covering law bounds descendant polygons, not descendant bound
 The maximum radius is `acos(1/√3) ≈ 0.9553` rad, below `π/2`, so every extent is
 geodesically convex.
 """
-function DGG.node_extent(::S2System, c::DGG.LevelIndex)
+function DGG.descendant_extent(::S2System, c::DGG.LevelIndex)
     nside = DGG.nside(DGG.level(c))
     ix, iy, face = hilbert_to_xyf(c.index, nside)
     return _cell_cap(ix, iy, face, nside)
@@ -167,9 +167,10 @@ end
 # ===========================================================================
 
 """
-    cellat(grid, p::UnitSphericalPoint) -> LevelIndex
+    cellat(grid, p::UnitSphericalPoint) -> Int
 
-The cell containing `p`, computed by [`point_to_xyf`](@ref)'s analytic inverse.
+The index of the cell containing `p`, computed by [`point_to_xyf`](@ref)'s
+analytic inverse.
 
 Never `nothing`: a complete S2 level grid covers the sphere.
 
@@ -185,7 +186,7 @@ self-consistent — the returned cell's own centroid maps back to it:
 function DGG.cellat(g::S2LevelGrid, p::GO.UnitSphericalPoint)
     nside = DGG.nside(g.level)
     ix, iy, face = point_to_xyf(p, nside)
-    return DGG.LevelIndex(g.level, xyf_to_hilbert(ix, iy, face, nside))
+    return DGG.localindex(g, DGG.LevelIndex(g.level, xyf_to_hilbert(ix, iy, face, nside)))
 end
 
 # ===========================================================================

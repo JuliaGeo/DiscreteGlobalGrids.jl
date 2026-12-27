@@ -9,9 +9,9 @@ levels. An [`AbstractGrid`](@ref) is a finite collection of cells; an
 [`AbstractHierarchicalGridSystem`](@ref) defines grids and their hierarchy.
 [`levelgrid`](@ref) returns one complete level of a system.
 
-A bare `Int` addresses a local position in `1:ncells(grid)`. An
-[`AbstractCellIndex`](@ref) identifies a cell and carries its level. Keep
-that distinction when working with subsets, where local positions change.
+A bare `Int` addresses a local index in `1:ncells(grid)`. An
+[`AbstractCellID`](@ref) identifies a cell and carries its level. Keep
+that distinction when working with subsets, where local indices change.
 [Grids and cell indices](../abstractions.md) introduces these concepts.
 The [architecture guide](../architecture.md) explains the design.
 
@@ -26,7 +26,8 @@ import DiscreteGlobalGrids as DGG
 import GeometryOps as GO
 sys = DGG.HEALPixSystem()
 grid = DGG.levelgrid(sys, 2)
-cell = DGG.cellat(grid, 8.5, 47.4)
+i = DGG.cellat(grid, 8.5, 47.4)        # an index into 1:ncells(grid)
+cell = DGG.cell_id(grid, i)            # the typed cell id
 togeographic = GO.GeographicFromUnitSphere()
 centroid_lonlat = togeographic(DGG.cell_centroid(grid, cell))
 boundary_lonlat = togeographic.(DGG.cell_boundary(grid, cell))
@@ -43,7 +44,7 @@ levelgrid
 cell_boundary
 cell_corners
 cell_centroid
-cell_polygon
+cell_geometry
 cell_area
 cell_extent
 cellat
@@ -71,15 +72,15 @@ Larger level numbers mean finer cells. Choose the output needed by your task:
 | `parent(sys, cell)` / `children(sys, cell)` | Immediate coarser / finer relatives |
 | `ancestor(sys, cell, l)` | One ancestor at `l <= level(cell)` |
 | `descendants(sys, cell, l)` | All descendants at `l >= level(cell)` |
-| `descendant_range(sys, cell, l)` | Their complete-level positions, only with sorted subtrees |
+| `descendant_range(sys, cell, l)` | Their complete-level indices, only with sorted subtrees |
 | `subtree(sys, cell, l)` | A regional grid holding those descendants |
 
 ```@example grid-basics
 coarse = parent(sys, cell)
 leaves = DGG.descendants(sys, coarse, 3)
-positions = DGG.descendant_range(sys, coarse, 3)
+indices = DGG.descendant_range(sys, coarse, 3)
 regional = DGG.subtree(sys, coarse, 3)
-@assert length(leaves) == length(positions) == DGG.ncells(regional)
+@assert length(leaves) == length(indices) == DGG.ncells(regional)
 (; parent_level=DGG.level(coarse), fine_cells=length(leaves))
 ```
 
@@ -91,10 +92,9 @@ See [Region boundaries](boundaries.md) to compute on a subtree region.
 
 ```@docs
 levels
-maxlevel
 rootcells
 children
-Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellIndex)
+Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellID)
 ancestor
 descendants
 descendant_range
@@ -111,21 +111,18 @@ describes the hooks behind both.
 
 ```@docs
 treeify
-getcell
 ```
 
 ## Identifiers
 
 ```@docs
-cellindex
+cell_id
 localindex
 globalindex
 LevelIndex
-cellid
 rawid
-reindex
-cellindextype
-cellindextypes
+convertid
+cellidtypes
 ```
 
 ## Grids that stand for a system
@@ -149,7 +146,7 @@ AbstractGrid
 PartialGrid
 AbstractHierarchicalGridSystem
 AbstractQuadFaceGridSystem
-AbstractCellIndex
+AbstractCellID
 ```
 
 Implementation traits and traversal helpers are in the

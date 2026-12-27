@@ -10,23 +10,11 @@
 # ===========================================================================
 
 """
-    cellindextype(sys::AbstractHierarchicalGridSystem) -> Type{<:AbstractCellIndex}
-
-The canonical cell index type of `sys`: the scheme its grids return from
-[`cellindex`](@ref), its ids sort in, and its neighbour containers have as
-`eltype`.
-
-**Required.** One canonical scheme per system; alternates are declared with
-[`cellindextypes`](@ref) and converted with [`reindex`](@ref).
-"""
-function cellindextype end
-
-"""
     levels(sys::AbstractHierarchicalGridSystem) -> AbstractUnitRange{Int}
 
 The valid refinement levels of `sys`, coarsest first: `first(levels(sys))` is
-the level of [`rootcells`](@ref) and `last(levels(sys))` is
-[`maxlevel`](@ref).
+the level of [`rootcells`](@ref) and `last(levels(sys))` is the deepest
+valid level.
 
 **Required.**
 
@@ -59,10 +47,10 @@ levelgrid
 
 """
     ncells(sys::AbstractHierarchicalGridSystem, l::Integer) -> Int
-    cellindex(sys::AbstractHierarchicalGridSystem, l::Integer, i::Int) -> AbstractCellIndex
-    globalindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) -> Union{Int,Nothing}
-    cell_boundary(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex)
-    cell_centroid(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex)
+    cell_id(sys::AbstractHierarchicalGridSystem, l::Integer, i::Int) -> AbstractCellID
+    globalindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> Union{Int,Nothing}
+    cell_boundary(sys::AbstractHierarchicalGridSystem, c::AbstractCellID)
+    cell_centroid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID)
 
 The complete level of `sys`, described cell by cell: its size, its dense order
 in both directions, and the geometry of one cell.
@@ -71,25 +59,25 @@ in both directions, and the geometry of one cell.
 of its own and answers the [`AbstractGrid`](@ref) contract there.
 
 These are the five methods [`HierarchicalLevelGrid`](@ref) forwards to. Each
-carries its grid-level contract — [`ncells`](@ref), [`cellindex`](@ref),
+carries its grid-level contract — [`ncells`](@ref), [`cell_id`](@ref),
 [`globalindex`](@ref DiscreteGlobalGrids.globalindex), [`cell_boundary`](@ref), [`cell_centroid`](@ref) —
 minus the two things the grid method has already settled:
 
-  - `cellindex` may assume `i in 1:ncells(sys, l)`. The grid bounds-checks.
-  - `globalindex` may assume `c` is in [`cellindextype(sys)`](@ref
-    cellindextype) and at the level being asked about: the grid answers
-    `nothing` for a cell at another level, and reindexes the alternate schemes
+  - `cell_id` may assume `i in 1:ncells(sys, l)`. The grid bounds-checks.
+  - `globalindex` may assume `c` is in `first(`[`cellidtypes`](@ref)`(sys))`
+    and at the level being asked about: the grid answers
+    `nothing` for a cell at another level, and converts ids in the alternate schemes
     first. It still returns `nothing` for a canonical id that names no cell at
     all — a malformed encoding, or an index past the end of its level.
   - the geometry pair may assume only the **level**, which the grid enforces by
-    throwing an `ArgumentError` rather than by answering. It does *not* reindex:
+    throwing an `ArgumentError` rather than by answering. It does *not* convert ids:
     an id in an alternate scheme at the right level is forwarded as it stands,
     so a system that wants to accept one must say so with its own method. Left
     alone, the fallthrough is a `MethodError`, exactly as it is on the system
     method itself — except for an id in a scheme the system does not claim at
     all, which is an `ArgumentError` naming both systems.
 
-The geometry pair takes **no level argument**: an [`AbstractCellIndex`](@ref)
+The geometry pair takes **no level argument**: an [`AbstractCellID`](@ref)
 is self-describing, so a level beside it would only be a second source of truth
 that could disagree with the first.
 """
@@ -109,7 +97,7 @@ small, cheap collection (12 for HEALPix, 122 for H3, 12 for IGeo7).
 rootcells
 
 """
-    Base.parent(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) -> AbstractCellIndex
+    Base.parent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> AbstractCellID
 
 The parent of `c`: the cell at `level(c) - 1` whose [`children`](@ref) contain
 `c`.
@@ -125,10 +113,10 @@ descends the hierarchy always knows the level it is at.
 `parent(sys, c)` and `children(sys, c)` are inverses:
 `c in children(sys, parent(sys, c))`.
 """
-Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellIndex)
+Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellID)
 
 """
-    children(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex)
+    children(sys::AbstractHierarchicalGridSystem, c::AbstractCellID)
 
 The immediate children of `c` — its refinement at `level(c) + 1` — in ascending
 canonical order.
@@ -139,17 +127,17 @@ canonical order.
 Child count may vary by cell; generic code must not assume it equals the nominal
 aperture.
 
-Calling it on a cell at `maxlevel(sys)` throws an `ArgumentError`.
+Calling it on a cell at `last(levels(sys))` throws an `ArgumentError`.
 """
 children
 
 """
-    node_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) -> GO.UnitSpherical.SphericalCap
+    descendant_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> GO.UnitSpherical.SphericalCap
 
 Return a spherical cap containing the geometry of every descendant of `c`,
-at every level through `maxlevel(sys)`. Query engines use it to prune subtrees.
+at every level through `last(levels(sys))`. Query engines use it to prune subtrees.
 
-The cap need not contain child caps or child `node_extent` results. Bounds
+The cap need not contain child caps or child `descendant_extent` results. Bounds
 along a branch are not required to be nested or to have decreasing radii.
 A cell's own bounding cap is not a substitute for its subtree extent.
 
@@ -158,7 +146,7 @@ must validate the full descendant-geometry guarantee, including between sampled
 vertices. See [Collection and traversal contracts](@ref) for the complete
 pruning contract.
 """
-node_extent
+descendant_extent
 
 """
     maxneighbors(sys::AbstractHierarchicalGridSystem, connectivity::Connectivity = Vertex()) -> Union{Int,Nothing}
@@ -386,28 +374,9 @@ must also descend through cells that miss.
 has_congruent_refinement(::AbstractHierarchicalGridSystem) = false
 
 """
-    has_direct_location(sys::AbstractHierarchicalGridSystem) -> Bool
-
-Whether [`cellat`](@ref) on a complete level grid of `sys` is answered from the
-query point's coordinates alone, rather than by the generic search over the
-grid's cells.
-
-  - `false` by default. A system opting in must implement [`cellat`](@ref) for
-    its complete level grids; declaring it without one leaves every caller on
-    the generic search while claiming otherwise.
-  - What it buys is location on a *subset* of a level: a [`PartialGrid`](@ref)
-    over such a system asks the complete level and keeps the answer only when it
-    is a member, instead of building a spatial tree over its own cells.
-  - A system whose location IS the generic search must leave this `false`:
-    searching the whole level and discarding everything outside the subset is
-    strictly more work than searching the subset.
-"""
-has_direct_location(::AbstractHierarchicalGridSystem) = false
-
-"""
     cap_inflation(sys::AbstractHierarchicalGridSystem) -> Float64
 
-The factor by which the default [`node_extent`](@ref) inflates a cell's own
+The factor by which the default [`descendant_extent`](@ref) inflates a cell's own
 bounding-cap radius so that the cap covers the cell's entire subtree.
 
 Defaults to `1.2`.
@@ -416,23 +385,14 @@ The value bounds how far descendant *geometry* extends beyond a cell's bounding
 cap — the ratio of the farthest descendant boundary point's distance from the
 cap centre to the cap radius — and must be validated for the system's refinement
 geometry. It is not a bound on how far a descendant's own cap extends; caps are
-bounds in their own right and may exceed it. Systems overriding `node_extent`
+bounds in their own right and may exceed it. Systems overriding `descendant_extent`
 ignore it.
 
 Raising it costs query time (looser pruning). Setting it too low is a
-correctness bug — see the covering law in [`node_extent`](@ref).
+correctness bug — see the covering law in [`descendant_extent`](@ref).
 """
 cap_inflation(::AbstractHierarchicalGridSystem) = 1.2
 
-"""
-    maxlevel(sys::AbstractHierarchicalGridSystem) -> Int
-
-The deepest valid level of `sys`: `last(levels(sys))`, which is the default
-implementation.
-"""
-maxlevel(sys::AbstractHierarchicalGridSystem) = last(levels(sys))
-
-cellindextypes(sys::AbstractHierarchicalGridSystem) = (cellindextype(sys),)
 
 # ===========================================================================
 # Derived hierarchy operations
@@ -443,7 +403,7 @@ cellindextypes(sys::AbstractHierarchicalGridSystem) = (cellindextype(sys),)
 # ===========================================================================
 
 """
-    ancestor(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex, l::Integer) -> AbstractCellIndex
+    ancestor(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer) -> AbstractCellID
 
 The ancestor of `c` at level `l`, for `first(levels(sys)) <= l <= level(c)`.
 
@@ -455,10 +415,10 @@ answer (drop `level(c) - l` digits) should override rather than iterate.
 ancestor
 
 """
-    descendants(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex, l::Integer)
+    descendants(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer)
 
 Every descendant of `c` at level `l`, in ascending canonical order, for
-`level(c) <= l <= maxlevel(sys)`.
+`level(c) <= l <= last(levels(sys))`.
 
 `descendants(sys, c, level(c))` is `[c]`. `l < level(c)` throws an
 `ArgumentError` (uniformly across systems, so generic code can catch it).
@@ -472,7 +432,7 @@ Use [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) when availab
 function descendants end
 
 """
-    subtree(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex, l::Integer; bucket_size = 0) -> PartialGrid
+    subtree(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer; bucket_size = 0) -> PartialGrid
 
 `c`'s subtree at level `l`, as a region: the [`PartialGrid`](@ref) holding every
 level-`l` descendant of `c`, rooted at `c`.
@@ -498,7 +458,7 @@ Return the iteration engine used by `EdgeCellIterator`, `InnerCellIterator`, or
 `SubtreeHaloIterator`. A system may override these methods with an `O(border)` or
 `O(halo)` traversal; eager operations collect the same engine.
 
-An engine is any iterator over `cellindextype(sys)`. All three methods own their
+An engine is any iterator over `first(cellidtypes(sys))`. All three methods own their
 level validation, so their `ArgumentError`s are the ones the eager verbs raise.
 
 Engine selection uses private dispatch on the system type and is not part of
@@ -538,7 +498,7 @@ The traversal derives seam rectangles by decoding neighbours of border cells.
 
 `SquareBandEngine` also requires these invariants:
 
- 1. `cellindextype(sys) === LevelIndex`. The engine emits `LevelIndex` and
+ 1. `first(cellidtypes(sys)) === LevelIndex`. The engine emits `LevelIndex` and
     declares it as its `eltype`, unconditionally.
  2. Ids follow `face * faceside^2 + curvecode`, with 0-based face and curve
     code. The emit step constructs ids with this arithmetic.
@@ -585,7 +545,7 @@ function hex_child_direction end
 function seeded_border_engine end
 
 """
-    descendant_range(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex, l::Integer) -> UnitRange{Int}
+    descendant_range(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer) -> UnitRange{Int}
 
 The contiguous interval of **indices** in `levelgrid(sys, l)`'s canonical
 dense order occupied by the descendants of `c` at level `l`.
@@ -612,7 +572,7 @@ descendant_range
 
 # The trait's obligation, diagnosed where it is first broken. Without this the
 # consumer sees a `MethodError` whose candidate list is other systems' methods.
-function descendant_range(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function descendant_range(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         l::Integer)
     has_sorted_subtrees(sys) && throw(ArgumentError(
         "$(nameof(typeof(sys))) declares has_sorted_subtrees = true, which obliges " *

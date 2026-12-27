@@ -23,7 +23,7 @@ cap_contains(cap::US.SphericalCap, p) = US._contains(cap, p)
     inflate_cap(cap::SphericalCap, factor::Real) -> SphericalCap
 
 `cap` with its angular radius multiplied by `factor` — the default
-[`node_extent`](@ref)'s covering headroom, clamped at the full sphere.
+[`descendant_extent`](@ref)'s covering headroom, clamped at the full sphere.
 """
 function inflate_cap(cap::US.SphericalCap, factor::Real)
     p = cap.point
@@ -57,18 +57,9 @@ function points_cap(points)
     return SphericalCap(center, nextfloat(min(Float64(pi), radius * CAP_SLACK + 1e-12)))
 end
 
-"""
-    cell_cap(grid, c) -> SphericalCap
-
-The tight cap of one cell boundary, without subtree headroom. Unlike
-[`node_extent`](@ref), it does not cover descendants that overhang the cell.
-
-It bounds `c`'s own geometry and nothing else. In particular it is not itself
-bounded by the `node_extent` of an ancestor of `c` — the covering law is a
-statement about descendant geometry, not about descendant caps — so comparing
-this cap against an ancestor's extent tests nothing.
-"""
-cell_cap(grid::AbstractGrid, c::AbstractCellIndex) = points_cap(cell_boundary(grid, c))
+# GridInterface's `cell_extent` of one cell: the tight cap of its boundary (the
+# contract is in the interface docstring).
+cell_extent(grid::AbstractGrid, c::AbstractCellID) = points_cap(cell_boundary(grid, c))
 
 """
     unit_point(lon, lat) -> UnitSphericalPoint

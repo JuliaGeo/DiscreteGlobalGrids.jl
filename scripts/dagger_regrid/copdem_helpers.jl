@@ -450,7 +450,7 @@ function SubtreeIds(sys, parents::AbstractVector, level::Int)
     # A grid only accepts its own system's cell type, and that differs by system
     # — `LevelIndex` for Copernicus, `Z7Cell` for IGeo7 — so take it from the
     # grid rather than naming one.
-    ID = typeof(DGG.cellindex(complete, first(starts)))
+    ID = typeof(DGG.cell_id(complete, first(starts)))
     return SubtreeIds{typeof(complete),ID}(complete, starts, offsets, acc)
 end
 
@@ -464,7 +464,7 @@ Base.IndexStyle(::Type{<:SubtreeIds}) = IndexLinear()
 @inline function Base.getindex(v::SubtreeIds, i::Int)
     @boundscheck (1 <= i <= v.n) || throw(BoundsError(v, i))
     k = searchsortedlast(v.offsets, i - 1)
-    return DGG.cellindex(v.complete, v.starts[k] + (i - 1 - v.offsets[k]))
+    return DGG.cell_id(v.complete, v.starts[k] + (i - 1 - v.offsets[k]))
 end
 
 DGG.Helpers.strictly_increasing(::SubtreeIds) = true
@@ -741,7 +741,7 @@ the graph itself is 0.12 s for 66 178 x 26 475 chunks.
 function dagplan(sys, sys7, tiles::Vector{Int}, chunks::Vector{Int}, srcspace, config)
     t0 = time()
     g5 = DGG.levelgrid(sys7, config.ancestor)
-    dstids = SubtreeIds(sys7, [DGG.cellindex(g5, c) for c in chunks], config.level)
+    dstids = SubtreeIds(sys7, [DGG.cell_id(g5, c) for c in chunks], config.level)
     dstgrid = DGG.PartialGrid(sys7, config.level, dstids)
     dstspace = DGG.DGGSpace(dstgrid; chunklevel = config.ancestor)
     tspace = time() - t0

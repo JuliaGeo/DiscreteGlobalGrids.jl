@@ -218,12 +218,12 @@ end
 # ===========================================================================
 
 """
-    CellVector(set::MultiOrderCellSet; level = set's reference level)
+    CellVector(set::MultiLevelSet; level = set's reference level)
     CellVector(grid::AbstractGrid)
     CellVector(sys, level, ids::AbstractVector)
 
 A read-only `AbstractVector` of canonical cell IDs at one level of one system.
-`cv[i]` returns an ID; [`localindex`](@ref DGG.localindex)`(cv, cell)` returns its position or
+`cv[i]` returns an ID; [`localindex`](@ref DGG.localindex)`(cv, cell)` returns its index or
 `nothing`. `collect(cv)` creates an ordinary vector. `CellVector(cv)` returns
 `cv` unchanged.
 
@@ -263,16 +263,16 @@ end
 end
 
 function CellVector(windows::CellWindows, grid::AbstractGrid, backing, l::Integer)
-    ID = cellindextype(system(grid))
+    ID = first(cellidtypes(system(grid)))
     return CellVector{ID,typeof(windows),typeof(grid),typeof(backing)}(
         windows, grid, backing, Int(l))
 end
 
 # Convert the shadowing `level` keyword to a positional `Int` internally.
-CellVector(set::MultiOrderCellSet; level::Integer=set.reference_level) =
+CellVector(set::MultiLevelSet; level::Integer=set.reference_level) =
     _cellvector(set, Int(level))
 
-function _cellvector(set::MultiOrderCellSet, l::Int)
+function _cellvector(set::MultiLevelSet, l::Int)
     sys = system(set)
     grid = levelgrid(sys, l)
     w = has_sorted_subtrees(sys) ?
@@ -283,7 +283,7 @@ end
 
 # Selection mode sorts leaf indices because sibling descendant lists need not
 # concatenate in canonical order.
-function _selection_indices(set::MultiOrderCellSet, grid::AbstractGrid, l::Int)
+function _selection_indices(set::MultiLevelSet, grid::AbstractGrid, l::Int)
     sys = system(set)
     out = Int[]
     for c in set
@@ -334,7 +334,7 @@ _grid_windows(grid::PartialGrid{<:Any,<:CellVector}, complete::AbstractGrid) =
 function _grid_indices(grid::AbstractGrid, complete::AbstractGrid)
     out = Vector{Int}(undef, ncells(grid))
     for i in eachindex(out)
-        c = cellindex(grid, i)
+        c = cell_id(grid, i)
         p = globalindex(complete, c)
         p === nothing && throw(ArgumentError(
             "$c is not a cell of levelgrid($(system(grid)), $(level(grid)))"))
@@ -359,7 +359,7 @@ Base.IndexStyle(::Type{<:CellVector}) = Base.IndexLinear()
 
 Base.@propagate_inbounds function Base.getindex(cv::CellVector, k::Int)
     @boundscheck checkbounds(cv, k)
-    return cellindex(cv.grid, leafindex(cv.windows, k))
+    return cell_id(cv.grid, leafindex(cv.windows, k))
 end
 
 # Immutable, so the whole-vector slice is the vector rather than a copy of it.
@@ -432,7 +432,7 @@ level(cv::CellVector) = cv.level
     cellset(cv::CellVector)
     cellset(lk::CellLookup)
 
-Return the [`MultiOrderCellSet`](@ref) or grid used to build the collection.
+Return the [`MultiLevelSet`](@ref) or grid used to build the collection.
 
 A collection *derived* from another one, by indexing or by [`covering`](@ref),
 has no such origin and reports the [`PartialGrid`](@ref) describing it instead.
@@ -448,58 +448,46 @@ _origin(::CellVector, backing) = backing
 _origin(cv::CellVector, ::Nothing) = PartialGrid(cv)
 
 """
-    localindex(cv::CellVector, c::AbstractCellIndex) -> Union{Int,Nothing}
-    localindex(cv::CellVector, p::GO.UnitSphericalPoint) -> Union{Int,Nothing}
-    localindex(cv::CellVector, lon::Real, lat::Real) -> Union{Int,Nothing}
+    localindex(cv::CellVector, c::AbstractCellID) -> Union{Int,Nothing}
 
 Local index of a cell in the vector, or `nothing` when the vector does not hold
 it — including when `c` is at another level. The inverse of `cv[k]`, and the
-half of the bijection every selection ends at.
-
-The point forms name the cell through [`cellat`](@ref) first and then answer
-with its local index, which is the one-call form of "where in my data does
-this point land". Degrees for the `(lon, lat)` method, as everywhere else.
+half of the bijection every selection ends at. A point's local index is
+[`cellat`](@ref)`(cv, p)`.
 """
 # A subset's storage is carved out of a complete level, so its global index is
 # that level's — the number two different subsets of one level agree on.
-globalindex(cv::CellVector, c::AbstractCellIndex) = globalindex(cv.grid, c)
+globalindex(cv::CellVector, c::AbstractCellID) = globalindex(cv.grid, c)
 
-function localindex(cv::CellVector, c::AbstractCellIndex)
+function localindex(cv::CellVector, c::AbstractCellID)
     p = globalindex(cv.grid, c)
     p === nothing && return nothing
     return windowindex(cv.windows, p)
 end
 
-function localindex(cv::CellVector, p::GO.UnitSphericalPoint)
-    c = cellat(cv.grid, p)
-    c === nothing && return nothing
-    return localindex(cv, c)
-end
-
-localindex(cv::CellVector, lon::Real, lat::Real) =
-    localindex(cv, unit_point(lon, lat))
-
 """
-    cellat(cv::CellVector, p::GO.UnitSphericalPoint) -> Union{AbstractCellIndex,Nothing}
+    cellat(cv::CellVector, p::GO.UnitSphericalPoint) -> Union{Int,Nothing}
     cellat(cv::CellVector, lon::Real, lat::Real)
 
-The cell **of `cv`** containing the point, or `nothing` when the point falls
-outside the cells the vector holds. Same contract as [`cellat`](@ref) on a
-grid, restricted to the subset: a point inside the level grid but outside this
-vector answers `nothing` rather than naming a cell that is not here.
-
-[`localindex`](@ref DGG.localindex) is the same question answered as an index.
+The local index in `cv` of the cell containing the point, or `nothing` when the
+point falls outside the cells the vector holds: the one-call form of "where in
+my data does this point land". Same contract as [`cellat`](@ref) on a grid,
+restricted to the vector: a point inside the level grid but outside this vector
+answers `nothing` rather than naming a cell that is not here. The cell is
+`cv[cellat(cv, p)]`; degrees for the `(lon, lat)` method, as everywhere else.
 """
 function cellat(cv::CellVector, p::GO.UnitSphericalPoint)
-    c = cellat(cv.grid, p)
-    c === nothing && return nothing
-    return localindex(cv, c) === nothing ? nothing : c
+    # `cv.grid` is the complete level, whose index is the global index the
+    # windows are written in.
+    i = cellat(cv.grid, p)
+    i === nothing && return nothing
+    return windowindex(cv.windows, i)
 end
 
 cellat(cv::CellVector, lon::Real, lat::Real) = cellat(cv, unit_point(lon, lat))
 
 # Membership uses the O(log(number of windows)) inverse index search.
-Base.in(c::AbstractCellIndex, cv::CellVector) = localindex(cv, c) !== nothing
+Base.in(c::AbstractCellID, cv::CellVector) = localindex(cv, c) !== nothing
 
 # Classify a complete-grid index block directly from the windows.
 subset_span(cv::CellVector, lo::Int, hi::Int) = span_windows(cv.windows, lo, hi)
@@ -527,7 +515,7 @@ _partial_grid(cv::CellVector, backing) =
 # binary-search probe. Spell the system parameter with its declared bound to
 # keep this method more specific than the general `PartialGrid` method.
 localindex(grid::PartialGrid{<:AbstractHierarchicalGridSystem,<:CellVector},
-    c::AbstractCellIndex) = localindex(grid.ids, c)
+    c::AbstractCellID) = localindex(grid.ids, c)
 
 # Preserve an already bare vector; otherwise drop its backing.
 _bare(cv::CellVector, backing) = CellVector(cv.windows, cv.grid, nothing, cv.level)
@@ -603,7 +591,7 @@ inherits no over-covering from a coverage.
 """
 function predicate_indices(cv::CellVector, pred::QueryPredicate)
     out = Int[]
-    for c in query(cv.grid, pred)
+    for c in _query_ids(cv.grid, pred)
         k = localindex(cv, c)
         k === nothing || push!(out, k)
     end

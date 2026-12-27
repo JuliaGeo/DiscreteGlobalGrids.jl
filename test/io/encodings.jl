@@ -2,14 +2,14 @@
 # nested) and the pluggable encoding registry.
 #
 # The oracle for every Z7 assertion is the enumerated truth: the level's cells
-# in canonical order, produced by the package's own `cellindex`, and the
+# in canonical order, produced by the package's own `cell_id`, and the
 # structurally well-formed digit strings that name no cell (the "phantoms").
 # Counts reproduce the committed `10*7^L + 2` / `2*7^L - 2` numbers.
 
 using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
-    levelgrid, ncells, cellindex, localindex, rawid, level
+    levelgrid, ncells, cell_id, localindex, rawid, level
 
 # Every well-formed level-`L` digit string, ascending: base in 0:11 and `L`
 # digits in 0:6, tail padded with the 7 sentinel. `12 * 7^L` of them, of which
@@ -40,7 +40,7 @@ end
 
         # `idselect` is the level's canonical order and nothing else.
         ids = [Encodings.idselect(grid, r) for r in 0:(n-1)]
-        @test ids == [rawid(cellindex(grid, i)) for i in 1:n]
+        @test ids == [rawid(cell_id(grid, i)) for i in 1:n]
 
         # rank inverts select over every cell of the level.
         @test all(r -> Encodings.idrank(grid, ids[r+1]) == r, 0:(n-1))

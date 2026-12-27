@@ -20,7 +20,7 @@ Canonical [`LevelIndex`](@ref) ids are 0-based; grid indices and alternate
 [`HEALPixRingIndex`](@ref) ids are 1-based. Supported levels are `0:29`, the
 largest range whose cell count fits `Int64`. Nested ordering makes subtrees
 contiguous. Maximum neighbour counts are 8 for `Vertex()` and 4 for `Edge()`.
-[`node_extent`](@ref) returns a direct subtree cap without generic inflation.
+[`descendant_extent`](@ref) returns a direct subtree cap without generic inflation.
 """
 struct HEALPixSystem <: DGG.AbstractQuadFaceGridSystem end
 
@@ -28,14 +28,14 @@ struct HEALPixSystem <: DGG.AbstractQuadFaceGridSystem end
 const HEALPixLevelGrid = DGG.HierarchicalLevelGrid{HEALPixSystem}
 
 """
-    HEALPixRingIndex(level, index) <: AbstractCellIndex
+    HEALPixRingIndex(level, index) <: AbstractCellID
 
 A 1-based HEALPix RING index, ordered north-to-south by iso-latitude ring and
 west-to-east within each ring. This alternate scheme is compatible with
 ring-ordered data vectors but does not preserve subtree order. Convert with
-[`reindex`](@ref).
+[`convertid`](@ref).
 """
-struct HEALPixRingIndex <: DGG.AbstractCellIndex
+struct HEALPixRingIndex <: DGG.AbstractCellID
     level::Int32
     index::Int64
 end
@@ -58,7 +58,7 @@ DGG.nbasefaces(::HEALPixSystem) = 12
 DGG.systemname(::HEALPixSystem) = "HEALPix"
 DGG.idname(::HEALPixSystem) = "nested id"
 
-DGG.cellindextypes(::HEALPixSystem) = (DGG.LevelIndex, HEALPixRingIndex)
+DGG.cellidtypes(::HEALPixSystem) = (DGG.LevelIndex, HEALPixRingIndex)
 DGG.levels(::HEALPixSystem) = 0:MAX_LEVEL
 
 DGG.maxneighbors(::HEALPixSystem, ::DGG.Vertex) = 8
@@ -68,12 +68,12 @@ DGG.maxneighbors(::HEALPixSystem, ::DGG.Edge) = 4
 # Alternate index scheme
 # ===========================================================================
 
-function DGG.reindex(::Type{HEALPixRingIndex}, ::HEALPixSystem, c::DGG.LevelIndex)
+function DGG.convertid(::Type{HEALPixRingIndex}, ::HEALPixSystem, c::DGG.LevelIndex)
     l = DGG.level(c)
     return HEALPixRingIndex(l, nested_to_ring(c.index, DGG.nside(l)))
 end
 
-function DGG.reindex(::Type{DGG.LevelIndex}, ::HEALPixSystem, c::HEALPixRingIndex)
+function DGG.convertid(::Type{DGG.LevelIndex}, ::HEALPixSystem, c::HEALPixRingIndex)
     l = DGG.level(c)
     return DGG.LevelIndex(l, ring_to_nested(c.index, DGG.nside(l)))
 end
@@ -149,7 +149,7 @@ function DGG.cell_centroid(sys::HEALPixSystem, c::DGG.LevelIndex)
 end
 
 # ===========================================================================
-# node_extent — the subtree cap
+# descendant_extent — the subtree cap
 # ===========================================================================
 
 # Relative margin on the farthest-corner spherical_distance angle. The centre's
@@ -172,14 +172,14 @@ _subtree_cap(ix::Integer, iy::Integer, face::Integer, nside::Integer) =
         ix, iy, face, nside, CORNER_CAP_MARGIN)
 
 """
-    node_extent(HEALPixSystem(), c) -> SphericalCap
+    descendant_extent(HEALPixSystem(), c) -> SphericalCap
 
 Return the pixel's subtree cap, `_subtree_cap`.
 
 - Caps do not nest: a child's cap is recentred and may reach outside this one,
   which the covering law permits (it bounds descendant polygons, not caps).
 """
-function DGG.node_extent(::HEALPixSystem, c::DGG.LevelIndex)
+function DGG.descendant_extent(::HEALPixSystem, c::DGG.LevelIndex)
     l = DGG.level(c)
     nside = DGG.nside(l)
     ix, iy, face = nested_to_xyf(c.index, nside)
@@ -187,20 +187,20 @@ function DGG.node_extent(::HEALPixSystem, c::DGG.LevelIndex)
 end
 
 """
-    cell_cap(grid::HEALPixLevelGrid, c) -> SphericalCap
+    cell_extent(grid::HEALPixLevelGrid, c) -> SphericalCap
 
 The pixel's own cap, `_subtree_cap`, from four chart evaluations.
 
 - Bounds the chart square and is convex (radius below `π/2`), so it also holds
   every great-circle chord of [`cell_boundary`](@ref).
 """
-function DGG.Fallbacks.cell_cap(g::HEALPixLevelGrid, c::DGG.LevelIndex)
+function DGG.cell_extent(g::HEALPixLevelGrid, c::DGG.LevelIndex)
     nside = DGG.nside(DGG.level(c))
     ix, iy, face = nested_to_xyf(DGG.checked_id(g, c), nside)
     return _subtree_cap(ix, iy, face, nside)
 end
 # closed form, so the authalic wrapper keeps it closed form (centre warped, radius stretched)
-DGG.Fallbacks.cell_cap(g::DGG.Fallbacks.AuthalicGrid{<:HEALPixLevelGrid}, c::DGG.LevelIndex) =
+DGG.cell_extent(g::DGG.Fallbacks.AuthalicGrid{<:HEALPixLevelGrid}, c::DGG.LevelIndex) =
     DGG.Fallbacks._stretched_cell_cap(g, c)
 
 # ===========================================================================
@@ -208,15 +208,16 @@ DGG.Fallbacks.cell_cap(g::DGG.Fallbacks.AuthalicGrid{<:HEALPixLevelGrid}, c::DGG
 # ===========================================================================
 
 """
-    cellat(grid, p::UnitSphericalPoint) -> LevelIndex
+    cellat(grid, p::UnitSphericalPoint) -> Int
 
-Return the pixel containing `p` via the chart's closed-form inverse. A complete
+Return the index of the pixel containing `p` via the chart's closed-form
+inverse. A complete
 level grid covers the sphere, so this never returns `nothing`. Boundary ties
 use `point_to_xyf`'s deterministic higher-side `floor` convention. Other
 HEALPix implementations may choose a different valid cell at shared borders.
 """
 DGG.cellat(g::HEALPixLevelGrid, p::GO.UnitSphericalPoint) =
-    DGG.LevelIndex(g.level, point_to_nested(p, g.level))
+    DGG.localindex(g, DGG.LevelIndex(g.level, point_to_nested(p, g.level)))
 
 # ===========================================================================
 # Topology

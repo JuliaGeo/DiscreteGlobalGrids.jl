@@ -24,7 +24,7 @@ import GeoInterface as GI
     pole = DGG.Extents.Extent(X=(-180.0,180.0),Y=(70.0,90.0))
     poleids = DGG._raster_indices(grid,pole)
     # A full-longitude polar extent selects exactly the cells whose centroid latitude reaches it.
-    @test poleids==[i for i in 1:DGG.ncells(grid) if asind(DGG.cell_centroid(grid,DGG.cellindex(grid,i))[3])>=70]
+    @test poleids==[i for i in 1:DGG.ncells(grid) if asind(DGG.cell_centroid(grid,DGG.cell_id(grid,i))[3])>=70]
     ids = DGG._raster_indices(grid,poly)
     zones = DGG.zonal(sum,cube;of=[poly,p],threaded=false)
     @test size(zones)==(2,3,2)
@@ -36,7 +36,7 @@ import GeoInterface as GI
     @test isequal(DGG.zonal(sum,cube;of=[poly,p],threaded=true),zones)
     @test size(DGG.zonal(sum,cube;of=[p],spatialslices=(DGG.Cells,DD.Ti)))==(3,1)
     @test_throws ArgumentError DGG.zonal(sum,cube;of=[p],spatialslices=(DD.Ti,))
-    incomplete = DD.DimArray(Union{Missing,Float64}[missing,2.0],DGG.Cells(DGG.CellLookup(DGG.PartialGrid(DGG.system(grid),2,sort([DGG.cellindex(grid,ip),DGG.cellindex(grid,iq)])))))
+    incomplete = DD.DimArray(Union{Missing,Float64}[missing,2.0],DGG.Cells(DGG.CellLookup(DGG.PartialGrid(DGG.system(grid),2,sort([DGG.cell_id(grid,ip),DGG.cell_id(grid,iq)])))))
     emptyzone=GI.Polygon([[(70.0,0.0),(71.0,0.0),(71.0,1.0),(70.0,1.0),(70.0,0.0)]])
     @test all(==(-1),DGG.zonal(mean,cube;of=[emptyzone],emptyval=-1))
     @test length(DGG.extract(cube,[p,q];flatten=false))==2

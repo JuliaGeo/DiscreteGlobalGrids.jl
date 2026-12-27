@@ -221,7 +221,7 @@ of raster tiles. Prefer [`treeify(grid)`](@ref treeify) to direct construction.
     grid's own, and a tile's pixels are one contiguous block of them.
   - Tile node extents are stored and nest; raster node extents come from
     [`raster_cap`](@ref) and are memoized per task.
-  - Like every [`node_extent`](@ref) here, a node's cap bounds cell *geometry*:
+  - Like every [`node_extent`](@ref GeometryOps.SpatialTreeInterface.node_extent) here, a node's cap bounds cell *geometry*:
     it covers the boundaries of the pixels beneath it, not their caps.
 """
 struct TiledRasterCursor{G<:AbstractGrid,T}
@@ -341,15 +341,10 @@ end
 
 GOCore.best_manifold(c::TiledRasterCursor) = GOCore.best_manifold(c.tree.grid)
 
-# Leaf indices are grid indices at every node, so these answer about the whole
-# grid regardless of which node holds them.
-getcell(c::TiledRasterCursor, i::Int) = getcell(c.tree.grid, i)
-getcell(c::TiledRasterCursor) = getcell(c.tree.grid)
-
 # The grid indices beneath a node: a tile node's lowest and highest are stored
 # (its tiles sit anywhere in the grid, Morton order being spatial); a raster
 # rectangle is a lattice block of its tile's row-major numbering.
-function GridInterface.position_span(c::TiledRasterCursor)
+function GridInterface.index_span(c::TiledRasterCursor)
     tree = c.tree
     if c.inraster
         tile = @inbounds tree.tiles[c.slot]
@@ -391,7 +386,7 @@ Base.@propagate_inbounds function Base.getindex(v::RasterIndices, k::Int)
     return raster_localindex(v.grid, v.tile, v.j0 + slow, v.i0 + fast)
 end
 
-# The positions beneath a node: a tile node emits every pixel of its tiles,
+# The indices beneath a node: a tile node emits every pixel of its tiles,
 # one lazy rectangle per tile; a raster node emits its own rectangle.
 function subtree_indices(c::TiledRasterCursor)
     _isempty(c) && return Int[]

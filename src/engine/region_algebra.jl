@@ -19,7 +19,7 @@ walk, so a rooted subtree grid uses the subtree engine on its first step and the
 window walk afterwards — growth has no root.
 
 Cost is `n` halo walks plus `O(m log m)` per step to merge that step's `m`
-windows and halo cells. A [`MultiOrderCellSet`](@ref) has no method here: it has
+windows and halo cells. A [`MultiLevelSet`](@ref) has no method here: it has
 no single level to walk at, so [`expand`](@ref) it first.
 
 ```julia
@@ -56,7 +56,7 @@ end
 
 """
     expand(region, l::Integer) -> CellVector
-    expand(set::MultiOrderCellSet, l::Integer) -> CellVector
+    expand(set::MultiLevelSet, l::Integer) -> CellVector
 
 Every level-`l` descendant of the region's cells, as one [`CellVector`](@ref).
 `l` equal to the region's own level returns it unchanged; a coarser `l` (`l < level(region)`) throws.
@@ -86,7 +86,7 @@ end
 
 expand(region::AbstractGrid, l::Integer) = expand(CellVector(region), l)
 
-expand(set::MultiOrderCellSet, l::Integer) = CellVector(set; level = l)
+expand(set::MultiLevelSet, l::Integer) = CellVector(set; level = l)
 
 function _expand_windows(sys::AbstractHierarchicalGridSystem, cv::CellVector,
         grid::AbstractGrid, target::Int)
@@ -111,7 +111,7 @@ function _expand_windows(sys::AbstractHierarchicalGridSystem, cv::CellVector,
 end
 
 """
-    compact(region) -> MultiOrderCellSet
+    compact(region) -> MultiLevelSet
 
 The region as a mixed-level set, with every complete sibling group replaced by
 its parent, recursively. The result names the same leaves at the region's own
@@ -128,7 +128,7 @@ target, so nothing was proven to lie inside anything.
 """
 function compact(cv::CellVector)
     sys = system(cv)
-    ID = cellindextype(sys)
+    ID = first(cellidtypes(sys))
     rootlevel = first(levels(sys))
     kept = ID[]
     current = collect(cv)
@@ -168,7 +168,7 @@ compact(region::AbstractGrid) = compact(CellVector(region))
 #
 # `intersect` and `issubset` live in `cell_vector.jl` beside the windows they
 # read. `union` and `vcat` are here because their cross-level answer is a
-# `MultiOrderCellSet`, which is the algebra's own product.
+# `MultiLevelSet`, which is the algebra's own product.
 
 """
     union(a::CellVector, b::CellVector, rest::CellVector...)
@@ -180,7 +180,7 @@ windows in `O(m log m)` for `m` windows and **ascending**: the container's
 invariant is strict ascent, which Base's first-appearance order cannot honour
 for two already-ascending operands.
 
-Across levels the answer is a [`MultiOrderCellSet`](@ref) whose reference level
+Across levels the answer is a [`MultiLevelSet`](@ref) whose reference level
 is the deepest operand's, holding each cell that no coarser operand already
 covers — the set invariant that no member descends from another. Complete
 sibling groups are left alone there; [`compact`](@ref) is the verb that merges
@@ -211,7 +211,7 @@ end
 
 function _mixed_union(vs)
     sys = system(first(vs))
-    ID = cellindextype(sys)
+    ID = first(cellidtypes(sys))
     lvls = sort!(unique(Int[v.level for v in vs]))
     merged = [_union_level(vs, l) for l in lvls]
     cells = ID[]

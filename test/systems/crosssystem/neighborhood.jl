@@ -8,12 +8,12 @@ import DimensionalData as DD
 import Extents
 using SmallCollections: SmallVector
 
-using DiscreteGlobalGrids: levelgrid, ncells, cellindex, localindex, globalindex,
+using DiscreteGlobalGrids: levelgrid, ncells, cell_id, localindex, globalindex,
     neighbors, ring, neighborcount, level, rawid, has_sorted_subtrees,
-    cellindextype, cell_centroid, cell_boundary, cell_area, cell_extent,
-    cell_polygon, PartialGrid, subtree,
+    cellidtypes, cell_centroid, cell_boundary, cell_area, cell_extent,
+    cell_geometry, PartialGrid, subtree,
     CellVector, CellLookup, MultiOrderCoverage, AuthalicSystem, Vertex, Edge,
-    query, system, SubsetIndexedCell, cellid, Cells
+    query, system, SubsetIndexedCell, Cells
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel, sweepcovers
@@ -42,7 +42,7 @@ end
 const TILE = Extents.Extent(X=(10.0, 11.0), Y=(46.0, 47.0))
 
 rooted(sys, base, depth) =
-    CellVector(subtree(sys, cellindex(levelgrid(sys, base), 3), base + depth))
+    CellVector(subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth))
 
 nwindows(cv) = EN.nwindows(EN.windows(cv))
 
@@ -67,26 +67,26 @@ lookup_neighbor_bytes(lk, conn) =
             @test length(res) == length(cv)
             @test all(eachindex(res)) do k
                 c = cv[k]
-                cellid(res[k][1]) == c &&
-                    [cellid(h) for h in res[k][2]] ==
+                cv[localindex(res[k][1])] == c &&
+                    [cv[localindex(h)] for h in res[k][2]] ==
                     collect(neighbors(cv, c; connectivity = conn))
             end
             # Every handle carries the local index resolved from its cell.
             @test all(neighbors(cv; connectivity = conn)) do (c, nbrs)
-                localindex(cv, cellid(c)) == localindex(c) &&
-                    all(h -> localindex(cv, cellid(h)) == localindex(h), nbrs)
+                localindex(cv, convert(eltype(cv), c)) == localindex(c) &&
+                    all(h -> localindex(cv, convert(eltype(cv), h)) == localindex(h), nbrs)
             end
         end
     end
 
     # Compare stored indices explicitly because handle equality uses cell ids.
     @testset "the grid and lookup forms are the vector's" begin
-        same(a, b) = cellid(a) == cellid(b) && localindex(a) == localindex(b)
+        same(a, b) = convert(eltype(sub), a) == convert(eltype(sub), b) && localindex(a) == localindex(b)
         agree(x, y) = length(x) == length(y) &&
                       all(same(cx, cy) && length(nx) == length(ny) &&
                           all(splat(same), zip(nx, ny))
                           for ((cx, nx), (cy, ny)) in zip(x, y))
-        pg = subtree(sys, cellindex(levelgrid(sys, base), 3), base + depth)
+        pg = subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth)
         @test agree(collect(neighbors(pg)), collect(neighbors(sub)))
         @test agree(collect(neighbors(CellLookup(sub))), collect(neighbors(sub)))
     end
@@ -115,7 +115,7 @@ end
 
 @testset "an empty subset iterates to nothing" begin
     sys = DGG.IGeo7System()
-    empty = CellVector(PartialGrid(sys, 3, cellindextype(sys)[]))
+    empty = CellVector(PartialGrid(sys, 3, first(cellidtypes(sys))[]))
     @test isempty(collect(neighbors(empty)))
 end
 
@@ -127,7 +127,7 @@ end
     sys = DGG.IGeo7System()
     cv = rooted(sys, 1, 3)
     h, nbrs = first(neighbors(cv))
-    c = cellid(h)
+    c = cv[localindex(h)]
 
     @test h == c && c == h && h == first(neighbors(cv))[1]
     @test hash(h) == hash(c)
@@ -145,7 +145,7 @@ end
     # Read-only verbs answer for the cell, so a handle needs no unwrapping.
     grid = levelgrid(sys, level(c))
     @test all((cell_centroid, cell_boundary, cell_area, cell_extent,
-        cell_polygon, globalindex, neighbors, neighborcount)) do f
+        cell_geometry, globalindex, neighbors, neighborcount)) do f
         f(grid, h) == f(grid, c)
     end
     @test localindex(cv, h) == localindex(cv, c)

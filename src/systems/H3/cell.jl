@@ -11,14 +11,14 @@
 # digit path)` within a level and resolution-major across levels.
 
 """
-    H3Cell(id::UInt64) <: AbstractCellIndex
+    H3Cell(id::UInt64) <: AbstractCellID
 
 H3's `UInt64` cell encoding, with resolution in bits 52–55. [`level`](@ref)
 reads that field and [`rawid`](@ref) returns the libh3-compatible value.
 Unsigned comparison is `(base cell, digit path)` order within a level and
 resolution-major across levels; deleted pentagon paths are absent.
 """
-struct H3Cell <: AbstractCellIndex
+struct H3Cell <: AbstractCellID
     id::UInt64
 end
 

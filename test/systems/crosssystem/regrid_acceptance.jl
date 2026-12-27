@@ -111,7 +111,7 @@ function eagerreference()
     g = DST
     tolonlat = GO.UnitSpherical.GeographicFromUnitSphere()
     top = maximum(tolonlat(p)[2] for i in POLARCELLS
-                  for p in DGG.cell_boundary(g, DGG.cellindex(g, i)))
+                  for p in DGG.cell_boundary(g, DGG.cell_id(g, i)))
     rows = findall(<(top + 1.0), collect(DD.lookup(DEM, DD.Y)))
     sub = DGG.PartialGrid(DGG.CellVector(g)[POLARCELLS])
     return parent(DGG.regrid(DEM[:, rows]; to = sub, lazy = false))

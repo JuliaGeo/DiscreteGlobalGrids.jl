@@ -333,11 +333,6 @@ end
 
 GOCore.best_manifold(c::BlockCursor) = GOCore.best_manifold(c.grid)
 
-# Leaf indices are grid indices, so these answer about the whole grid
-# regardless of which node holds them.
-DGG.getcell(c::BlockCursor, i::Int) = DGG.getcell(c.grid, i)
-DGG.getcell(c::BlockCursor) = DGG.getcell(c.grid)
-
 # A block knows its own cell count.
 split_weight(c::BlockCursor) = Int(_node_cells(c))
 
@@ -345,7 +340,7 @@ split_weight(c::BlockCursor) = Int(_node_cells(c))
 # rectangle and a level-0 tile rectangle are lattice blocks (one run per row,
 # a fixed stride); a level-1 tile rectangle's rows are runs of a band-dependent
 # length, so it carries its own bound.
-function GridInterface.position_span(c::BlockCursor)
+function GridInterface.index_span(c::BlockCursor)
     c.inpixels && return GridInterface.LatticeBlock(_index(c, c.r0, c.q0, c.j0, c.i0),
         c.i1 - c.i0 + 1, Int(ncols(c.sys, c.r0)), c.j1 - c.j0 + 1)
     c.level == 0 && return GridInterface.LatticeBlock(_index(c, c.r0, c.q0, 0, 0),
@@ -511,7 +506,7 @@ function DGG.raster_tiles(grid::DGG.PartialGrid{<:CopernicusDEMSystem},
     tiles = RasterTile[]
     p, stop = Int(first(inds)), Int(last(inds))
     while p <= stop
-        c = DGG.cellindex(grid, p)
+        c = DGG.cell_id(grid, p)
         # `PartialGrid` does not range-check its ids; an id off this lattice has
         # no rectangle, and the grid keeps the generic cursor.
         DGG.globalindex(sys, c) === nothing && return nothing
@@ -549,11 +544,11 @@ end
 # `maxlen`. Ids ascend strictly, so `id(p+k) - id(p) - k` never decreases and a
 # binary search finds the last `k` where it is still zero.
 function _idrun(grid, p::Int, maxlen::Int)
-    base = DGG.cellindex(grid, p).index
+    base = DGG.cell_id(grid, p).index
     lo, hi = 0, maxlen - 1
     while lo < hi
         mid = (lo + hi + 1) >> 1
-        if DGG.cellindex(grid, p + mid).index - base == mid
+        if DGG.cell_id(grid, p + mid).index - base == mid
             lo = mid
         else
             hi = mid - 1

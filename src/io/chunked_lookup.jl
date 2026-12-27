@@ -27,9 +27,9 @@ chunk an answer can be in.
 module ChunkedLookups
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellIndex, AbstractCellVector,
-    AbstractHierarchicalGridSystem, ncells, cellindex, localindex, globalindex, cellat,
-    level, system, cellindextype, rawid, query, descendants,
+import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID, AbstractCellVector,
+    AbstractHierarchicalGridSystem, ncells, cell_id, localindex, globalindex, cellat,
+    level, system, cellidtypes, rawid, query, descendants,
     has_sorted_subtrees, level_ranges, MultiOrderCoverage, CellVector,
     CellLookup, Covering, covering_indices, predicate_indices, DE9IMPredicate, QueryPredicate,
     PartialGrid, cellset, covering, maxneighbors,
@@ -208,7 +208,7 @@ struct ChunkedCellVector{ID,G<:AbstractGrid,S} <: AbstractCellVector{ID}
 end
 
 function ChunkedCellVector(grid::AbstractGrid, source, n::Integer)
-    ID = cellindextype(system(grid))
+    ID = first(cellidtypes(system(grid)))
     return ChunkedCellVector{ID,typeof(grid),typeof(source)}(
         grid, source, Int(n), Base.RefValue{Any}(nothing))
 end
@@ -246,17 +246,17 @@ DGG.system(axis::ChunkedCellVector) = system(axis.grid)
 DGG.level(axis::ChunkedCellVector) = level(axis.grid)
 
 """
-    localindex(axis::ChunkedCellVector, c::AbstractCellIndex) -> Union{Int,Nothing}
+    localindex(axis::ChunkedCellVector, c::AbstractCellID) -> Union{Int,Nothing}
 
 The index of a typed cell id in the axis, or `nothing` when the axis does not
 hold it — including when `c` is at another level.
 """
 # The axis holds a subset of its level, so the global index is the level's — the
 # number that stays valid when the cell is carried to another axis.
-DGG.globalindex(axis::ChunkedCellVector, c::AbstractCellIndex) =
+DGG.globalindex(axis::ChunkedCellVector, c::AbstractCellID) =
     DGG.globalindex(axis.grid, c)
 
-function DGG.localindex(axis::ChunkedCellVector, c::AbstractCellIndex)
+function DGG.localindex(axis::ChunkedCellVector, c::AbstractCellID)
     level(c) == level(axis.grid) || return nothing
     return axisindex(axis, convert(idtype(axis.grid), rawid(c)))
 end
@@ -731,7 +731,7 @@ DGG.maxneighbors(axis::ChunkedCellVector, connectivity::DGG.Connectivity) =
     maxneighbors(region(axis), connectivity)
 DGG.maxneighbors(axis::ChunkedCellVector) = maxneighbors(axis, DGG.Vertex())
 
-DGG.neighbors(axis::ChunkedCellVector, c::AbstractCellIndex, k::Integer=1;
+DGG.neighbors(axis::ChunkedCellVector, c::AbstractCellID, k::Integer=1;
     connectivity::DGG.Connectivity=DGG.Vertex()) =
     neighbors(region(axis), c, k; connectivity)
 DGG.neighbors(axis::ChunkedCellVector, p::Int, k::Integer=1;
@@ -740,13 +740,13 @@ DGG.neighbors(axis::ChunkedCellVector, p::Int, k::Integer=1;
 DGG.neighbors(axis::ChunkedCellVector;
     connectivity::DGG.Connectivity=DGG.Vertex(), neighborhood=DGG.Disc(1)) =
     neighbors(region(axis); connectivity, neighborhood)
-DGG.ring(axis::ChunkedCellVector, c::AbstractCellIndex, k::Integer;
+DGG.ring(axis::ChunkedCellVector, c::AbstractCellID, k::Integer;
     connectivity::DGG.Connectivity=DGG.Vertex()) =
     ring(region(axis), c, k; connectivity)
 DGG.ring(axis::ChunkedCellVector, p::Int, k::Integer;
     connectivity::DGG.Connectivity=DGG.Vertex()) =
     ring(region(axis), p, k; connectivity)
-DGG.neighborcount(axis::ChunkedCellVector, c::AbstractCellIndex;
+DGG.neighborcount(axis::ChunkedCellVector, c::AbstractCellID;
     connectivity::DGG.Connectivity=DGG.Vertex()) =
     neighborcount(region(axis), c; connectivity)
 
@@ -790,7 +790,7 @@ function covering_indices(axis::ChunkedCellVector, target)
     set = query(sys, MultiOrderCoverage(target); level=l)
     out = Int[]
     _each_leaf(sys, set, axis.grid, l) do p
-        k = axisindex(axis, convert(idtype(axis.grid), rawid(cellindex(axis.grid, p))))
+        k = axisindex(axis, convert(idtype(axis.grid), rawid(cell_id(axis.grid, p))))
         k === nothing || push!(out, k)
     end
     return issorted(out) ? out : sort!(out)
@@ -808,7 +808,7 @@ chunk the matching cells fall in once.
 """
 function predicate_indices(axis::ChunkedCellVector, pred::QueryPredicate)
     out = Int[]
-    for c in query(axis.grid, pred)
+    for c in DGG.Engine._query_ids(axis.grid, pred)
         k = DGG.localindex(axis, c)
         k === nothing || push!(out, k)
     end
@@ -918,7 +918,7 @@ function Lookups.rebuild(lk::ChunkedCellLookup; data=nothing, kw...)
     return _rebuild(lk, data)
 end
 
-_rebuild(lk::ChunkedCellLookup, ids::AbstractVector{<:AbstractCellIndex}) =
+_rebuild(lk::ChunkedCellLookup, ids::AbstractVector{<:AbstractCellID}) =
     issorted(ids) && allunique(ids) ?
     CellLookup(CellVector(system(lk), level(lk), collect(ids))) :
     Lookups.Categorical(collect(ids); order=Lookups.Unordered())
@@ -942,24 +942,24 @@ Base.show(io::IO, ::MIME"text/plain", lk::ChunkedCellLookup) = show(io, lk)
 # --- selectors -------------------------------------------------------------
 #
 # `At`, `Contains`, `Covering` and the `Near` refusal are `AbstractCellLookup`'s,
-# written once against `localindex` and `covering_indices`. What is here is
+# written once against `localindex`, `cellat` and `covering_indices`. What is here is
 # the pair of methods those generic ones call: resolving a lon/lat point on this
 # axis, and printing a miss.
 
 """
-    localindex(axis::ChunkedCellVector, lon::Real, lat::Real) -> Union{Int,Nothing}
+    cellat(axis::ChunkedCellVector, lon::Real, lat::Real) -> Union{Int,Nothing}
 
-The index of the cell containing a point, or `nothing` when the axis does not
-hold it.
+The index in `axis` of the cell containing a point, or `nothing` when the axis
+does not hold it.
 
 The point is resolved through the COMPLETE level first and looked up here after,
 so a point that lands inside the level but outside what the store wrote answers
 `nothing` rather than the nearest stored cell.
 """
-function DGG.localindex(axis::ChunkedCellVector, lon::Real, lat::Real)
-    c = cellat(axis.grid, lon, lat)
-    c === nothing && return nothing
-    return localindex(axis, c)
+function cellat(axis::ChunkedCellVector, lon::Real, lat::Real)
+    i = cellat(axis.grid, lon, lat)
+    i === nothing && return nothing
+    return localindex(axis, cell_id(axis.grid, i))
 end
 
 Base.showerror(io::IO, e::Lookups.SelectorError{<:ChunkedCellLookup}) =

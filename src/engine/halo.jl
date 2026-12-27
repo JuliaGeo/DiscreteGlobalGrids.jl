@@ -11,7 +11,7 @@ order, each cell exactly once.
 
 What [`halo`](@ref) returns for a region that is a whole rooted subtree, with
 `cells = true`. `l == level(c)` is `c`'s own one-ring, sorted. `l < level(c)`
-and `l > maxlevel(sys)` throw an `ArgumentError`.
+and `l > last(levels(sys))` throw an `ArgumentError`.
 
 `globalindex(levelgrid(sys, l), x)` is strictly increasing over the walk, which
 is what `halo`'s index form reads. This differs from the rotational ordering
@@ -24,7 +24,7 @@ state and bounded neighbour containers.
 exact count; otherwise it is `SizeUnknown()`, and
 [`sizehint`](@ref DiscreteGlobalGrids.Engine.sizehint) is the inexact estimate.
 """
-struct SubtreeHaloIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellIndex,
+struct SubtreeHaloIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellID,
         K<:Connectivity,E}
     system::S
     cell::C
@@ -34,7 +34,7 @@ struct SubtreeHaloIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellInde
 end
 
 function SubtreeHaloIterator(sys::AbstractHierarchicalGridSystem,
-        c::AbstractCellIndex, l::Integer; connectivity::Connectivity = Vertex())
+        c::AbstractCellID, l::Integer; connectivity::Connectivity = Vertex())
     target = Int(l)
     return SubtreeHaloIterator(sys, c, target, connectivity,
         halo_engine(sys, c, target, connectivity))
@@ -116,12 +116,12 @@ end
 
 # Shared level validation keeps generic and specialized engines consistent.
 function check_halo_level(sys::AbstractHierarchicalGridSystem,
-        c::AbstractCellIndex, target::Int)
+        c::AbstractCellID, target::Int)
     lc = level(c)
     target >= lc || throw(ArgumentError(
         "halo: level $target is above the cell's own level $lc"))
-    target <= maxlevel(sys) || throw(ArgumentError(
-        "halo: level $target is past maxlevel $(maxlevel(sys))"))
+    target <= last(levels(sys)) || throw(ArgumentError(
+        "halo: level $target is past maxlevel $(last(levels(sys)))"))
     return nothing
 end
 
@@ -134,7 +134,7 @@ at depth zero, [`OutsideWalkEngine`](@ref) for sorted subtrees, or
 engines call this method when their preconditions fail.
 """
 function generic_halo_engine(sys::AbstractHierarchicalGridSystem,
-        c::AbstractCellIndex, target::Int, connectivity::Connectivity)
+        c::AbstractCellID, target::Int, connectivity::Connectivity)
     check_halo_level(sys, c, target)
     lc = level(c)
     grid = levelgrid(sys, target)
@@ -142,12 +142,12 @@ function generic_halo_engine(sys::AbstractHierarchicalGridSystem,
     return outside_walk_engine(sys, c, target, connectivity, IndexedNeighbors())
 end
 
-halo_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+halo_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
     target::Int, connectivity::Connectivity) =
     generic_halo_engine(sys, c, target, connectivity)
 
 # Authalic wrapping does not change the hierarchy or adjacency.
-halo_engine(sys::AuthalicSystem, c::AbstractCellIndex, target::Int,
+halo_engine(sys::AuthalicSystem, c::AbstractCellID, target::Int,
     connectivity::Connectivity) = halo_engine(sys.system, c, target, connectivity)
 
 
@@ -370,11 +370,11 @@ function _touches_subtree(::ForcedGeometry, e, x)
     xb = cell_boundary(e.grid, x)
     tol = _match_tolerance(xb)
     needed = _needed_contacts(e.connectivity)
-    xcap = cell_cap(e.grid, x)
+    xcap = cell_extent(e.grid, x)
     # At depth zero, compare directly with the root; a descendant cursor has no
     # target-level child to expand.
     if e.rootlevel == e.target
-        Extents.intersects(cell_cap(e.grid, e.root), xcap) || return false
+        Extents.intersects(cell_extent(e.grid, e.root), xcap) || return false
         return _shared_vertices(xb, cell_boundary(e.grid, e.root), tol) >= needed
     end
     return _descendant_touches(e, xb, tol, needed, xcap)
@@ -403,12 +403,12 @@ function _descendant_touches(e, xb, tol::Float64, needed::Int, xcap)
         d = @inbounds kids[f.next]
         st = Helpers.small_setlast(st, HaloFrame(f.cell, f.next + 0x1))
         if level(d) == e.target
-            Extents.intersects(cell_cap(e.grid, d), xcap) || continue
+            Extents.intersects(cell_extent(e.grid, d), xcap) || continue
             _shared_vertices(xb, cell_boundary(e.grid, d), tol) >= needed &&
                 return true
             continue
         end
-        Extents.intersects(node_extent(sys, d), xcap) || continue
+        Extents.intersects(descendant_extent(sys, d), xcap) || continue
         st = Helpers.small_push(st, HaloFrame(d, 0x1))
     end
     return false
@@ -422,9 +422,9 @@ end
 # needs neither a seen set nor a final sort.
 #
 # Cap pruning is sound when a halo cell `x` shares a point with some
-# descendant `d` of `root`. `node_extent(sys, root)` provably contains every
+# descendant `d` of `root`. `descendant_extent(sys, root)` provably contains every
 # boundary point of every descendant of `root`, so that shared point lies in it;
-# `node_extent(sys, n)` likewise contains `x`'s boundary for any ancestor `n` of
+# `descendant_extent(sys, n)` likewise contains `x`'s boundary for any ancestor `n` of
 # `x`. So the two caps intersect, and a node whose cap misses the root cap can
 # contain no halo cell.
 #
@@ -543,7 +543,7 @@ const _HALO_DESCEND = 2
 # the candidate's cap.
 @inline _target_prune(::IndexedNeighbors, e, c) = true
 @inline _target_prune(::ForcedGeometry, e, c) =
-    Extents.intersects(cell_cap(e.grid, c), e.rootcap)
+    Extents.intersects(cell_extent(e.grid, c), e.rootcap)
 
 # Subtree providers prune by ancestry and geometry; `SubsetMembership` prunes
 # by index spans. Provider dispatch keeps each admission path monomorphic.
@@ -569,7 +569,7 @@ const _HALO_DESCEND = 2
         _target_prune(p, e, c) || return _HALO_SKIP
         return _touches_subtree(p, e, c) ? _HALO_EMIT : _HALO_SKIP
     end
-    Extents.intersects(node_extent(e.system, c), e.rootcap) || return _HALO_SKIP
+    Extents.intersects(descendant_extent(e.system, c), e.rootcap) || return _HALO_SKIP
     return _HALO_DESCEND
 end
 
@@ -693,7 +693,7 @@ Base.iterate(e::ScanHaloEngine) = iterate(e, 1)
 function Base.iterate(e::ScanHaloEngine, p::Int)
     n = ncells(e.grid)
     while p <= n
-        x = cellindex(e.grid, p)
+        x = cell_id(e.grid, p)
         if _scan_outside(e.provider, e, x) && _touches_subtree(e.provider, e, x)
             return (x, p + 1)
         end
@@ -707,14 +707,14 @@ end
 # ===========================================================================
 
 function outside_walk_engine(sys::AbstractHierarchicalGridSystem,
-        c::AbstractCellIndex, target::Int, connectivity::Connectivity, provider)
+        c::AbstractCellID, target::Int, connectivity::Connectivity, provider)
     grid = levelgrid(sys, target)
     lc = level(c)
     has_sorted_subtrees(sys) ||
         return ScanHaloEngine(sys, grid, c, lc, target, provider, connectivity)
     r = descendant_range(sys, c, target)
     return OutsideWalkEngine(sys, grid, c, lc, target, first(r), last(r),
-        node_extent(sys, c), rootcells(sys), provider, connectivity)
+        descendant_extent(sys, c), rootcells(sys), provider, connectivity)
 end
 
 """
@@ -725,7 +725,7 @@ system would otherwise take. Not a public verb and not reachable from
 [`SubtreeHaloIterator`](@ref)'s keyword constructor: it exists so a test can
 build the oracle explicitly and hand it to the positional constructor.
 """
-geometry_halo_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+geometry_halo_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         target::Int, connectivity::Connectivity) =
     outside_walk_engine(sys, c, target, connectivity, ForcedGeometry())
 
@@ -1110,7 +1110,7 @@ Away from the face edge it is the exact width-1 band, unchecked and counted.
 Flush with it, `_seam_band_engine` takes over. `side == 1` never reaches here.
 """
 function square_halo_engine(sys::AbstractHierarchicalGridSystem, curve,
-        c::AbstractCellIndex, target::Int, connectivity::Connectivity,
+        c::AbstractCellID, target::Int, connectivity::Connectivity,
         x0::Int64, y0::Int64, side::Int64, face::Int64, n::Int64)
     home = FaceRect(face, face_orientation(sys, face),
         max(Int64(0), x0 - 1), max(Int64(0), y0 - 1),
@@ -1210,7 +1210,7 @@ function _seam_probe(sys, grid, rects::BandRects, target::Int, face::Int64,
 end
 
 function _seam_band_engine(sys::AbstractHierarchicalGridSystem, curve,
-        c::AbstractCellIndex, target::Int, connectivity::Connectivity,
+        c::AbstractCellID, target::Int, connectivity::Connectivity,
         x0::Int64, y0::Int64, side::Int64, face::Int64, n::Int64,
         home::FaceRect)
     # The faces ARE the root cells, and the root level is `first(levels(sys))` —
@@ -1614,9 +1614,9 @@ vertex halo. Calibration and validation use the requested connectivity. If that
 connectivity produces an unsupported arc, the method returns the generic engine.
 """
 function hex_halo_engine(sys::AbstractHierarchicalGridSystem,
-        c::AbstractCellIndex, target::Int, connectivity::Connectivity)
+        c::AbstractCellID, target::Int, connectivity::Connectivity)
     lc = level(c)
-    (has_sorted_subtrees(sys) && lc < target <= maxlevel(sys)) ||
+    (has_sorted_subtrees(sys) && lc < target <= last(levels(sys))) ||
         return generic_halo_engine(sys, c, target, connectivity)
     nbs = neighbors(levelgrid(sys, lc), c, 1; connectivity = Vertex())
     length(nbs) <= _HEX_RING_CAP ||

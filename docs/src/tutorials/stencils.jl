@@ -10,12 +10,11 @@ let                                                                          # h
     grid = DGG.levelgrid(DGG.IGeo7System(), 4)                               # hide
     lookup = DGG.CellLookup(grid)                                            # hide
     role = DD.DimArray(zeros(length(lookup)), DGG.Cells(lookup))             # hide
-    centre = DGG.cellat(grid, 10.0, 50.0)                                    # hide
-    p = DGG.globalindex(grid, centre)                                        # hide
+    p = DGG.cellat(grid, 10.0, 50.0)                                         # hide
     for k in 1:3                                                             # hide
         parent(role)[DGG.ring(lookup, p, k)] .= 4 - k                        # hide
     end                                                                      # hide
-    role[DGG.Cells(DD.At(centre))] = 4                                       # hide
+    parent(role)[p] = 4                                                      # hide
     box = Extents.Extent(X = (-4.0, 24.0), Y = (41.0, 59.0))                 # hide
     sub = role[DGG.Cells(DGG.Covering(box))]                                 # hide
     shades = ["#dcf5d7", "#e5d6ec", "#c9a6db", "#8338b8", "#389826"]         # hide
@@ -46,7 +45,7 @@ fig                                                                          # h
 # `adjacency` table, so the same code can work with a different grid system.
 #
 # Every field here is a `DimArray` with one `Cells` dimension. That dimension
-# holds the lookup that connects array positions to cells and their neighbours.
+# holds the lookup that connects array indices to cells and their neighbours.
 
 import DiscreteGlobalGrids as DGG
 import DimensionalData as DD

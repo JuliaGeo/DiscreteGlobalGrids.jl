@@ -12,7 +12,7 @@
 Draw a set of DGGS cells as filled patches.
 
 `cells` is anything [`cellset`](@ref) accepts: an `AbstractGrid`, a
-`CellVector`, a `CellLookup`, a `MultiOrderCellSet`, a one-dimensional
+`CellVector`, a `CellLookup`, a `MultiLevelSet`, a one-dimensional
 `DimArray` over cells, or a system paired with a vector of cell ids.  Partial
 grids are the normal case, not a special one — the cells drawn are exactly the
 cells given.

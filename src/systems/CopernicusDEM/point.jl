@@ -31,7 +31,7 @@ exchanges nodes for indices in.
     arithmetic, or a holding of its pixels.
   - `ncols` gives a tile row's columns and `rowbase` the pixels above it, both
     the system's own tables, so a query is arithmetic and no table is built.
-  - `starts` and `tiles` are the holding's tile windows — the first position
+  - `starts` and `tiles` are the holding's tile windows — the first index
     of each tile's run of pixels and that tile's ordinal, ascending, from
     `hierarchy_chunks(grid, 0)` — so a node in a tile the holding keeps whole
     is placed by arithmetic rather than by a search of the holding's ids. Both
@@ -62,7 +62,7 @@ end
 
 function _pointstate(grid::DGG.PartialGrid{CopernicusDEMSystem{N}}) where {N}
     t = tables(DGG.system(grid))
-    windows = GridInterface.hierarchy_chunks(grid, 0)
+    windows = DGG.Hierarchy.hierarchy_chunks(grid, 0)
     tiles = Int64[Int64(r.index) for r in windows.roots]
     return PointState{N,typeof(grid)}(grid, t.ncols, t.rowbase, copy(windows.starts), tiles)
 end

@@ -8,10 +8,10 @@ import DimensionalData as DD
 import Extents
 using Random: shuffle, Xoshiro
 
-using DiscreteGlobalGrids: levelgrid, cellindex, localindex, globalindex,
+using DiscreteGlobalGrids: levelgrid, cell_id, localindex, globalindex,
     neighbors, mapneighbors, mapneighbors!, foreachneighbors, subtree,
     CellVector, CellLookup, Cells, MultiOrderCoverage, AuthalicSystem, Vertex,
-    Edge, query, cellid, cell_centroid, rawid, reindex, cellindextypes,
+    Edge, query, cell_centroid, rawid, convertid, cellidtypes,
     Cell, Index, Local, Global, Value, Centroid, cellfield, border, ncells,
     chunkplan, nchunks, Neighbors, Values, NeighborSlices
 
@@ -36,7 +36,7 @@ end
 const TILE = Extents.Extent(X=(10.0, 11.0), Y=(46.0, 47.0))
 
 rooted_pg(sys, base, depth) =
-    subtree(sys, cellindex(levelgrid(sys, base), 3), base + depth)
+    subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth)
 
 # The record the sweep is asked for: the whole center tuple and the whole
 # ring tuple, so every slot of every need is compared.
@@ -48,7 +48,7 @@ naive_center(cv, data, k) =
 
 function naive_rings(cv, data, k; connectivity = Vertex())
     nbrs = collect(neighbors(cv, cv[k]; connectivity))
-    return ([cellid(x) for x in nbrs],
+    return (nbrs,
         [localindex(cv, x) for x in nbrs],
         [globalindex(cv, x) for x in nbrs],
         [data[localindex(cv, x)] for x in nbrs],
@@ -99,15 +99,15 @@ weighted(center, rings) = Float64(rawid(center[1])) + 3.0 * center[2] +
             end
         end
 
-        # Every declared id scheme is reachable, and answers `reindex`.
-        @testset "Index(T) is reindex" begin
-            for T in cellindextypes(sys)
+        # Every declared id scheme is reachable, and answers `convertid`.
+        @testset "Index(T) is convertid" begin
+            for T in cellidtypes(sys)
                 ids, ringids = mapneighbors((c, r) -> (c[1], collect(r[1])), cv;
                     needs = (Index(T),), threaded = false)
                 @test eltype(ids) === T
-                @test ids == [reindex(T, sys, cv[k]) for k in 1:n]
+                @test ids == [convertid(T, sys, cv[k]) for k in 1:n]
                 @test all(1:n) do k
-                    ringids[k] == [reindex(T, sys, x)
+                    ringids[k] == [convertid(T, sys, x)
                                    for x in neighbors(cv, cv[k])]
                 end
             end
@@ -184,9 +184,9 @@ end
     @test_throws "`Local` is the type" Index(Local)
     @test_throws "`Global` is the type" Index(Global)
     # An id type the system does not declare is refused up front, not by
-    # `reindex` at the first cell: IGeo7 answers in `Z7Cell` alone, and an
+    # `convertid` at the first cell: IGeo7 answers in `Z7Cell` alone, and an
     # empty collection — which has no first cell — must refuse it too.
-    @test !(DGG.LevelIndex in cellindextypes(sys))
+    @test !(DGG.LevelIndex in cellidtypes(sys))
     empty = cv[1:0]
     @test length(empty) == 0
     @test_throws ArgumentError mapneighbors(record, cv;
@@ -197,7 +197,7 @@ end
         needs = (Index(DGG.LevelIndex),))
     # The scheme the system does declare sweeps that same empty collection.
     @test isempty(mapneighbors((c, r) -> 1.0, empty;
-        needs = (Index(first(cellindextypes(sys))),)))
+        needs = (Index(first(cellidtypes(sys))),)))
     # A `Value` is one vector on the cell axis, so a cube is refused at the
     # request, not at the first read.
     @test_throws ArgumentError Value(zeros(2, n))
@@ -401,7 +401,7 @@ end
     # index leaving the axis: the layout check cannot see it and the
     # collection check must. Sibling subtrees at the same level are exactly
     # that pair.
-    other = CellVector(subtree(sys, cellindex(levelgrid(sys, 1), 4), 4))
+    other = CellVector(subtree(sys, cell_id(levelgrid(sys, 1), 4), 4))
     @test length(other) == n
     @test other != cv
     @test_throws ArgumentError mapneighbors(record, cv;
@@ -503,7 +503,7 @@ end
     # is one window, the second is thousands, so the halo of a chunk of it is
     # a very different shape.
     scattered = CellVector(sys, lvl,
-        [cellindex(grid, p) for p in
+        [cell_id(grid, p) for p in
          sort(shuffle(Xoshiro(7), 1:ncells(grid))[1:3000])])
     fixtures = ("one rooted subtree" => CellVector(rooted_pg(sys, 1, 3)),
         "a scattered subset" => scattered)
@@ -536,7 +536,7 @@ end
         @test globalindex(cv, cv[1]) != 1
         data = collect(1.0:n)
         A = DD.DimArray(copy(data), (Cells(CellLookup(cv)),))
-        T = last(cellindextypes(sys))
+        T = last(cellidtypes(sys))
         needs = (Cell(), Index(Local()), Index(Global()), Index(T),
             Value(data), Centroid())
         want = mapneighbors(record, cv; needs, threaded = false)
@@ -622,7 +622,7 @@ end
     @test err isa ArgumentError
     @test occursin("1:$n", err.msg)
     # A field over other cells is refused by the same up-front check.
-    other = CellVector(subtree(sys, cellindex(levelgrid(sys, 1), 4), 4))
+    other = CellVector(subtree(sys, cell_id(levelgrid(sys, 1), 4), 4))
     @test_throws ArgumentError mapneighbors!(dest, record3, A, plan;
         needs = (Value(parent(A)), Value(cellfield(cell_centroid, other))))
 end

@@ -264,9 +264,9 @@ one-directional analogue. The wrapper must also carry
 
 **(ii) Pentagons are safe, and I verified it rather than reasoning about it.**
 The hazard at `src/interface/system.jl:156-172` is that aperture-7 children extend
-beyond the parent boundary, so `node_extent` does not nest and child caps can stand
+beyond the parent boundary, so `descendant_extent` does not nest and child caps can stand
 outside a parent's extent. This design never compares a parent's extent against a
-child's — it inherits `node_extent(sys, id)` unchanged from the existing cursor and
+child's — it inherits `descendant_extent(sys, id)` unchanged from the existing cursor and
 only *narrows the index window*. Pentagon subtrees are smaller than hexagon ones
 (2001 vs 2401 cells at L6; 12 of 492 chunks), but `descendant_range` reports the
 true size, and windowing is arithmetic on positions that does not care.

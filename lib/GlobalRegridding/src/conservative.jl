@@ -3,7 +3,7 @@
 # Candidate discovery descends the grids' trees: the whole grid's sweep tree,
 # or the grid's `subtree` over a chunk or any other index set (`_subtree`,
 # spaces.jl): its own tree restricted, or a typed chunk's own tree. Leaves
-# emit the grids' positions; the block operator maps them to its rows and
+# emit the grids' indices; the block operator maps them to its rows and
 # columns through the index maps.
 
 # Prepared destination geometry
@@ -225,7 +225,7 @@ end
 """
     BlockAreaOperator(inner, dstmap, srcmap, srcmemo, dstcells)
 
-Measure intersections with `inner` and map the grids' positions to chunk-local
+Measure intersections with `inner` and map the grids' indices to chunk-local
 block rows and columns (the engine hands the operator the two grids; their
 trees only drive the candidate search). Each assembly task receives its own
 mutable clipping cache and its own source cell memo.
@@ -447,12 +447,12 @@ destination's index set or its [`preparedestination`](@ref) result.
 
 Both routes run `ConservativeRegridding.intersection_areas` over the two grids
 with the block operator. A [`TreeLocator`](@ref) hands the engine the two
-grids' restricted trees, whose leaves emit the grids' positions, and the
+grids' restricted trees, whose leaves emit the grids' indices, and the
 engine's dual-tree search names the candidate pairs. An
 [`AnalyticLocator`](@ref) discovers the pairs itself with
 [`overlappairs`](@ref) and hands them to the engine's positional-pairs form.
 Either way the operator reads cells through `GridInterface.cell_geometry(grid,
-i)` and maps positions to block rows and columns. The two routes assemble the
+i)` and maps indices to block rows and columns. The two routes assemble the
 same matrix, entry for entry.
 """
 function _intersectionareas(m::GOCore.Manifold, ::TreeLocator, dst_space,

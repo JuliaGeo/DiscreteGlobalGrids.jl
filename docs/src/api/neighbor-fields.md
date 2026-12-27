@@ -19,7 +19,7 @@ answers in:
 | [`Cell`](@ref)`()` | its cell id | the neighbour's cell id |
 | [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(`[`Local`](@ref)`())` | its index in the collection | the neighbour's |
 | [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(`[`Global`](@ref)`())` | its [`globalindex`](@ref DiscreteGlobalGrids.globalindex) | the neighbour's |
-| [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(T)` | its id `reindex`ed to scheme `T` | the neighbour's |
+| [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(T)` | its id converted to scheme `T` by `convertid` | the neighbour's |
 | [`Value`](@ref)`(a)` | `a` at its index | `a` at the neighbour's index |
 | [`Centroid`](@ref)`()` | its centroid, on the unit sphere | the neighbour's |
 
@@ -77,7 +77,7 @@ using DiscreteGlobalGrids: Value, Centroid     # public, not exported
 using LinearAlgebra: dot, normalize
 
 sys   = IGeo7System()
-cells = CellVector(subtree(sys, cellindex(levelgrid(sys, 1), 3), 5))
+cells = CellVector(subtree(sys, cell_id(levelgrid(sys, 1), 3), 5))
 
 # A cone rising away from the first cell, so every cell drains towards it.
 sink = cell_centroid(sys, cells[1])

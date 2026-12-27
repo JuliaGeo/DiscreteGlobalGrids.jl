@@ -71,7 +71,6 @@ ChunkCube
 chunkcube
 localindices
 axisindices
-globalindices
 ```
 
 ## The sweeps built on it

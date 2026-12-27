@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Base-grid interface contracts. `Int` arguments are dense local indices;
-# `AbstractCellIndex` arguments are cell identities. Geometry uses
+# `AbstractCellID` arguments are cell identities. Geometry uses
 # `GO.UnitSphericalPoint` unless a converting wrapper states otherwise: `GO` is
 # `GeometryOps`, and this package re-exports the point type, so an implementor
 # writes `UnitSphericalPoint` with no module path.
@@ -30,27 +30,27 @@ Must be O(1) and must not change over the lifetime of the grid object.
 ncells
 
 """
-    cellindex(grid::AbstractGrid, i::Int) -> AbstractCellIndex
+    cell_id(grid::AbstractGrid, i::Int) -> AbstractCellID
 
 The canonical typed id of the cell at **local index** `i` in `grid`'s dense order.
 
 **Required** of every [`AbstractGrid`](@ref).
 
-The returned id is of type `cellindextype(system(grid))` for a grid that has a
+The returned id is of type `first(cellidtypes(system(grid)))` for a grid that has a
 system, and of the grid's own canonical id type otherwise. Together with
 [`localindex`](@ref DiscreteGlobalGrids.localindex) this is a bijection `1:ncells(grid)` ↔ the grid's cells:
 
-    localindex(grid, cellindex(grid, i)) == i   for all i in 1:ncells(grid)
+    localindex(grid, cell_id(grid, i)) == i   for all i in 1:ncells(grid)
 
 `i` outside `1:ncells(grid)` throws a `BoundsError`.
 
-See also [`cellindex(grid, i, T)`](@ref cellindex), which requests a specific
+See also [`cell_id(grid, i, T)`](@ref cell_id), which requests a specific
 index scheme.
 """
-cellindex
+cell_id
 
 """
-    cell_boundary(grid::AbstractGrid, c::AbstractCellIndex) -> AbstractVector{<:GO.UnitSphericalPoint}
+    cell_boundary(grid::AbstractGrid, c::AbstractCellID) -> AbstractVector{<:GO.UnitSphericalPoint}
 
 The exact boundary ring of cell `c`, as points on the unit sphere.
 
@@ -59,7 +59,7 @@ The exact boundary ring of cell `c`, as points on the unit sphere.
 Contract:
 
   - The ring is **implicitly closed**: the first vertex is *not* repeated at the
-    end. [`cell_polygon`](@ref) closes it.
+    end. [`cell_geometry`](@ref) closes it.
   - Vertices are in **counter-clockwise order seen from outside the sphere**
     (right-hand rule about the outward normal), so the ring bounds the cell
     rather than its complement and spherical signed area comes out positive.
@@ -74,7 +74,7 @@ lazily computed one. Callers must not mutate it.
 cell_boundary
 
 """
-    cell_corners(grid::AbstractGrid, c::AbstractCellIndex) -> AbstractVector{<:GO.UnitSphericalPoint}
+    cell_corners(grid::AbstractGrid, c::AbstractCellID) -> AbstractVector{<:GO.UnitSphericalPoint}
 
 The corner vertices of cell `c`, as points on the unit sphere: the ring
 [`cell_boundary`](@ref) returns with every densification vertex left out.
@@ -88,14 +88,14 @@ corners here. Callers must not mutate the result.
 cell_corners
 
 """
-    cell_centroid(grid::AbstractGrid, c::AbstractCellIndex) -> GO.UnitSphericalPoint
+    cell_centroid(grid::AbstractGrid, c::AbstractCellID) -> GO.UnitSphericalPoint
 
 A representative point of cell `c` on the unit sphere.
 
 **Required** of every [`AbstractGrid`](@ref).
 
 The point must lie **strictly inside** the cell, never on its boundary — it is
-what `cellat(grid, cell_centroid(grid, c)) == c` is tested against, and what
+what `cell_id(grid, cellat(grid, cell_centroid(grid, c))) == c` is tested against, and what
 labelling, plotting and nearest-cell code uses as *the* location of the cell.
 Systems that can compute a true area centroid should; systems that cannot may
 return any interior point, and should say which in their own documentation.
@@ -107,11 +107,11 @@ cell_centroid
 # ===========================================================================
 
 """
-    level(c::AbstractCellIndex) -> Int
+    level(c::AbstractCellID) -> Int
     level(grid::AbstractGrid) -> Union{Int,Nothing}
 
 The refinement level of a cell id or grid. `level(c)` is total on
-[`AbstractCellIndex`](@ref): each id encodes its level without a system or grid.
+[`AbstractCellID`](@ref): each id encodes its level without a system or grid.
 
 `level(grid)` is the level of the system grid `grid` is drawn from, or
 `nothing` for a standalone grid with no hierarchy. See [`system`](@ref).
@@ -122,7 +122,7 @@ Levels are non-negative, increase with refinement, and are compared with
 level
 
 """
-    rawid(c::AbstractCellIndex) -> Integer
+    rawid(c::AbstractCellID) -> Integer
 
 The encoded integer behind a typed cell id: the `UInt64` of an `H3Cell` or
 `Z7Cell`, the linear index of a [`LevelIndex`](@ref).
@@ -136,53 +136,56 @@ lossy on its own; prefer passing typed ids.
 function rawid end
 
 """
-    cellindex(grid::AbstractGrid, i::Int, T::Type{<:AbstractCellIndex}) -> T
+    cell_id(grid::AbstractGrid, i::Int, T::Type{<:AbstractCellID}) -> T
 
 The id of the cell at local index `i`, in the requested index scheme `T` rather
-than the system's canonical one — `cellindex(grid, i, Z7Cell)`, say, from a
+than the system's canonical one — `cell_id(grid, i, Z7Cell)`, say, from a
 grid whose canonical scheme is something else.
 
-Provided generically as `reindex(T, system(grid), cellindex(grid, i))`;
+Provided generically as `convertid(T, system(grid), cell_id(grid, i))`;
 overridable when a system can produce `T` directly. Throws if `T` is not in
-[`cellindextypes`](@ref).
+[`cellidtypes`](@ref).
 """
-cellindex(::AbstractGrid, ::Int, ::Type{<:AbstractCellIndex})
+cell_id(::AbstractGrid, ::Int, ::Type{<:AbstractCellID})
 
 """
-    reindex(T::Type{<:AbstractCellIndex}, sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) -> T
+    convertid(T::Type{<:AbstractCellID}, sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> T
 
 Convert cell id `c` to index scheme `T` within the same system: same cell, same
-level, different encoding. `reindex(typeof(c), sys, c) === c`.
+level, different encoding. `convertid(typeof(c), sys, c) === c`.
 
 Conversion is exact and total between any two schemes the system supports —
 they are alternative names for the same tessellation, not approximations of it.
 Requesting an unsupported `T` throws an `ArgumentError` naming
-[`cellindextypes(sys)`](@ref cellindextypes).
+[`cellidtypes(sys)`](@ref cellidtypes).
 """
-reindex
+convertid
 
 """
-    cellindextypes(sys::AbstractHierarchicalGridSystem) -> Tuple{Vararg{Type{<:AbstractCellIndex}}}
-    cellindextypes(grid::AbstractGrid)
+    cellidtypes(sys::AbstractHierarchicalGridSystem) -> Tuple{Vararg{Type{<:AbstractCellID}}}
+    cellidtypes(grid::AbstractGrid)
 
-The index schemes `sys` can name its cells in, canonical one first (so
-`first(cellindextypes(sys)) === cellindextype(sys)`). Every listed type is
-reachable through [`reindex`](@ref) in both directions.
+The index schemes `sys` can name its cells in, canonical one first:
+`first(cellidtypes(sys))` is the scheme its grids return from
+[`cell_id`](@ref), its ids sort in, and its neighbour containers have as
+`eltype`. Every listed type is reachable through [`convertid`](@ref) in both
+directions.
 
-Defaults to `(cellindextype(sys),)` — one canonical scheme, no conversions.
+**Required** of a system, as a constant tuple (so `first(cellidtypes(sys))`
+folds to a type at compile time): `(T,)` for one scheme with no conversions.
 
 The grid form asks the grid's system; a standalone grid
-(`system(grid) === nothing`) defaults to `(typeof(cellindex(grid, 1)),)` — the
+(`system(grid) === nothing`) defaults to `(typeof(cell_id(grid, 1)),)` — the
 one scheme it demonstrably names cells in (empty grids have no schemes to
 report).
 """
-cellindextypes
+cellidtypes
 
 """
-    localindex(collection, c::AbstractCellIndex) -> Union{Int,Nothing}
+    localindex(collection, c::AbstractCellID) -> Union{Int,Nothing}
 
 The **local index** (storage index) of cell `c` in `collection`'s own dense
-order, or `nothing` when absent. It is the inverse of [`cellindex`](@ref).
+order, or `nothing` when absent. It is the inverse of [`cell_id`](@ref).
 
 `collection` is anything that stores cells in an order of its own: a grid, a
 [`CellVector`](@ref), a [`PartialGrid`](@ref), a cell lookup. On a complete grid
@@ -190,29 +193,19 @@ the local index and the [`globalindex`](@ref DiscreteGlobalGrids.globalindex) co
 level — so generic code that means "wherever this collection put it" should ask
 for the local index and be correct in both cases.
 
-`c` may be given in any scheme in [`cellindextypes`](@ref); it is
-[`reindex`](@ref)ed to canonical first. A `c` at a different level than the
+`c` may be given in any scheme in [`cellidtypes`](@ref); it is
+[`convertid`](@ref)ed to canonical first. A `c` at a different level than the
 collection is not an error either — it is simply not held, so the answer is
 `nothing`.
 
-# Locating a point
+The local index of the cell containing a point is [`cellat`](@ref)'s answer.
 
-    localindex(collection, p::GO.UnitSphericalPoint) -> Union{Int,Nothing}
-    localindex(collection, lon::Real, lat::Real)
-
-The local index of the cell containing a point.
-
-  - `nothing` where the collection covers the point nowhere. Degrees for the
-    `(lon, lat)` method, as everywhere else.
-  - One search where the collection can answer in one: a subset resolves
-    membership while it locates, and keeps the index that produced.
-
-See also [`globalindex`](@ref DiscreteGlobalGrids.globalindex), [`cellindex`](@ref).
+See also [`globalindex`](@ref DiscreteGlobalGrids.globalindex), [`cell_id`](@ref).
 """
 localindex
 
 """
-    globalindex(collection, c::AbstractCellIndex) -> Union{Int,Nothing}
+    globalindex(collection, c::AbstractCellID) -> Union{Int,Nothing}
 
 The **global index** of cell `c`: its index in the complete grid at `c`'s level,
 independent of which subset is asking, or `nothing` when `c` is not a valid cell
@@ -221,10 +214,10 @@ of the system.
 This is the index space a subset's own storage is carved out of. Asking a
 [`CellVector`](@ref) for a global index answers for its underlying grid, so two
 different subsets of one level agree on it where their [`localindex`](@ref DiscreteGlobalGrids.localindex)
-values do not. It is the numeric counterpart of [`cellid`](@ref): the way to
-carry a cell between collections without carrying a stale offset.
+values do not. It is the way to carry a cell between collections as a number
+without carrying a stale offset.
 
-See also [`localindex`](@ref DiscreteGlobalGrids.localindex), [`cellindex`](@ref).
+See also [`localindex`](@ref DiscreteGlobalGrids.localindex), [`cell_id`](@ref).
 """
 globalindex
 
@@ -235,8 +228,8 @@ globalindex
 # reads its global index off that — `PartialGrid` overrides this, because its
 # storage is carved out of a larger level. A system only ever names the complete
 # level, so it implements `globalindex` and its local index is the same number.
-globalindex(grid::AbstractGrid, c::AbstractCellIndex) = localindex(grid, c)
-localindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) =
+globalindex(grid::AbstractGrid, c::AbstractCellID) = localindex(grid, c)
+localindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
     globalindex(sys, c)
 
 # ===========================================================================
@@ -244,11 +237,13 @@ localindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) =
 # ===========================================================================
 
 """
-    cell_polygon(grid::AbstractGrid, c::AbstractCellIndex) -> GI.Polygon
+    cell_geometry(grid::AbstractGrid, c::AbstractCellID) -> GI.Polygon
+    cell_geometry(grid::AbstractGrid, i::Integer) -> GI.Polygon
 
-Cell `c` as a GeoInterface polygon on the unit sphere: the form the
-[`query`](@ref) predicates, [`getcell`](@ref), regridding, and GeometryOps
+Cell `c` (or the cell at index `i`) as a GeoInterface polygon on the unit
+sphere: the form the [`query`](@ref) predicates, regridding, and GeometryOps
 operations under the `GO.Spherical()` manifold all read a cell through.
+GridInterface's function, with this package's methods.
 
 Contract:
 
@@ -260,35 +255,38 @@ Contract:
     spherical area of the polygon is positive.
 
 [`cell_boundary`](@ref) returns the same vertices as an implicitly closed
-`AbstractVector`; `cell_polygon` closes that ring and wraps it. Systems provide
+`AbstractVector`; `cell_geometry` closes that ring and wraps it. Systems provide
 `cell_boundary`; the generic method here builds the polygon from it.
 
 Accepted inputs:
 
-  - A grid and a typed cell index: a [`levelgrid`](@ref), a
+  - A grid and a typed cell id: a [`levelgrid`](@ref), a
     [`PartialGrid`](@ref), or a standalone [`AbstractGrid`](@ref).
-  - A [`MultiOrderCellSet`](@ref) and a cell index at any of its levels.
+  - A [`MultiLevelSet`](@ref) and a cell id at any of its levels.
   - A `SubsetIndexedCell` handle from a [`mapneighbors`](@ref) sweep in the
     cell slot, answering for its cell.
-  - A local `Int` index, through [`getcell`](@ref)`(grid, i)`.
+  - An index `i` in `1:ncells(grid)`, answering for `cell_id(grid, i)`.
 
 A grid is required in the first slot; a grid *system* answers through
 `levelgrid(sys, level(c))`.
 
 Longitude/latitude vertices in degrees come from a coordinate transform:
 
-    GO.transform(GO.GeographicFromUnitSphere(), cell_polygon(grid, c))
+    GO.transform(GO.GeographicFromUnitSphere(), cell_geometry(grid, c))
+
+Every cell of a grid, in index order: `(cell_geometry(grid, i) for i in
+1:ncells(grid))`.
 """
-function cell_polygon end
+cell_geometry
 
 """
-    cell_area(grid::AbstractGrid, c::AbstractCellIndex) -> Float64
+    cell_area(grid::AbstractGrid, c::AbstractCellID) -> Float64
 
 The true spherical area of cell `c`, in steradians. Multiply by `R^2` for area
 on a sphere of radius `R`; using [`authalic_sphere`](@ref) gives ellipsoidal
 area for an equal-area DGGS.
 
-The generic fallback computes the spherical area of [`cell_polygon`](@ref).
+The generic fallback computes the spherical area of [`cell_geometry`](@ref).
 Systems must override when the published boundary only approximates the true
 cell, as for a densified curved boundary, and document the returned quantity.
 The result is never a planar area.
@@ -296,42 +294,33 @@ The result is never a planar area.
 cell_area
 
 """
-    cell_extent(grid::AbstractGrid, c::AbstractCellIndex) -> Extents.Extent{(:X, :Y)}
+    cell_extent(grid::AbstractGrid, c::AbstractCellID) -> SphericalCap
+    cell_extent(grid::AbstractGrid, i::Integer) -> SphericalCap
 
-The longitude/latitude bounding box of cell `c`, in **degrees**: the
-GeoInterface extent of the cell, for interoperating with extent-based
-machinery that does not know about spheres.
+GridInterface's extent of one cell: a `SphericalCap` holding cell `c`'s own
+geometry (or the cell at index `i`), without subtree headroom. Systems with a
+closed form (HEALPix, IGeo7) override it; the generic method is the tight cap
+of the boundary points.
 
-This is a lon/lat rectangle, and it is conservative where a rectangle cannot be
-exact: a cell containing a pole, or crossing the antimeridian, gets an `X` span
-of `(-180, 180)`. It is therefore **not** the quantity tree pruning uses —
-that is [`node_extent`](@ref), a `SphericalCap`, which has no such degeneracies.
-Reach for `cell_extent` at an interoperability boundary, not in an algorithm.
+It bounds `c`'s own geometry and nothing else. Unlike
+[`descendant_extent`](@ref) it does not cover descendants that overhang the
+cell, and it is not itself bounded by an ancestor's `descendant_extent` — the
+covering law is a statement about descendant geometry, not about descendant
+caps — so comparing this cap against an ancestor's extent tests nothing.
 """
-function cell_extent end
-
-"""
-    getcell(grid::AbstractGrid, i::Int) -> GI.Polygon
-
-The cell at **local index** `i` as a unit-sphere polygon. This package's own
-verb (GridInterface spells it `cell_geometry`), implemented as
-
-    cell_polygon(grid, cellindex(grid, i))
-
-`getcell` takes a local index; [`cell_polygon`](@ref) takes an id.
-"""
-function getcell end
+cell_extent
 
 # ===========================================================================
 # Location
 # ===========================================================================
 
 """
-    cellat(grid::AbstractGrid, p::GO.UnitSphericalPoint) -> Union{AbstractCellIndex,Nothing}
+    cellat(grid::AbstractGrid, p::GO.UnitSphericalPoint) -> Union{Int,Nothing}
     cellat(grid::AbstractGrid, lon::Real, lat::Real)
 
-The cell of `grid` containing point `p`, or `nothing` if the point is outside
-the grid's coverage.
+The **index** of the cell of `grid` containing point `p`, or `nothing` if the
+point is outside the grid's coverage. GridInterface's function, with this
+package's methods; the id is `cell_id(grid, cellat(grid, p))`.
 
 The unit-sphere method is the primitive; the `(lon, lat)` method is a
 converting wrapper and takes **degrees**.
@@ -345,17 +334,21 @@ bit-identical ties; each system documents its rule. A tie must never select a
 nonincident cell or return `nothing` inside coverage.
 
 The generic implementation descends [`treeify(grid)`](@ref treeify) to a
-candidate set and then tests point-in-cell; systems with a closed-form inverse
-projection override it and should say what their tie rule is.
+candidate set and then tests point-in-cell; level grids with a closed-form
+inverse projection override it (and declare
+[`location_is_analytic`](@ref)) and should say what their tie rule is.
+
+A [`CellVector`](@ref) answers the same question with its own local index, and
+`nothing` for a point whose cell it does not hold.
 """
-function cellat end
+cellat
 
 # ===========================================================================
 # Topology
 # ===========================================================================
 
 """
-    neighbors(grid::AbstractGrid, c::AbstractCellIndex, k::Integer = 1; connectivity::Connectivity = Vertex())
+    neighbors(grid::AbstractGrid, c::AbstractCellID, k::Integer = 1; connectivity::Connectivity = Vertex())
     neighbors(grid::AbstractGrid, p::Int, k::Integer = 1; connectivity::Connectivity = Vertex()) -> AbstractVector{Int}
 
 All cells of `grid` within `k` adjacency steps of `c`, excluding `c`.
@@ -417,7 +410,7 @@ documented.
 
 # Container
 
-Any ordered, indexable collection with the grid's cell-index `eltype`.
+Any ordered, indexable collection with the grid's cell-id `eltype`.
 Index forms preserve the id form's container family while replacing its
 element type with `Int`; in particular, a fixed-capacity one-ring remains a
 fixed-capacity one-ring after conversion to indices.
@@ -452,7 +445,7 @@ the cells at *exactly* distance `k`.
 # Indices
 
 Given a local index, both verbs answer with **in-set local indices in the rotational
-order above**: `neighbors(grid, p, k)` is `neighbors(grid, cellindex(grid, p),
+order above**: `neighbors(grid, p, k)` is `neighbors(grid, cell_id(grid, p),
 k)` mapped through [`localindex`](@ref DiscreteGlobalGrids.localindex), element for element, with non-members
 dropped. [`adjacency`](@ref) is this form for a whole region at once.
 
@@ -464,7 +457,7 @@ same order the id forms do.
 neighbors
 
 """
-    ring(grid::AbstractGrid, c::AbstractCellIndex, k::Integer; connectivity::Connectivity = Vertex())
+    ring(grid::AbstractGrid, c::AbstractCellID, k::Integer; connectivity::Connectivity = Vertex())
     ring(grid::AbstractGrid, p::Int, k::Integer; connectivity::Connectivity = Vertex()) -> AbstractVector{Int}
 
 The cells at adjacency distance exactly `k` from `c`. `ring(grid, c, 0)` is
@@ -529,7 +522,7 @@ declaration: the shell walk pins the starting cell of each outer ring
 separately, and nothing here promises a relationship between the start of one
 cell's ring and the start of its neighbour's.
 
-The return may be any ordered, indexable collection with the grid's cell-index
+The return may be any ordered, indexable collection with the grid's cell-id
 `eltype`; a fixed-capacity `SmallVector` sized by [`maxneighbors`](@ref) is
 what keeps the one-ring sweeps allocation-free.
 """
@@ -560,7 +553,7 @@ estimate where one exists.
 
 The walk is serial; [`adjacency`](@ref) is the verb that threads.
 
-A [`MultiOrderCellSet`](@ref) has no `halo`: its members may sit at different
+A [`MultiLevelSet`](@ref) has no `halo`: its members may sit at different
 levels, so there is no single level to answer at. Use
 [`member_neighbors`](@ref).
 
@@ -672,7 +665,7 @@ GeometryOps' `True()`/`False()`; the result is identical either way.
 function adjacency end
 
 """
-    neighborcount(grid::AbstractGrid, c::AbstractCellIndex; connectivity::Connectivity = Vertex()) -> Int
+    neighborcount(grid::AbstractGrid, c::AbstractCellID; connectivity::Connectivity = Vertex()) -> Int
 
 Return `length(neighbors(grid, c))`. Systems may compute structural degrees
 without constructing the ring. Subsets count only neighbours within the subset,
@@ -707,7 +700,7 @@ The result implements `GeometryOps.SpatialTreeInterface`. **Node extents are
 `GO.UnitSpherical.SphericalCap`s** at every level of every tree here, which is
 the whole predicate vocabulary tree descent needs.
 
-A hierarchical grid uses its [`node_extent`](@ref) hierarchy; other grids use a
+A hierarchical grid uses its [`descendant_extent`](@ref) hierarchy; other grids use a
 fallback tree over index space.
 
 The one-argument form picks the manifold with `best_manifold(grid)`.
@@ -773,8 +766,8 @@ function raster_cap end
 # ===========================================================================
 
 """
-    query(grid::AbstractGrid, pred) -> Vector{<:AbstractCellIndex}
-    query(sys::AbstractHierarchicalGridSystem, pred; level::Integer) -> Vector{<:AbstractCellIndex}
+    query(grid::AbstractGrid, pred) -> Vector{<:AbstractCellID}
+    query(sys::AbstractHierarchicalGridSystem, pred; level::Integer) -> Vector{<:AbstractCellID}
 
 Every cell satisfying the spatial predicate `pred`, as a **sorted** `Vector` of
 typed cell ids.
@@ -783,7 +776,9 @@ typed cell ids.
 
 Predicates are the re-exported DE9IM.jl wrappers (`Intersects(target)`,
 `Covers(target)`, `Touches(target)`, ...) and the centroid rule
-[`CentroidCovered`](@ref)`(target)`, given spherical semantics by this package.
+GridInterface's [`CentroidIn`](@ref)`(target)`, given spherical semantics by
+this package (on a grid, `query(grid, CentroidIn(target))` is GridInterface's
+and answers indices).
 
 The target is a GeoInterface geometry, an `Extents.Extent`, or a
 `GO.UnitSpherical.SphericalCap`; `Base.parent(pred)` returns it. Lon/lat

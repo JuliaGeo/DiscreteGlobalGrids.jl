@@ -182,7 +182,7 @@ function subzone_capacity(sys::AbstractHierarchicalGridSystem, ancestor_level::I
     agrid = levelgrid(sys, ancestor_level)
     cap = 0
     for i in 1:Int(ncells(agrid))
-        cap = max(cap, length(descendant_range(sys, cellindex(agrid, i), level)))
+        cap = max(cap, length(descendant_range(sys, cell_id(agrid, i), level)))
     end
     return cap
 end
@@ -212,13 +212,13 @@ end
 # ===========================================================================
 
 """
-    columncell(layout, i) -> AbstractCellIndex
+    columncell(layout, i) -> AbstractCellID
 
 The level-`ancestor_level` cell column `i` holds the subtree of.
 """
 function columncell(l::SubzoneLayout, i::Integer)
     1 <= i <= l.ncolumns || throw(BoundsError(l, Int(i)))
-    return cellindex(l.ancestorgrid, Int(i))
+    return cell_id(l.ancestorgrid, Int(i))
 end
 
 """
@@ -227,7 +227,7 @@ end
 The column an ancestor cell occupies: its index in the complete
 level-`ancestor_level` grid. Throws for a cell of another level.
 """
-function columnindex(l::SubzoneLayout, a::AbstractCellIndex)
+function columnindex(l::SubzoneLayout, a::AbstractCellID)
     level(a) == l.ancestor_level || throw(ArgumentError(
         "$a is a level-$(level(a)) cell; the columns of this store are the " *
         "level-$(l.ancestor_level) cells."))
@@ -264,7 +264,7 @@ one-based index in the ancestor's subtree in ascending id order.
 O(level) digit arithmetic on the id, so a whole store is addressed without any
 level-`level` id vector ever existing.
 """
-function subzoneindex(l::SubzoneLayout, c::AbstractCellIndex)
+function subzoneindex(l::SubzoneLayout, c::AbstractCellID)
     level(c) == l.level || throw(ArgumentError(
         "$c is a level-$(level(c)) cell; this store holds level $(l.level)."))
     p = globalindex(l.grid, c)
@@ -280,7 +280,7 @@ end
 from a cell id — what a run of the cell axis is walked with.
 """
 function columnrow(l::SubzoneLayout, p::Integer)
-    c = cellindex(l.grid, Int(p))
+    c = cell_id(l.grid, Int(p))
     a = ancestor(l.system, c, l.ancestor_level)
     i = globalindex(l.ancestorgrid, a)
     i === nothing && throw(ArgumentError(
@@ -360,7 +360,7 @@ function _index_intervals(l::SubzoneLayout, cells::AbstractVector)
     ivs = Tuple{Int,Int}[]
     previous = 0
     for c in cells
-        p = _cellindex_checked(l, c)
+        p = _cell_id_checked(l, c)
         p > previous || throw(ArgumentError(
             "the cell axis must be strictly ascending; index $p follows $previous."))
         if !isempty(ivs) && p == previous + 1
@@ -373,7 +373,7 @@ function _index_intervals(l::SubzoneLayout, cells::AbstractVector)
     return ivs
 end
 
-function _cellindex_checked(l::SubzoneLayout, c::AbstractCellIndex)
+function _cell_id_checked(l::SubzoneLayout, c::AbstractCellID)
     level(c) == l.level || throw(ArgumentError(
         "the cell axis holds a level-$(level(c)) cell and the store holds level $(l.level)."))
     p = globalindex(l.grid, c)
@@ -381,8 +381,8 @@ function _cellindex_checked(l::SubzoneLayout, c::AbstractCellIndex)
     return p
 end
 
-_cellindex_checked(l::SubzoneLayout, x::Integer) =
-    _cellindex_checked(l, idcell(l.grid, x))
+_cell_id_checked(l::SubzoneLayout, x::Integer) =
+    _cell_id_checked(l, idcell(l.grid, x))
 
 function _subzone_runs(l::SubzoneLayout, intervals, complete::Bool)
     runs = SubzoneRun[]
@@ -477,7 +477,7 @@ function subzone_columns(l::SubzoneLayout, ancestors)
     return out
 end
 
-_column(l::SubzoneLayout, a::AbstractCellIndex) = columnindex(l, a)
+_column(l::SubzoneLayout, a::AbstractCellID) = columnindex(l, a)
 
 function _column(l::SubzoneLayout, i::Integer)
     1 <= i <= l.ncolumns || throw(ArgumentError(

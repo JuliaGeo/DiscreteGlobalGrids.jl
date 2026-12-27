@@ -15,9 +15,9 @@ A synthetic root above [`rootcells`](@ref) covers the sphere. A rooted
 `bucket_size` stops descent when a node has at most that many stored cells;
 `nothing` uses the grid default.
 
-Node extents are marked expensive. They are system [`node_extent`](@ref) caps,
+Node extents are marked expensive. They are system [`descendant_extent`](@ref) caps,
 except at the leaf level, where a node is one cell and reports its own
-[`cell_cap`](@ref), which covers nothing below it.
+[`cell_extent`](@ref), which covers nothing below it.
 
 !!! note "What a system has to get right for this to work"
     A non-`PartialGrid` grid with a system must be its complete level grid in
@@ -101,7 +101,7 @@ _stored_index(cursor::WindowCursor, i::Int) = cursor.first_index + i - 1
 _stored_index(cursor::SelectionCursor, i::Int) = cursor.selection[i]
 
 _stored_id(cursor::HierarchicalGridCursor, i::Int) =
-    cellindex(cursor.grid, _stored_index(cursor, i))
+    cell_id(cursor.grid, _stored_index(cursor, i))
 
 """
     node_indices(cursor) -> AbstractVector{Int}
@@ -113,7 +113,7 @@ node_indices(cursor::WindowCursor) = cursor.first_index:cursor.last_index
 node_indices(cursor::SelectionCursor) = cursor.selection
 
 """
-    node_cell(cursor) -> Union{AbstractCellIndex,Nothing}
+    node_cell(cursor) -> Union{AbstractCellID,Nothing}
 
 The cell this node stands for, or `nothing` at the synthetic whole-sphere root.
 """
@@ -125,7 +125,7 @@ node_cell(cursor::HierarchicalGridCursor) = _issynthetic(cursor) ? nothing : cur
 
 # Treat bucketed and maximum-level nodes uniformly as leaves.
 function _child_ids(cursor::HierarchicalGridCursor)
-    STI.isleaf(cursor) && return cellindextype(cursor.system)[]
+    STI.isleaf(cursor) && return first(cellidtypes(cursor.system))[]
     _issynthetic(cursor) && return rootcells(cursor.system)
     return children(cursor.system, cursor.id)
 end
@@ -165,8 +165,8 @@ end
 end
 
 @inline function _partial_child_window(ids, complete, range, first_index::Int, last_index::Int)
-    lo_id = cellindex(complete, first(range))
-    hi_id = cellindex(complete, last(range))
+    lo_id = cell_id(complete, first(range))
+    hi_id = cell_id(complete, last(range))
     lo = searchsortedfirst(ids, lo_id, first_index, last_index, Base.Order.Forward)
     hi = searchsortedlast(ids, hi_id, first_index, last_index, Base.Order.Forward)
     return (lo, hi)
@@ -191,7 +191,7 @@ function _selection_children(cursor::SelectionCursor)
     child_ids = collect(_child_ids(cursor))
     buckets = [Int[] for _ in eachindex(child_ids)]
     for index in cursor.selection
-        c = cellindex(cursor.grid, index)
+        c = cell_id(cursor.grid, index)
         anc = child_level == cursor.leaf_level ? c : ancestor(cursor.system, c, child_level)
         slot = searchsortedfirst(child_ids, anc)
         (slot <= length(child_ids) && child_ids[slot] == anc) || continue
@@ -261,20 +261,20 @@ end
     STI.node_extent(cursor::HierarchicalGridCursor) -> SphericalCap
 
 The cap this node is pruned by. A node at or below the leaf level is one cell
-and bounds that cell's own geometry (`cell_cap`); every other node bounds the
-system's whole subtree (`node_extent(system, id)`, the covering law). Only the
+and bounds that cell's own geometry (`cell_extent`); every other node bounds the
+system's whole subtree (`descendant_extent(system, id)`, the covering law). Only the
 latter reaches past the cursor's leaf level, so code that needs a bound over
 what lies *below* a leaf — a chunk index, where aperture-7 children overhang
-their parent — must call `node_extent(system, id)` itself rather than reuse
+their parent — must call `descendant_extent(system, id)` itself rather than reuse
 the cursor's cap.
 """
 function STI.node_extent(cursor::HierarchicalGridCursor)
     _issynthetic(cursor) && return full_sphere_cap()
-    # A node at the leaf level is one cell, so its own `cell_cap` is sound: a
+    # A node at the leaf level is one cell, so its own `cell_extent` is sound: a
     # boundary-derived cap is tighter than the subtree cap, and an analytical
     # one may coincide with it (HEALPix).
-    cursor.level >= cursor.leaf_level && return cell_cap(cursor.grid, cursor.id)
-    return node_extent(cursor.system, cursor.id)
+    cursor.level >= cursor.leaf_level && return cell_extent(cursor.grid, cursor.id)
+    return descendant_extent(cursor.system, cursor.id)
 end
 
 """
@@ -285,10 +285,10 @@ search reads a leaf's entries once per opposing cell, so deriving them lazily
 would recompute every cap that many times (measured 2.6x slower on HEALPix and
 IGeo7, 22x on H3).
 
-Each cap is `cell_cap` of that one leaf cell: a bound over that cell's own
+Each cap is `cell_extent` of that one leaf cell: a bound over that cell's own
 geometry, with no subtree headroom and no coverage of anything below the leaf
 level. A consumer that needs the subtree bound must call
-`node_extent(system, id)`, whose covering law runs to `maxlevel`.
+`descendant_extent(system, id)`, whose covering law runs to `maxlevel`.
 """
 function STI.child_indices_extents(cursor::HierarchicalGridCursor)
     STI.isleaf(cursor) ||
@@ -297,7 +297,7 @@ function STI.child_indices_extents(cursor::HierarchicalGridCursor)
     entries = Vector{Tuple{Int,Cap}}(undef, count)
     for i in 1:count
         index = _stored_index(cursor, i)
-        entries[i] = (index, cell_cap(cursor.grid, cellindex(cursor.grid, index)))
+        entries[i] = (index, cell_extent(cursor.grid, cell_id(cursor.grid, index)))
     end
     return entries
 end
@@ -308,25 +308,13 @@ end
 
 GOCore.best_manifold(cursor::HierarchicalGridCursor) = GOCore.best_manifold(cursor.grid)
 
-# `i` is a GRID index, at every node — the same index space
-# `child_indices_extents` yields, so that the index pairs a dual tree walk
-# collects are valid arguments here. (At the root, where every consumer calls
-# it, the node-local and grid index spaces coincide anyway.)
-function getcell(cursor::HierarchicalGridCursor, i::Int)
-    1 <= i <= ncells(cursor.grid) || throw(BoundsError(cursor.grid, i))
-    return cell_polygon(cursor.grid, cellindex(cursor.grid, i))
-end
-
-getcell(cursor::HierarchicalGridCursor) =
-    (getcell(cursor, i) for i in node_indices(cursor))
-
-# The node's own work estimate is the cells it stores, and the positions its
+# The node's own work estimate is the cells it stores, and the indices its
 # leaves emit are its window (a range) or its selection (a vector): both lazy,
 # neither copied.
 split_weight(cursor::HierarchicalGridCursor) = _stored_count(cursor)
 subtree_indices(cursor::HierarchicalGridCursor) = node_indices(cursor)
 # A window's span is the window; a selection stays ascending (children are
 # bucketed in the parent's order), so its span is its ends.
-GridInterface.position_span(cursor::WindowCursor) = cursor.first_index:cursor.last_index
-GridInterface.position_span(cursor::SelectionCursor) =
+GridInterface.index_span(cursor::WindowCursor) = cursor.first_index:cursor.last_index
+GridInterface.index_span(cursor::SelectionCursor) =
     isempty(cursor.selection) ? (1:0) : (first(cursor.selection):last(cursor.selection))

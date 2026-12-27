@@ -337,23 +337,6 @@ the same cells the whole-axis sweep would have.
 """
 axisindices(cc::ChunkCube) = cc.axisindices
 
-# `globalindices` is the old name of `ownedindices` and forwards to it, so a
-# call of the old name answers the same with a deprecation warning. It was
-# never the complete level's numbering that `globalindex` answers — the word
-# meant "the whole axis", which is now said as the axis.
-
-"""
-    globalindices(mc::MapChunk) -> UnitRange{Int}
-    globalindices(cc::ChunkCube) -> UnitRange{Int}
-
-Deprecated. Use [`ownedindices`](@ref), which this forwards to, so existing
-calls keep their old behaviour exactly.
-"""
-function globalindices end
-
-@deprecate globalindices(mc::MapChunk) ownedindices(mc) false
-@deprecate globalindices(cc::ChunkCube) ownedindices(cc) false
-
 """
     chunkhalo(cc::ChunkCube) -> Vector{Int}
 
@@ -709,7 +692,7 @@ rings; a narrower plan raises `ArgumentError`. A wider halo is allowed.
 `dest` must support range writes along the cell dimension and hold the result
 shape. It can be an array, a dimensional cube, or writable stored data.
 
-`Index(Local())` names positions on the original cube's cell axis, not positions
+`Index(Local())` names indices on the original cube's cell axis, not indices
 inside a temporary chunk. Results match the whole-axis sweep.
 `threaded` controls work within each chunk.
 

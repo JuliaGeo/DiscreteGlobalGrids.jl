@@ -61,7 +61,7 @@ DGG.maxneighbors(::ISEA4RSystem, ::DGG.Edge) = 4
 DGG.winding(::ISEA4RSystem, ::DGG.Connectivity) = DGG.CustomOrder()
 
 # Row-major codecs remain internal; only the canonical Morton index is exposed.
-DGG.cellindextypes(::ISEA4RSystem) = (DGG.LevelIndex,)
+DGG.cellidtypes(::ISEA4RSystem) = (DGG.LevelIndex,)
 
 # ===========================================================================
 # Geometry
@@ -140,7 +140,7 @@ function DGG.cell_centroid(sys::ISEA4RSystem, c::DGG.LevelIndex)
 end
 
 # ===========================================================================
-# node_extent — the subtree cap
+# descendant_extent — the subtree cap
 # ===========================================================================
 
 # How many chart samples per edge the subtree cap is built from. See
@@ -160,7 +160,7 @@ _subtree_cap(ix::Integer, iy::Integer, diamond::Integer, nside::Integer) =
         ix, iy, diamond, nside, CAP_EDGE_SEGMENTS)
 
 """
-    node_extent(ISEA4RSystem(), c) -> SphericalCap
+    descendant_extent(ISEA4RSystem(), c) -> SphericalCap
 
 Return the uninflated subtree cap. Exact chart nesting makes the cell rectangle
 a bound for every descendant's geometry; [`_subtree_cap`](@ref) supplies a
@@ -169,7 +169,7 @@ recentred and may reach outside its parent's extent without violating the
 covering law. All returned caps are geodesically convex: the widest in the
 system is a level-0 diamond's, 62.3°, against the 90° bound.
 """
-function DGG.node_extent(::ISEA4RSystem, c::DGG.LevelIndex)
+function DGG.descendant_extent(::ISEA4RSystem, c::DGG.LevelIndex)
     l = DGG.level(c)
     nside = DGG.nside(l)
     ix, iy, d = morton_to_xyd(c.index, nside)
@@ -181,14 +181,14 @@ end
 # ===========================================================================
 
 """
-    cellat(grid, p::UnitSphericalPoint) -> LevelIndex
+    cellat(grid, p::UnitSphericalPoint) -> Int
 
-Return the cell containing `p` via the analytic chart inverse. Complete grids
+Return the index of the cell containing `p` via the analytic chart inverse. Complete grids
 never return `nothing`. Boundary ties use Snyder's face choice and the
 higher-side lattice cell, deterministically per floating-point platform.
 """
 DGG.cellat(g::ISEA4RLevelGrid, p::GO.UnitSphericalPoint) =
-    DGG.LevelIndex(g.level, point_to_morton(p, DGG.nside(g.level)))
+    DGG.localindex(g, DGG.LevelIndex(g.level, point_to_morton(p, DGG.nside(g.level))))
 
 # ===========================================================================
 # Topology

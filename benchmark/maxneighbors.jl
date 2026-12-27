@@ -26,7 +26,7 @@ const F = DGG.Engine
 include(joinpath(@__DIR__, "toys.jl"))
 
 subset(sys, lvl, n) = DGG.PartialGrid(sys, lvl,
-    [DGG.cellindex(DGG.levelgrid(sys, lvl), i) for i in 1:n])
+    [DGG.cell_id(DGG.levelgrid(sys, lvl), i) for i in 1:n])
 
 const RESULTS = Any[]
 
@@ -207,7 +207,7 @@ end
 println("\n=== Part 5: carried walk vs azimuth sort (IGeo7 L8) ===")
 let sys = DGG.IGeo7System(), g = DGG.levelgrid(sys, 8), conn = DGG.Vertex(),
         FB = DGG.Fallbacks
-    cells = [DGG.cellindex(g, i) for i in (3_000_000, 17, 250_000, 41_237_881)]
+    cells = [DGG.cell_id(g, i) for i in (3_000_000, 17, 250_000, 41_237_881)]
     # Consume the shell into a scalar: returning a container to an untyped
     # caller boxes it, which would price the measurement rather than the walk.
     drain(v) = (s = UInt(0); for x in v; s ⊻= hash(x); end; s)
@@ -257,7 +257,7 @@ end
 # and `ring(g, c, Val(2))` infers `SmallVector{12,Z7Cell}` where
 # `ring(g, c, 2)` infers `Vector{Z7Cell}` — same cells, different container.
 println("\n=== Part 6: Val(k) vs k (IGeo7 L8) ===")
-let g = DGG.levelgrid(DGG.IGeo7System(), 8), c = DGG.cellindex(g, 3_000_000)
+let g = DGG.levelgrid(DGG.IGeo7System(), 8), c = DGG.cell_id(g, 3_000_000)
     drain(v) = (s = UInt(0); for x in v; s ⊻= hash(x); end; s)
     iring1(g, c) = drain(DGG.ring(g, c, 1));        vring1(g, c) = drain(DGG.ring(g, c, Val(1)))
     iring2(g, c) = drain(DGG.ring(g, c, 2));        vring2(g, c) = drain(DGG.ring(g, c, Val(2)))

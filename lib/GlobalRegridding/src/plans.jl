@@ -895,7 +895,7 @@ buildblock(plan::ChunkedPlan, dinds, sinds, destination) =
 buildblock(plan::ChunkedPlan, dstchunk::Integer, srcchunk::Integer) =
     buildblock(plan, _dstindices(plan, dstchunk), _srcindices(plan, srcchunk))
 
-# A chunk's positions, off the plan's resolved lists.
+# A chunk's indices, off the plan's resolved lists.
 _dstindices(plan::ChunkedPlan, chunk::Integer) =
     _ownedindices(plan.dst_space, Int(chunk), plan.held.dst_chunks)
 _srcindices(plan::ChunkedPlan, chunk::Integer) =
@@ -1044,7 +1044,7 @@ ChunkAccumulator(chunk::Int, inds) =
     col = localindex(a.map, src_index)
     col == 0 && throw(ArgumentError(
         "`chunkat` places source cell $src_index in chunk $(a.chunk), whose " *
-        "positions do not list it; chunks must partition 1:ncells(grid)"))
+        "indices do not list it; chunks must partition 1:ncells(grid)"))
     push!(a.rows, dst_local)
     push!(a.cols, col)
     push!(a.vals, w)

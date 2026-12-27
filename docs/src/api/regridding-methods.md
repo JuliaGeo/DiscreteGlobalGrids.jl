@@ -208,7 +208,7 @@ destination point. A source grid supplies it in one of three ways:
         concurrently during a sweep and must not be written.
       - `GlobalRegridding.dualcellat(sampler, p)` returns a
         `GlobalRegridding.DualCell(indices, nodes, kind)`: the source grid's
-        positions of the sites in cyclic order, their coordinates in one plane,
+        indices of the sites in cyclic order, their coordinates in one plane,
         and a `GlobalRegridding.BasisKind` — `Bilinear` for isoparametric Q1 on
         a quadrilateral, `MeanValue` for a convex polygon, which on a triangle
         is that triangle's barycentric coordinates. Return a cell with no nodes

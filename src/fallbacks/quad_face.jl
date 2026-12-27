@@ -70,7 +70,7 @@ end
 # Identity and hierarchy
 # ===========================================================================
 
-cellindextype(::AbstractQuadFaceGridSystem) = LevelIndex
+cellidtypes(::AbstractQuadFaceGridSystem) = (LevelIndex,)
 has_sorted_subtrees(::AbstractQuadFaceGridSystem) = true
 
 # Four children on the parent's own lattice block: they tile it, and
@@ -79,7 +79,7 @@ has_congruent_refinement(::AbstractQuadFaceGridSystem) = true
 
 # The family contract obliges every subtype to supply `cellat` on its own
 # level grid, so the declaration belongs to the family rather than to each.
-has_direct_location(::AbstractQuadFaceGridSystem) = true
+GridInterface.location_is_analytic(::HierarchicalLevelGrid{<:AbstractQuadFaceGridSystem}) = true
 
 """
     rootcells(sys::AbstractQuadFaceGridSystem)
@@ -108,12 +108,12 @@ end
 
 The four children `4*index .+ (0:3)`, ascending at the next level. Refinement is
 a uniform quadtree, so every cell has exactly four. Throws an `ArgumentError` at
-`maxlevel`.
+the last level, `last(levels(sys))`.
 """
 function children(sys::AbstractQuadFaceGridSystem, c::LevelIndex)
     l = level(c)
-    l < maxlevel(sys) || throw(ArgumentError(
-        "$(systemname(sys)) cell $c is at maxlevel $(maxlevel(sys)) and has no children"))
+    l < last(levels(sys)) || throw(ArgumentError(
+        "$(systemname(sys)) cell $c is at maxlevel $(last(levels(sys))) and has no children"))
     base = c.index << 2
     # fixed capacity: no allocation per node of a tree descent
     return SmallCollections.SmallVector{4,LevelIndex}((LevelIndex(l + 1, base), LevelIndex(l + 1, base + 1),
@@ -157,8 +157,8 @@ function descendant_range(sys::AbstractQuadFaceGridSystem, c::LevelIndex, l::Int
     lc = level(c)
     target >= lc || throw(ArgumentError(
         "descendant level $target is above the cell's own level $lc"))
-    target <= maxlevel(sys) || throw(ArgumentError(
-        "descendant level $target is past maxlevel $(maxlevel(sys))"))
+    target <= last(levels(sys)) || throw(ArgumentError(
+        "descendant level $target is past maxlevel $(last(levels(sys)))"))
     shift = 2 * (target - lc)
     lo = c.index << shift
     hi = ((c.index + 1) << shift) - 1
@@ -186,7 +186,7 @@ ncells(sys::AbstractQuadFaceGridSystem, l::Integer) =
     Int(nbasefaces(sys) * (Int64(1) << (2 * Int(l))))
 
 # The grid bounds-checks `i`, so this is the bijection and nothing else.
-cellindex(::AbstractQuadFaceGridSystem, l::Integer, i::Int) = LevelIndex(l, i - 1)
+cell_id(::AbstractQuadFaceGridSystem, l::Integer, i::Int) = LevelIndex(l, i - 1)
 
 """
     globalindex(sys::AbstractQuadFaceGridSystem, c) -> Union{Int,Nothing}

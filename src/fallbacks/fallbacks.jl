@@ -8,7 +8,7 @@
 #
 #   * `levelgrid(sys, l)` is complete and ordered by ascending canonical id.
 #     Its default is a `HierarchicalLevelGrid`, which forwards the grid
-#     contracts to `ncells(sys, l)`, `cellindex(sys, l, i)`,
+#     contracts to `ncells(sys, l)`, `cell_id(sys, l, i)`,
 #     `globalindex(sys, c)`, `cell_boundary(sys, c)`, `cell_centroid(sys, c)`.
 #   * `descendant_range(sys, c, l)` is in that same index space, and answers
 #     `l == level(c)` with the cell's one-element index range.
@@ -17,7 +17,7 @@
 #   * `cell_centroid(grid, c)` is strictly interior to the cell.
 #   * `cell_boundary(grid, c)` is implicitly closed and counter-clockwise seen
 #     from outside; area, containment and the border sandwich all read its winding.
-#   * `node_extent(sys, c)` obeys the covering law.
+#   * `descendant_extent(sys, c)` obeys the covering law.
 #
 # Performance-sensitive overrides are `localindex`, `globalindex`, `neighbors`,
 # and `cellat`.
@@ -27,18 +27,18 @@ module Fallbacks
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
-    AbstractCellIndex, LevelIndex, Connectivity, Vertex, Edge,
+    AbstractCellID, LevelIndex, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
-    ncells, cellindex, cell_boundary, cell_corners, cell_centroid,
-    localindex, globalindex, rawid, reindex, cellindextypes,
-    cell_polygon, cell_area, cell_extent, getcell,
+    ncells, cell_id, cell_boundary, cell_corners, cell_centroid,
+    localindex, globalindex, rawid, convertid, cellidtypes,
+    cell_geometry, cell_area, cell_extent,
     cellat, cellindices, neighbors, ring, one_ring, neighborcount,
     treeify, query,
     system, level,
-    cellindextype, levels, maxlevel, levelgrid, rootcells, children,
-    node_extent, cap_inflation, maxneighbors, maxring, winding,
+    levels, levelgrid, rootcells, children,
+    descendant_extent, cap_inflation, maxneighbors, maxring, winding,
     static_capacity, STATIC_RING_CAP, STATIC_RING_BYTES,
-    has_sorted_subtrees, has_congruent_refinement, has_direct_location,
+    has_sorted_subtrees, has_congruent_refinement,
     ancestor, descendants, descendant_range,
     border_engine, interior_engine, halo_engine,
     lattice_decode, lattice_cell, face_orientation,

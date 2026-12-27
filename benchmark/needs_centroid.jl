@@ -207,7 +207,7 @@ end
 
 # A subtree rooted at one cell, exactly the fixture the `needs` tests use.
 rooted(sys, base, depth) =
-    DGG.subtree(sys, DGG.cellindex(DGG.levelgrid(sys, base), 3), base + depth)
+    DGG.subtree(sys, DGG.cell_id(DGG.levelgrid(sys, base), 3), base + depth)
 
 # A smooth synthetic elevation with a deterministic rough component, laid out
 # on the collection's cell axis. No RNG, so the numbers are reproducible.

@@ -104,7 +104,7 @@ function main_ownership()
     # ---- 2. the per-column arms ------------------------------------------
     g5 = DGG.levelgrid(SYS7, 5)
     # Exactly the space `regrid_chunk` builds.
-    colspace(c) = DGG.DGGSpace(DGG.subtree(SYS7, DGG.cellindex(g5, c), CONFIG.level);
+    colspace(c) = DGG.DGGSpace(DGG.subtree(SYS7, DGG.cell_id(g5, c), CONFIG.level);
         chunklevel = CONFIG.ancestor)
 
     picks = chunks[round.(Int, range(1, length(chunks); length = NCOL))]

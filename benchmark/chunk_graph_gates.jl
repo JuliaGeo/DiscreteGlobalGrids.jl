@@ -323,7 +323,7 @@ const S2 = DGG.S2System()
 dgg(sys, level, chunklevel) = DGG.DGGSpace(DGG.levelgrid(sys, level); chunklevel)
 
 function rooted_dgg(level, chunklevel, ordinal = 20)
-    root = DGG.cellindex(DGG.levelgrid(SYS7, 1), ordinal)
+    root = DGG.cell_id(DGG.levelgrid(SYS7, 1), ordinal)
     return DGG.DGGSpace(DGG.subtree(SYS7, root, level); chunklevel)
 end
 
@@ -394,7 +394,7 @@ function production_case()
             chunks = covering_chunks(SYS7, sys, tiles, 5;
                 nthreads = max(1, Threads.nthreads()))
             chunkgrid = DGG.levelgrid(SYS7, 5)
-            ids = SubtreeIds(SYS7, [DGG.cellindex(chunkgrid, c) for c in chunks], 12)
+            ids = SubtreeIds(SYS7, [DGG.cell_id(chunkgrid, c) for c in chunks], 12)
             dst = DGG.DGGSpace(DGG.PartialGrid(SYS7, 12, ids); chunklevel = 5)
             return (dst, src)
         end)

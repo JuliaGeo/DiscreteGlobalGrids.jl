@@ -10,7 +10,7 @@ module RegridDualTests
 using Test
 import DiscreteGlobalGrids as DGG
 import GlobalRegridding as GR
-import GridInterface as GrI
+import GridInterface
 import GeometryOps as GO
 using Random
 
@@ -26,19 +26,19 @@ const HEALPIX = DGG.HEALPixSystem()
 const ISEA4R = DGG.ISEA4RSystem()
 
 # A grid chunked by the ancestor level `a`.
-bylevel(g, a) = GrI.mockchunks(g, DGG.Hierarchy.LevelChunks(a))
+bylevel(g, a) = GridInterface.mockchunks(g, DGG.Hierarchy.LevelChunks(a))
 
 unit(v) = (n = sqrt(sum(abs2, v)); GO.UnitSphericalPoint(v[1] / n, v[2] / n, v[3] / n))
 midpoint(a, b) = unit((a[1] + b[1], a[2] + b[2], a[3] + b[3]))
 
 # A smooth field to interpolate, read at a source cell's own sample site.
 field(q) = 0.3 + 1.7 * q[1] - 0.9 * q[2] + 2.1 * q[3]
-sourcefield(grid) = [field(GrI.cell_centroid(grid, i)) for i in 1:Int(GR.ncells(grid))]
+sourcefield(grid) = [field(GridInterface.cell_centroid(grid, i)) for i in 1:Int(GR.ncells(grid))]
 
 # What the stencil at `p` makes of that field, or `nothing` where `p` is unmapped.
 function interpolate(grid, smp, row, p)
     GR.ismapped(GR.weightsat!(row, smp, p)) || return nothing
-    return sum(row.weights[k] * field(GrI.cell_centroid(grid, row.indices[k]))
+    return sum(row.weights[k] * field(GridInterface.cell_centroid(grid, row.indices[k]))
                for k in 1:length(row))
 end
 
@@ -109,7 +109,7 @@ function stencilpairs(dst, src)
     row = GR.WeightRow()
     pairs = Set{Tuple{Int,Int}}()
     for d in 1:GR._nchunks(dst), i in GR._ownedindices(dst, d)
-        GR.ismapped(GR.weightsat!(row, smp, GrI.cell_centroid(dst, Int(i)))) || continue
+        GR.ismapped(GR.weightsat!(row, smp, GridInterface.cell_centroid(dst, Int(i)))) || continue
         for k in 1:length(row)
             push!(pairs, (d, GR._chunkat(src, row.indices[k])))
         end
@@ -134,7 +134,7 @@ querybytes(row, smp, p) =
 
         # The chart is centred on the queried point, so the point is the origin
         # and the sampler's chart says exactly that.
-        p = GrI.cell_centroid(grid, 7)
+        p = GridInterface.cell_centroid(grid, 7)
         @test GR.chartat(smp, p) === (0.0, 0.0)
 
         # Both entry points infer concretely, so nothing on the hot path boxes.
@@ -254,7 +254,7 @@ querybytes(row, smp, p) =
                 # is one entry of weight one.
                 sites = true
                 for i in 1:Int(GR.ncells(grid))
-                    GR.weightsat!(row, smp, GrI.cell_centroid(grid, i))
+                    GR.weightsat!(row, smp, GridInterface.cell_centroid(grid, i))
                     sites &= length(row) == 1 && row.indices[1] == i &&
                              row.weights[1] == 1.0
                 end
@@ -332,7 +332,7 @@ querybytes(row, smp, p) =
         a, b = GR.WeightRow(), GR.WeightRow()
         same = true
         for i in 1:Int(GR.ncells(dst))
-            p = GrI.cell_centroid(dst, i)
+            p = GridInterface.cell_centroid(dst, i)
             GR.weightsat!(a, finesmp, p)
             GR.weightsat!(b, coarsesmp, p)
             same &= a.indices == b.indices && a.weights == b.weights
@@ -374,7 +374,7 @@ querybytes(row, smp, p) =
         # A rooted subtree of one level. Its border cells' dual cells need cells
         # outside it, which have no local index here at all — so the query is a
         # rim rather than a stencil closed over whatever the subtree does hold.
-        sub = DGG.subtree(IGEO7, DGG.cell_id(DGG.levelgrid(IGEO7, 1), 3), 3)
+        sub = DGG.descendant_grid(IGEO7, DGG.cell_id(DGG.levelgrid(IGEO7, 1), 3), 3)
         smp = GR.sampler(GR.BarycentricPoint(), sub)
         # Topology is read on the complete level, so a ring is never one cell
         # short where the subtree ends.
@@ -383,7 +383,7 @@ querybytes(row, smp, p) =
         border = Set(DGG.border(sub))
         rims = Int[]
         for i in 1:Int(GR.ncells(sub))
-            status = GR.weightsat!(row, smp, GrI.cell_centroid(sub, i))
+            status = GR.weightsat!(row, smp, GridInterface.cell_centroid(sub, i))
             status === GR.WeightsRim && push!(rims, i)
             GR.ismapped(status) || @test isempty(row)
         end
@@ -396,7 +396,7 @@ querybytes(row, smp, p) =
         # local indices, and never borrows one from outside.
         inside = true
         for i in 1:Int(GR.ncells(sub))
-            GR.ismapped(GR.weightsat!(row, smp, GrI.cell_centroid(sub, i))) || continue
+            GR.ismapped(GR.weightsat!(row, smp, GridInterface.cell_centroid(sub, i))) || continue
             inside &= all(1 <= j <= Int(GR.ncells(sub)) for j in row.indices)
         end
         @test inside

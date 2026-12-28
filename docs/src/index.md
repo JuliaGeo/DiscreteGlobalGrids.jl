@@ -44,12 +44,12 @@ DGG.cell_id(grid, DGG.cellat(grid, 8.5, 47.4))  # the cell under Zürich: its in
 ```
 
 ```@example index
-DGG.cellsize(grid)              # a typical cell's width, in metres
+DGG.cellsize(grid)              # a typical cell's width, in the manifold's radius unit
 ```
 
 ```@example index
 import Extents
-DGG.query(grid, DGG.Intersects(Extents.Extent(X = (5, 12), Y = (45, 50))))
+DGG.cell_ids(grid, DGG.Intersects(Extents.Extent(X = (5, 12), Y = (45, 50))))
 ```
 
 These calls also work with the other systems. [Choosing a
@@ -125,7 +125,14 @@ The API pages cover [grids](api/grid-interface.md),
 [work partitioning](api/partitioning.md) and
 [subzone storage](api/subzone-layout.md).
 
-To add a grid, follow [Writing a grid system](extending.md). The
+A system lies on a manifold, whose radius is its unit of length: `cellsize` and
+other lengths are in that unit, and `cell_area` in its square. Every shipped
+system stores its manifold in a `manifold` field, whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it; pass another, such as
+`HEALPixSystem(; manifold = Spherical(; radius = 1.0))`, to work in other units.
+
+To add a grid, follow [Writing a grid system](extending.md). A system must
+define `GeometryOpsCore.best_manifold(sys)`: the manifold has no fallback. The
 [architecture guide](architecture.md) explains how grids, cell collections
 and algorithms fit together.
 

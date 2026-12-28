@@ -10,7 +10,7 @@ types: a cell id (`<: AbstractCellID`) and a system
 regridding, and plotting then use the shared grid interface. Store I/O also
 requires the optional encoding and metadata hooks described below.
 
-Thirteen methods are required. Three describe the cell id, an immutable
+Fourteen methods are required. Three describe the cell id, an immutable
 `isbits` struct subtyping `AbstractCellID`:
 
 | method | contract |
@@ -19,10 +19,11 @@ Thirteen methods are required. Three describe the cell id, an immutable
 | `rawid(c)` | the integer the id stores; together with `level` it round-trips the id |
 | `Base.isless(a, b)` | canonical cell order, which every sorted structure downstream uses |
 
-Ten describe the system:
+Eleven describe the system:
 
 | method | contract |
 |---|---|
+| `GeometryOpsCore.best_manifold(sys)` | the manifold the system lies on, usually a stored `manifold` field whose constructor default is `GeometryOpsCore.Spherical()`; there is no fallback. Its radius is the unit of length: `cellsize` in that unit, `cell_area` in its square |
 | `cellidtypes(sys)` | the id types the system hands out, as a tuple, canonical first |
 | `levels(sys)` | a `UnitRange`, coarsest level first |
 | `ncells(sys, l)` | how many cells level `l` has |
@@ -34,12 +35,12 @@ Ten describe the system:
 | `Base.parent(sys, c)` | the cell one level up that contains `c` |
 | `children(sys, c)` | the cells one level down that `c` contains, ascending |
 
-Everything beyond those thirteen has a default or a generic implementation, and
+Everything beyond those fourteen has a default or a generic implementation, and
 falls into three groups:
 
 | group | methods | what writing them buys |
 |---|---|---|
-| declarations | `has_congruent_refinement`, [`has_sorted_subtrees`](@ref), [`location_is_analytic`](@ref) (on the level grid), [`maxneighbors`](@ref), `maxring`, `winding`, `cap_inflation`, [`descendant_extent`](@ref) | the engines take a faster route once a system promises the property holds |
+| declarations | `has_congruent_refinement`, [`has_sorted_subtrees`](@ref), [`has_analytic_location`](@ref) (on the level grid), [`maxneighbors`](@ref), `maxring`, `winding`, `cap_inflation`, [`descendant_extent`](@ref) | the engines take a faster route once a system promises the property holds |
 | store I/O | `idrank`, `idselect`, `idvalid`, `idcell`, `register_grid!` | `dggwrite` and `dggread` |
 | fast paths | `cellat`, `localindex`, `neighbors`, `ring`, `cell_area`, `cell_extent`, `cell_geometry`, `ancestor`, `descendants` | speed; the generic implementations already answer every one of them |
 
@@ -85,11 +86,23 @@ Julia's defaults and already agree with `isless`.
 
 ## Define the system
 
-The system carries no state because the lattice is fixed by the level, so it is
-an empty struct. These methods tie an id to an index in the level:
+The lattice is fixed by the level, so the only state the system carries is the
+manifold it lies on. A system must say which manifold that is: `best_manifold`
+is a required method, and there is no default. The manifold's radius is the
+unit of length, so `cell_area` is in the square of it and `cellsize` in it.
+Like the shipped systems, `LonLatSystem` stores the manifold in a field whose
+constructor default is `Spherical()` as GeometryOpsCore constructs it. These
+methods name the manifold and tie an id to an index in the level:
 
 ```@example extending
-struct LonLatSystem <: DGG.AbstractHierarchicalGridSystem end
+import GeometryOpsCore
+
+struct LonLatSystem <: DGG.AbstractHierarchicalGridSystem
+    manifold::GeometryOpsCore.Spherical{Float64}
+end
+LonLatSystem(; manifold = GeometryOpsCore.Spherical()) = LonLatSystem(manifold)
+
+GeometryOpsCore.best_manifold(sys::LonLatSystem) = sys.manifold
 
 DGG.cellidtypes(::LonLatSystem) = (LonLatCell,)
 DGG.levels(::LonLatSystem) = 0:12
@@ -192,7 +205,8 @@ its own cell; `parent` and `children` are inverses and throw at both ends of the
 hierarchy; every descendant's boundary lies inside every ancestor's extent.
 
 **That what the system declares about itself is true.** `levels` is ascending
-and every level's grid names its system and level; `cap_inflation` is at least 1; a system declaring
+and every level's grid names its system and level; `best_manifold(sys)` is
+defined, and every level grid and derived grid reports that same manifold; `cap_inflation` is at least 1; a system declaring
 [`has_sorted_subtrees`](@ref) answers [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range); a declared
 [`maxneighbors`](@ref) is a real ceiling; a declared `winding` matches the order
 the boundaries actually run in.
@@ -240,7 +254,8 @@ DGG.cell_id(grid, DGG.cellat(grid, 10.5, 46.5))
 ```
 
 `cell_area` is answered too, by taking the spherical area of the ring
-`cell_boundary` returned. Equal-angle cells cover different areas at different
+`cell_boundary` returned, on the manifold `best_manifold(sys)` returns, so the area is in the square of
+that manifold's radius unit. Equal-angle cells cover different areas at different
 latitudes:
 
 ```@example extending
@@ -257,7 +272,7 @@ using DiscreteGlobalGridsVisualization: dggpoly, dggpoly!
 GLMakie.activate!(inline = true)
 
 cells = DGG.CellVector(grid)
-areas = [DGG.cell_area(grid, c) * 6371.0^2 for c in cells]
+areas = [DGG.cell_area(grid, c) / 1e6 for c in cells]   # m² to km²: the metres are the unit of the manifold's radius
 
 fig = Figure(size = (760, 400))
 ax = GeoAxis(fig[1, 1]; dest = "+proj=moll", xticklabelsvisible = false,
@@ -283,8 +298,8 @@ inside it:
 ```@example extending
 import Extents
 alps = Extents.Extent(X = (5.0, 16.0), Y = (44.0, 48.0))
-length(DGG.query(grid, DGG.Intersects(alps))),
-    length(DGG.query(grid, DGG.Within(alps)))
+length(DGG.cell_ids(grid, DGG.Intersects(alps))),
+    length(DGG.cell_ids(grid, DGG.Within(alps)))
 ```
 
 `regrid` puts a raster on the lattice with the same call every other page in
@@ -376,7 +391,7 @@ where a DGGS such as IGeo7 keeps every cell's neighbour count bounded.
 
 The lattice inverts analytically: longitude and latitude give the column and row
 directly. Writing `cellat` on the level grid replaces the tree descent, and
-[`location_is_analytic`](@ref) on the level grid tells the engines that the
+[`has_analytic_location`](@ref) on the level grid tells the engines that the
 closed form exists.
 
 ```@example extending
@@ -391,7 +406,7 @@ function DGG.cellat(g::LonLatGrid, p::DGG.UnitSphericalPoint)
     return DGG.localindex(g, LonLatCell(l, row, col))     # `cellat` answers an index
 end
 
-DGG.location_is_analytic(::LonLatGrid) = true
+DGG.has_analytic_location(::LonLatGrid) = true
 
 DGG.cell_id(grid, DGG.cellat(grid, 10.5, 46.5))
 ```

@@ -36,7 +36,7 @@ const SYS = DGG.IGeo7System()
 const OUT = mktempdir()
 
 "A patch of IGEO7 cells at `level` covering `extent`."
-patch(level, extent) = DGG.CellVector(DGG.query(SYS, DGG.MultiOrderCoverage(extent); level))
+patch(level, extent) = DGG.CellVector(DGG.MultiLevelSet(SYS, extent; level))
 
 "Run `f` once to compile, then time the second run."
 timeit(f) = (f(); GC.gc(); @elapsed f())

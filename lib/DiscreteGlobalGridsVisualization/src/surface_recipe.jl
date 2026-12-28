@@ -26,7 +26,7 @@ which cells touch which.
 
 ```julia
 sys = DGG.IGeo7System()
-cells = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(extent); level = 9))
+cells = DGG.CellVector(DGG.MultiLevelSet(sys, extent; level = 9))
 dggsurface(cells; color = elevation)
 ```
 

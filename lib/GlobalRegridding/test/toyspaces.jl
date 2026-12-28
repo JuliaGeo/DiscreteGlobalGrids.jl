@@ -16,8 +16,7 @@ import GeometryOps as GO
 import GeometryOpsCore as GOCore
 import GeoInterface as GI
 import DimensionalData as DD
-import GridInterface as GrI
-import GridInterface.Structured as GrS
+import GridInterface
 
 const US = GO.UnitSpherical
 const USPoint = GO.UnitSpherical.UnitSphericalPoint{Float64}
@@ -28,14 +27,14 @@ const Cap = GO.UnitSpherical.SphericalCap{Float64}
 # The verbs a test reads a regrid side through, in the names the suites use.
 # Grid-shaped questions are GridInterface's; chunk questions are
 # GlobalRegridding's private helpers over `chunks(grid)`.
-getcell(space, i::Integer) = GrI.cell_geometry(space, Int(i))
-cellcentroid(space, i::Integer) = GrI.cell_centroid(space, Int(i))
-cellcorners(space, i::Integer) = GrI.cell_corners(space, Int(i))
-cellat(space, p) = GrI.cellat(space, p)
+getcell(space, i::Integer) = GridInterface.cell_geometry(space, Int(i))
+cellcentroid(space, i::Integer) = GridInterface.cell_centroid(space, Int(i))
+cellcorners(space, i::Integer) = GridInterface.cell_corners(space, Int(i))
+cellat(space, p) = GridInterface.cellat(space, p)
 manifold(space) = GOCore.best_manifold(space)
-cellneighbors(space, i::Integer) = GrI.neighbors(space, Int(i))
-cellcap(space, i::Integer) = convert(Cap, GrI.cell_extent(space, Int(i)))
-hasanalyticlocation(space) = GrI.location_is_analytic(space)
+cellneighbors(space, i::Integer) = GridInterface.neighbors(space, Int(i))
+cellcap(space, i::Integer) = convert(Cap, GridInterface.cell_extent(space, Int(i)))
+hasanalyticlocation(space) = GridInterface.has_analytic_location(space)
 hascellchart(space) = GR._hascellchart(space)
 hasdualcells(space) = GR._hasdualcells(space)
 nchunks(space) = GR._nchunks(space)
@@ -138,7 +137,7 @@ own closed-form formulas; the seams (a periodic longitude, collapsed poles) are
 a `RegularGrid`'s over the same lattice, and everything else — rings, extents,
 the quadtree, tiles — is derived by `GridInterface.Structured`.
 """
-struct ToyLonLatSpace{R} <: GrS.AbstractStructuredGrid
+struct ToyLonLatSpace{R} <: GridInterface.Structured.AbstractStructuredGrid
     nlon::Int
     nlat::Int
     lon0::Float64
@@ -161,7 +160,7 @@ function ToyLonLatSpace(nlon::Integer, nlat::Integer;
     chunks[1] >= 1 && chunks[2] >= 1 || throw(ArgumentError("chunk sizes must be positive"))
     lons = range(Float64(lon[1]), Float64(lon[2]); length = Int(nlon) + 1)
     lats = range(Float64(lat[1]), Float64(lat[2]); length = Int(nlat) + 1)
-    reg = GrS.RegularGrid(GOCore.Spherical(; radius = 1.0), lons, lats;
+    reg = GridInterface.Structured.RegularGrid(GOCore.Spherical(), lons, lats;
         periodic = (lon[2] - lon[1] >= 360, false),
         collapsed = (lat[1] <= -90, lat[2] >= 90))
     return ToyLonLatSpace(Int(nlon), Int(nlat),
@@ -221,60 +220,67 @@ end
 
 # The Structured face: one face, the toy's lattice, its vertices by formula.
 
-GOCore.best_manifold(::ToyLonLatSpace) = GOCore.Spherical(; radius = 1.0)
-GrS.nfaces(::ToyLonLatSpace) = 1
-GrS.facesize(g::ToyLonLatSpace, f) = (g.nlon, g.nlat)
-GrS.facevertex(g::ToyLonLatSpace, f, a, b) =
+# The toys lie on the default manifold a raster and a DiscreteGlobalGrids grid do, so
+# any pair of them regrids without naming a manifold.
+GOCore.best_manifold(::ToyLonLatSpace) = GOCore.Spherical()
+GridInterface.Structured.nfaces(::ToyLonLatSpace) = 1
+GridInterface.Structured.facesize(g::ToyLonLatSpace, f) = (g.nlon, g.nlat)
+GridInterface.Structured.facevertex(g::ToyLonLatSpace, f, a, b) =
     toy_point(g.lon0 + (a - 1) * dlon(g), g.lat0 + (b - 1) * dlat(g))
-GrS.faceindex(g::ToyLonLatSpace, f, i, j) = localindex(g, i, j)
-GrS.facecell(g::ToyLonLatSpace, k) = (1, cellsubscript(g, Int(k))...)
-GrS.facecross(g::ToyLonLatSpace, f, i, j, s) = GrS.facecross(g.reg, f, i, j, s)
-GrS.facefan(g::ToyLonLatSpace, f, a, b) = GrS.facefan(g.reg, f, a, b)
-GrI.maxneighbors(g::ToyLonLatSpace, c::GrI.Vertex) = GrI.maxneighbors(g.reg, c)
+GridInterface.Structured.faceindex(g::ToyLonLatSpace, f, i, j) = localindex(g, i, j)
+GridInterface.Structured.facecell(g::ToyLonLatSpace, k) = (1, cellsubscript(g, Int(k))...)
+GridInterface.Structured.facecross(g::ToyLonLatSpace, f, i, j, s) =
+    GridInterface.Structured.facecross(g.reg, f, i, j, s)
+GridInterface.Structured.facefan(g::ToyLonLatSpace, f, a, b) =
+    GridInterface.Structured.facefan(g.reg, f, a, b)
+GridInterface.maxneighbors(g::ToyLonLatSpace, c::GridInterface.Vertex) =
+    GridInterface.maxneighbors(g.reg, c)
 
 # The cell chart: face axes at the lattice's edges, in native degrees, with
 # longitude read on the axes' branch and a period only where the span is global.
-GrS.hasfaceaxes(::ToyLonLatSpace, f) = true
-GrS.faceaxes(g::ToyLonLatSpace, f) =
+GridInterface.Structured.has_faceaxes(::ToyLonLatSpace, f) = true
+GridInterface.Structured.faceaxes(g::ToyLonLatSpace, f) =
     ([g.lon0 + (a - 1) * dlon(g) for a in 1:(g.nlon + 1)],
         [g.lat0 + (b - 1) * dlat(g) for b in 1:(g.nlat + 1)])
-function GrS.facecoords(g::ToyLonLatSpace, f, p)
+function GridInterface.Structured.facecoords(g::ToyLonLatSpace, f, p)
     lon, lat = toy_lonlat(p)
     return (g.lon0 + mod(lon - g.lon0, 360.0), lat)
 end
-GrS.faceperiod(g::ToyLonLatSpace, f) = (360.0, nothing)
+GridInterface.Structured.faceperiod(g::ToyLonLatSpace, f) = (360.0, nothing)
 
 # The chart's spacing: Δλ bounds adjacent distance along a parallel.
 GR._facespacing(g::ToyLonLatSpace) = (deg2rad(dlon(g)), deg2rad(dlat(g)))
 
 # The toy's cells are synthesized polygons an area method keeps per tile.
-GrI.cell_geometry_is_expensive(::ToyLonLatSpace) = true
+GridInterface.has_expensive_cell_geometry(::ToyLonLatSpace) = true
 
 # A full-longitude block's perimeter cap is the whole sphere; the bowed
 # latitude band bounds it instead, so row chunks keep bounded extents.
-function GrS.blockextent(g::ToyLonLatSpace, f, ir::UnitRange{Int}, jr::UnitRange{Int})
-    cap = invoke(GrS.blockextent,
-        Tuple{GrS.AbstractStructuredGrid,Any,UnitRange{Int},UnitRange{Int}}, g, f, ir, jr)
+function GridInterface.Structured.blockextent(g::ToyLonLatSpace, f, ir::UnitRange{Int},
+        jr::UnitRange{Int})
+    cap = invoke(GridInterface.Structured.blockextent,
+        Tuple{GridInterface.Structured.AbstractStructuredGrid,Any,UnitRange{Int},UnitRange{Int}},
+        g, f, ir, jr)
     cap.radius < Float64(pi) && return cap
     return toy_bandcap(g.lat0 + (first(jr) - 1) * dlat(g), g.lat0 + last(jr) * dlat(g),
         dlon(g))
 end
 
 # The tiles are the toy's `(longitude, latitude)` chunk sizes.
-GrI.chunks(g::ToyLonLatSpace) = GrI.chunks(g, (g.chunklon, g.chunklat))
+GridInterface.chunks(g::ToyLonLatSpace) = GridInterface.chunks(g, (g.chunklon, g.chunklat))
 
 """
     cellcorners(space::ToyLonLatSpace, i::Int) -> NTuple{4,UnitSphericalPoint}
 
 Return counter-clockwise graticule corners. Polar cells repeat one corner.
 """
-function GrI.cell_corners(space::ToyLonLatSpace, i::Integer)
+function GridInterface.cell_corners(space::ToyLonLatSpace, i::Integer)
     lon_lo, lon_hi, lat_lo, lat_hi = cellbounds(space, Int(i))
     return (toy_point(lon_lo, lat_lo), toy_point(lon_hi, lat_lo),
         toy_point(lon_hi, lat_hi), toy_point(lon_lo, lat_hi))
 end
 
-GrI.cell_geometry(space::ToyLonLatSpace, i::Integer) =
+GridInterface.cell_geometry(space::ToyLonLatSpace, i::Integer) =
     GI.Polygon([GI.LinearRing(_closed_ring(cellcorners(space, Int(i))))])
 
 # Drop repeated polar corners.
@@ -288,7 +294,7 @@ function _closed_ring(corners)
     return ring
 end
 
-function GrI.cell_centroid(space::ToyLonLatSpace, i::Integer)
+function GridInterface.cell_centroid(space::ToyLonLatSpace, i::Integer)
     lon_lo, lon_hi, lat_lo, lat_hi = cellbounds(space, Int(i))
     return toy_point((lon_lo + lon_hi) / 2, (lat_lo + lat_hi) / 2)
 end
@@ -299,7 +305,7 @@ end
 Return the cell containing `p`, wrapping global longitude. Return `nothing`
 outside partial coverage. Shared boundaries select the east/north cell.
 """
-function GrI.cellat(space::ToyLonLatSpace, p)
+function GridInterface.cellat(space::ToyLonLatSpace, p)
     lon, lat = toy_lonlat(p)
     wrapped = _wrap_lon(lon, space.lon0, space.lon1)
     wrapped === nothing && return nothing
@@ -332,7 +338,7 @@ grid verb unchanged; `cs.chunkreads[]` counts `chunks(cs)` resolutions. Read
 `cs.builds[]`; block builders may run on
 `Threads.@spawn` tasks, hence the atomic counter.
 """
-struct CountingSpace{S} <: GrI.AbstractWrappedGrid
+struct CountingSpace{S} <: GridInterface.AbstractWrappedGrid
     space::S
     builds::Threads.Atomic{Int}
     chunkreads::Threads.Atomic{Int}
@@ -340,18 +346,19 @@ end
 
 CountingSpace(space) = CountingSpace(space, Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
 Base.parent(cs::CountingSpace) = cs.space
-GrI.chunks(cs::CountingSpace) = (Threads.atomic_add!(cs.chunkreads, 1); GrI.chunks(cs.space))
+GridInterface.chunks(cs::CountingSpace) =
+    (Threads.atomic_add!(cs.chunkreads, 1); GridInterface.chunks(cs.space))
 
-GrI.subtree(cs::CountingSpace, inds::AbstractVector{<:Integer}; kw...) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.subtree(cs.space, inds; kw...))
-GrI.subtree(cs::CountingSpace, s::GrI.Subset; kw...) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.subtree(cs.space, s; kw...))
-GrI.treeify(cs::CountingSpace; leaf_capacity = GrI.Balanced()) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.treeify(cs.space; leaf_capacity))
-GrI.treeify(cs::CountingSpace, hint::GrI.LeafHint) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.treeify(cs.space, hint))
-GrI.treeify(cs::CountingSpace, n::Integer) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.treeify(cs.space, n))
+GridInterface.subtree(cs::CountingSpace, inds::AbstractVector{<:Integer}; kw...) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.subtree(cs.space, inds; kw...))
+GridInterface.subtree(cs::CountingSpace, s::GridInterface.Subset; kw...) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.subtree(cs.space, s; kw...))
+GridInterface.treeify(cs::CountingSpace; leaf_capacity = GridInterface.Balanced()) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.treeify(cs.space; leaf_capacity))
+GridInterface.treeify(cs::CountingSpace, hint::GridInterface.LeafHint) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.treeify(cs.space, hint))
+GridInterface.treeify(cs::CountingSpace, n::Integer) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.treeify(cs.space, n))
 
 # One-axis destination wrapper
 
@@ -363,7 +370,7 @@ cells' local indices — where the wrapped grid labels with its own lattice.
 This is the destination shape a cell collection has: the cells are the whole of
 it, so a result needs no reshape to sit on that axis.
 """
-struct ToyCellAxisSpace{S} <: GrI.AbstractWrappedGrid
+struct ToyCellAxisSpace{S} <: GridInterface.AbstractWrappedGrid
     space::S
 end
 

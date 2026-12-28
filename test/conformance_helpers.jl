@@ -627,7 +627,6 @@ end
 
 using Test
 import GridInterfaceConformance
-const GIC = GridInterfaceConformance
 import DiscreteGlobalGridsConformanceTesting as HC
 
 export conformance_grid, conformance_system

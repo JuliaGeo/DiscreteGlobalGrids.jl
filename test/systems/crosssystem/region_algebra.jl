@@ -52,7 +52,7 @@ end
 
     @testset "$(syslabel(sys))" for (sys, rootlevel, leaflevel) in SWEEP
         root = DGG.cell_id(DGG.levelgrid(sys, rootlevel), 3)
-        pg = DGG.subtree(sys, root, leaflevel)
+        pg = DGG.descendant_grid(sys, root, leaflevel)
         cv = DGG.CellVector(pg)
         strays = elsewhere(sys, root, leaflevel, 3)
 
@@ -92,7 +92,7 @@ end
                 sort!(vcat(collect(cv)[1:2], strays)))
             set = union(DGG.CellVector(sys, rootlevel, [root]), fine)
             @test set isa DGG.MultiLevelSet
-            @test Set(set) == Set(vcat(root, strays))
+            @test Set(DGG.cell_ids(set)) == Set(vcat(root, strays))
         end
 
         # COMPACTION IS LOSSLESS. A complete subtree collapses to its root, the
@@ -102,9 +102,9 @@ end
             mixed = union(cv, DGG.CellVector(sys, leaflevel, strays))
             set = DGG.compact(mixed)
             @test set isa DGG.MultiLevelSet
-            @test root in collect(set)
-            @test minimum(DGG.level, set) == rootlevel
-            @test length(set) < length(mixed)
+            @test root in DGG.cell_ids(set)
+            @test minimum(DGG.level, DGG.cell_ids(set)) == rootlevel
+            @test DGG.ncells(set) < length(mixed)
             @test DGG.expand(set, leaflevel) == mixed
         end
     end

@@ -28,7 +28,7 @@ module Encodings
 
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID,
-    HierarchicalLevelGrid, IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
+    HierarchicalLevelGrid, IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
     ncells, cell_id, level, rawid
 # The Z7 digit tables, validity predicate and inverse-rank walk are the system's
 # own; this file adds only the rank that is total on ids naming no cell.
@@ -286,7 +286,7 @@ end
 const _HPXGrid = HierarchicalLevelGrid{HEALPixSystem}
 
 idtype(::_HPXGrid) = Int64
-idcell(grid::_HPXGrid, id::Integer) = LevelIndex(grid.level, Int64(id))
+idcell(grid::_HPXGrid, id::Integer) = LevelCell(grid.level, Int64(id))
 
 # Nested ids are exactly `0:12*4^L-1` in canonical order, so rank is the id
 # itself, clamped to the level at both ends.

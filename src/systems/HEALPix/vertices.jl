@@ -17,8 +17,8 @@ const _HP_FAN = ((5, 4, 3), (3, 2, 1), (1, 8, 7), (7, 6, 5))
 # Lattice offset of corner k (N, W, S, E) from the pixel's (ix, iy).
 const _HP_COFF = ((1, 1), (0, 1), (0, 0), (1, 0))
 
-GridInterface.vertices_are_analytic(::HEALPixLevelGrid) = true
-GridInterface.vertex_numbering_is_analytic(::HEALPixLevelGrid) = true
+GridInterface.has_analytic_vertices(::HEALPixLevelGrid) = true
+GridInterface.has_analytic_vertex_numbering(::HEALPixLevelGrid) = true
 
 @inline function _hp_nb(g::HEALPixLevelGrid, i::Integer)
     1 <= i <= DGG.ncells(g) || throw(BoundsError(g, i))

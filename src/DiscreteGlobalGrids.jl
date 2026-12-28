@@ -22,7 +22,7 @@ A bare `Int` is a local index in `1:ncells(grid)`. An
 A **region** is a subset of one complete level — [`PartialGrid`](@ref), any
 [`AbstractCellVector`](@ref) or [`AbstractCellLookup`](@ref), so a cube axis read
 from a store as readily as one built in memory — or a complete level itself, and
-[`subtree`](@ref) is the reifier that makes a subtree one. On a region,
+[`descendant_grid`](@ref) is the reifier that makes a subtree one. On a region,
 [`neighbors`](@ref) and [`ring`](@ref) return complete-level adjacency clipped
 to membership, and four verbs answer about the region as a whole:
 [`halo`](@ref) walks what is outside it, including the cells punched out of its
@@ -101,7 +101,7 @@ import GridInterface
 import GridInterface: ncells, cell_id, cell_boundary, cell_corners, cell_centroid, cell_geometry,
     cell_area, cell_extent, convertid, cellidtypes, localindex, globalindex,
     neighbors, ring, halo, border, interior, treeify, query, subtree,
-    maxneighbors, maxring, winding, chunks, chunkat, cellsize, grow, location_is_analytic, cellat,
+    maxneighbors, maxring, winding, chunks, chunkat, cellsize, grow, has_analytic_location, cellat,
     AbstractCellID, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered
 
@@ -115,16 +115,18 @@ include("Hierarchy.jl")
 using .Hierarchy: MultiLevelSet, iscontained, coarsest_contained
 import .Hierarchy: level, system,
     levels, levelgrid, rootcells, children, descendant_extent, ancestor,
-    descendant_range, has_sorted_subtrees, has_congruent_refinement
+    descendant_range, has_sorted_subtrees, has_congruent_refinement, cell_ids
 # `neighbors` and `ring` use variable-length, fixed-capacity containers bounded
 # by `maxneighbors`.
 import SmallCollections
 using SmallCollections: SmallVector
 
-# Keep the module qualified because GeometryOps also defines a `DE9IM` name.
-# This package imports only DE9IM.jl's predicate types and defines their methods.
-import DE9IM
-using DE9IM: DE9IMPredicate,
+# The predicate types are DE9IM.jl's, taken from GridInterface (whose `query`
+# they are the predicates of) rather than as a dependency of this package's
+# own. Keep the module qualified because GeometryOps also defines a `DE9IM`
+# name.
+import GridInterface: DE9IM
+using GridInterface.Location: DE9IMPredicate,
     Intersects, Disjoint, Contains, Within, Covers, CoveredBy,
     Touches, Crosses, Overlaps, Equals
 
@@ -150,11 +152,6 @@ include("interface/types.jl")
 include("interface/grid.jl")
 include("interface/system.jl")
 
-# Declared here rather than beside its method because both modules included
-# below import it; the method expands a `MultiLevelSet` to a level
-# (`src/engine/multiorder.jl`).
-function cellindices end
-
 # The overridable generic defaults, then the machinery that reads them.
 include("fallbacks/fallbacks.jl")
 include("engine/engine.jl")
@@ -165,7 +162,7 @@ using .Fallbacks: HierarchicalLevelGrid, AuthalicGrid, AuthalicSystem,
 
 using .Engine: PartialGrid,
     HierarchicalGridCursor, TiledRasterCursor, node_cell,
-    MultiOrderCoverage, level_ranges,
+    level_ranges,
     CellVector, cellset, covering, covering_indices, predicate_indices,
     CentroidIn, QueryPredicate,
     grow, expand, compact, member_neighbors,
@@ -176,7 +173,7 @@ using .Engine: PartialGrid,
     mapneighbors, foreachneighbors, StorageOrder,
     Neighborhood, Disc, Ring,
     NeighborCallbackError,
-    AbstractNeed, Cell, Index, Local, Global, Value, Centroid,
+    AbstractNeed, Cell, LocalIndex, GlobalIndex, CellID, Value, Centroid,
     cellfield
 
 # Internal extension points for system-specific subtree walkers and shell
@@ -209,7 +206,7 @@ include("systems/CopernicusDEM/CopernicusDEM.jl")
 
 using .IGeo7: IGeo7System, Z7Cell, RelativeZ7Cell, directioncode
 using .H3: H3System, H3Cell
-using .HEALPix: HEALPixSystem, HEALPixRingIndex
+using .HEALPix: HEALPixSystem, HEALPixRingCell
 using .A5: A5System, A5Cell
 using .S2: S2System
 using .ISEA4R: ISEA4RSystem
@@ -286,6 +283,11 @@ Return the six registered global systems in a stable-order tuple:
 `IGeo7System()`, `H3System()`, `HEALPixSystem()`, `A5System()`, `S2System()`,
 and `ISEA4RSystem()`.
 
+Each is built on the default manifold, `Spherical()` as GeometryOpsCore
+constructs it, and its areas and cell sizes are in that manifold's radius unit.
+Build a system with `manifold = ...` for other units, e.g.
+`HEALPixSystem(; manifold = Spherical(; radius = 1.0))`.
+
 This registry is not an exhaustive list of shipped or externally defined
 systems, and it does not control dispatch. [`CopernicusDEMSystem`](@ref) is
 also exported. Construct it directly with `CopernicusDEMSystem(30)` or `(90)`;
@@ -311,7 +313,7 @@ export AbstractQuadFaceGridSystem
 # The region contract and its cube face: what code meaning "a set of cells at
 # one level" dispatches on, whichever backing produced it.
 export AbstractCellVector, AbstractCellLookup
-export LevelIndex
+export LevelCell
 export Connectivity, Vertex, Edge
 export Winding, CounterClockwise, Clockwise, CustomOrder, Unordered
 # `GeometryOps.UnitSphericalPoint`, re-exported: every boundary and centroid
@@ -324,7 +326,8 @@ export localindex, globalindex
 export rawid, convertid, cellidtypes
 export cell_area, cell_extent
 export cellat, neighbors, ring, neighborcount
-export treeify, query
+export treeify, query, subtree
+export cell_ids
 export system, level
 
 # --- Cell size and level choice --------------------------------------------
@@ -338,9 +341,8 @@ export cellsize, levelfor
 public Hierarchy
 export levels, levelgrid, rootcells, children
 export descendant_extent, maxneighbors, maxring, winding, has_sorted_subtrees
-export has_congruent_refinement, location_is_analytic
-export ancestor, descendants, descendant_range
-export subtree
+export has_congruent_refinement, has_analytic_location
+export ancestor, descendants, descendant_range, descendant_grid
 export mapneighbors, foreachneighbors
 export Disc, Ring
 public Neighborhood
@@ -378,9 +380,9 @@ public node_cell
 public TiledRasterCursor
 # A traversal order, not a traversal.
 public StorageOrder
-# The fields a neighbourhood sweep can be asked to stream, and the two index
-# spaces `Index` names.
-public AbstractNeed, Cell, Index, Local, Global, Value, Centroid
+# The fields a neighbourhood sweep can be asked to stream, and the selectors a
+# request names (GridInterface's `LocalIndex`, `GlobalIndex` and `CellID`).
+public AbstractNeed, Cell, LocalIndex, GlobalIndex, CellID, Value, Centroid
 # The vector a `Value` reads when the quantity is computed rather than stored.
 public cellfield
 # A tuning knob for the default `descendant_extent`, read by no caller that does not
@@ -412,7 +414,7 @@ export CentroidIn
 # These fallback types are bound before system modules extend them.
 export HierarchicalLevelGrid, PartialGrid
 export AuthalicGrid, AuthalicSystem
-export MultiOrderCoverage, MultiLevelSet, level_ranges, cellindices
+export MultiLevelSet, level_ranges
 export iscontained, coarsest_contained, member_neighbors
 
 # --- The compressed cell collection ----------------------------------------
@@ -438,7 +440,7 @@ export IGeo7System, Z7Cell, RelativeZ7Cell
 # The Z7 development-frame direction of a child, which only IGeo7 code reads.
 public directioncode
 export H3System, H3Cell
-export HEALPixSystem, HEALPixRingIndex
+export HEALPixSystem, HEALPixRingCell
 export A5System, A5Cell
 export S2System
 export ISEA4RSystem

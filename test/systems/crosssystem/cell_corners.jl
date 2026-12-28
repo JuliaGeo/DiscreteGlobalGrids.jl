@@ -7,7 +7,7 @@ module CellCornersTests
 using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: systems, levelgrid, ncells, cell_id, cell_boundary,
-    cell_corners, LevelIndex
+    cell_corners, LevelCell
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel
@@ -23,7 +23,7 @@ end
 # The corner cells of every HEALPix base pixel at `LEVEL`.
 function healpix_base_corner_cells()
     nside = 2^LEVEL
-    return [LevelIndex(LEVEL, DGG.HEALPix.xyf_to_nested(ix, iy, face, nside))
+    return [LevelCell(LEVEL, DGG.HEALPix.xyf_to_nested(ix, iy, face, nside))
             for face in 0:11 for ix in (0, nside - 1) for iy in (0, nside - 1)]
 end
 

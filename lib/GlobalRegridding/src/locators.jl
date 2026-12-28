@@ -8,7 +8,7 @@ touch. A plan carries one locator and hands it to every block it builds.
 
   - [`TreeLocator`](@ref) descends the two grids' spatial trees. The default.
   - [`AnalyticLocator`](@ref) places points in closed form and walks cell
-    neighbourhoods; it needs `GridInterface.location_is_analytic` on one side.
+    neighbourhoods; it needs `GridInterface.has_analytic_location` on one side.
 
 Every locator answers [`overlappairs`](@ref) and [`locatecell`](@ref).
 """
@@ -33,7 +33,7 @@ and candidate pairs come from a breadth-first walk over
 `GridInterface.neighbors` seeded under each cell's centroid and corners, pruned
 by spherical-cap intersection (`GridInterface.cell_extent`). Builds no tree.
 
-One side must answer `GridInterface.location_is_analytic` with `true`; that
+One side must answer `GridInterface.has_analytic_location` with `true`; that
 side is walked. When both do, the coarser side (fewer cells) is walked and the
 finer side supplies the seeds. Weights built with either locator are identical.
 """
@@ -70,11 +70,11 @@ end
 # Walk into the side that can place a point and name its neighbours; when both
 # can, into the coarser one, so the finer side supplies the seeds.
 function _walksdestination(dst_space, dst_inds, src_space, src_inds)
-    d = GridInterface.location_is_analytic(dst_space)
-    s = GridInterface.location_is_analytic(src_space)
+    d = GridInterface.has_analytic_location(dst_space)
+    s = GridInterface.has_analytic_location(src_space)
     d || s || throw(ArgumentError(
         "AnalyticLocator needs closed-form `cellat` and `neighbors` on one " *
-        "side (`GridInterface.location_is_analytic`), and neither " *
+        "side (`GridInterface.has_analytic_location`), and neither " *
         "$(typeof(dst_space)) nor $(typeof(src_space)) has them"))
     return d && (!s || length(dst_inds) <= length(src_inds))
 end

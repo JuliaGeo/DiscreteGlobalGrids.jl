@@ -64,9 +64,6 @@ hexagon is `1/√3` and its corners bisect adjacent neighbor directions.
 """
 const CORNER_OFFS = ntuple(i -> (ecpx(UNITS[i]) + ecpx(UNITS[mod1(i + 1, 6)])) / 3, 6)
 
-"Closed-form cell areas: `HEX_AREA[r+1] = 4πR²/(10·7^r)` m²."
-const HEX_AREA = ntuple(i -> 4pi * R_AUTHALIC^2 / (10 * 7.0^(i - 1)), MAX_DIGITS)
-
 "`SIGMA_AB[d]` = axial offset of digit `d ∈ 1:6` (fused `UNITS[SIGMA_J[d]+1]`)."
 const SIGMA_AB = ntuple(d -> UNITS[SIGMA_J[d]+1], 6)
 
@@ -275,22 +272,6 @@ function cell_boundary(z7::UInt64; closed_ring::Bool=true,
     return NTuple{2,Float64}[xyz_to_lonlat(p) for p in cart]
 end
 cell_boundary(z7::Unsigned; kwargs...) = cell_boundary(UInt64(z7); kwargs...)
-
-"""
-    cell_area(z7) -> Float64
-
-Cell area in square metres, closed form **[contract]**: every hexagon at
-resolution `r` has exactly `4πR²/(10·7^r)` and every pentagon exactly `5/6`
-of that (12 pentagons + `10·7^r − 10` hexagons tile the authalic sphere).
-The Snyder chart is exactly equal-area, so the closed form is the geometry
-(design Section 4.1).
-"""
-function cell_area(z7::UInt64)
-    res = _geometry_checked(z7)
-    hex = @inbounds HEX_AREA[res+1]
-    return z7_is_pentagon(z7) ? 5 * hex / 6 : hex
-end
-cell_area(z7::Unsigned) = cell_area(UInt64(z7))
 
 # ---------------------------------------------------------------------------
 # Decode

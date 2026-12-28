@@ -40,7 +40,7 @@ Helpers.strictly_increasing(::SubtreeIds) = true
 A subset of `levelgrid(sys, level)`. `ids` must be strictly ascending canonical
 ids at `level` and is stored by reference without copying or reordering.
 
-[`subtree`](@ref) is the constructor for the subtree case, and the one spelling
+[`descendant_grid`](@ref) is the constructor for the subtree case, and the one spelling
 of it.
 
 # Keywords
@@ -99,11 +99,11 @@ struct PartialGrid{S<:AbstractHierarchicalGridSystem,V<:AbstractVector,ID,G<:Abs
     end
 end
 
-function subtree(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
+function descendant_grid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         l::Integer; bucket_size::Integer=0)
     target = Int(l)
     target >= level(c) || throw(ArgumentError(
-        "subtree level $target is above the root cell's own level $(level(c))"))
+        "descendant_grid level $target is above the root cell's own level $(level(c))"))
     if has_sorted_subtrees(sys)
         range = descendant_range(sys, c, target)
         ids = SubtreeIds(levelgrid(sys, target), first(range), length(range))
@@ -146,7 +146,7 @@ level(grid::PartialGrid) = grid.level
 
 # To GridInterface a `PartialGrid` is a subset of its complete level: its
 # `globalindex` answers are indices in `parent(grid)`, which is what the
-# `Index(Global())` forms and the subset laws read.
+# `GlobalIndex()` forms and the subset laws read.
 gridrelation(::PartialGrid) = GridInterface.ParentGrid()
 Base.parent(grid::PartialGrid) = grid.complete
 cell_boundary(grid::PartialGrid, c::AbstractCellID) = cell_boundary(grid.complete, c)
@@ -196,7 +196,7 @@ degrees.
   - Same contract as [`cellat`](@ref) on a grid, restricted to the subset: a
     point inside the complete level but outside this subset answers `nothing`
     rather than naming a cell that is not here.
-  - Where the complete level declares [`location_is_analytic`](@ref), the answer is the
+  - Where the complete level declares [`has_analytic_location`](@ref), the answer is the
     complete level's own, kept when it is a member: no tree is built and no
     boundary polygon is tested. Coverage is then exactly the complete level's
     verdict restricted to `ids`, so **a point the complete level assigns to a
@@ -208,7 +208,7 @@ degrees.
 # One search on the complete level, then the membership test that produces the
 # subset's own index.
 function cellat(grid::PartialGrid, p::GO.UnitSphericalPoint)
-    GridInterface.location_is_analytic(grid) || return invoke(cellat,
+    GridInterface.has_analytic_location(grid) || return invoke(cellat,
         Tuple{AbstractGrid,GO.UnitSphericalPoint}, grid, p)
     i = cellat(grid.complete, p)
     i === nothing && return nothing

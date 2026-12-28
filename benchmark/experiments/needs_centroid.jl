@@ -1,7 +1,7 @@
 # The M2 baseline: what `Centroid()` costs a sweep today, and what a perfect
 # cache could give back.
 #
-#     julia -t auto --project=benchmark benchmark/needs_centroid.jl
+#     julia -t auto --project=benchmark benchmark/experiments/needs_centroid.jl
 #
 # `needs = (Value(dem), Centroid())` computed `cell_centroid` once per touch
 # before the M2a working set landed: once for the visited cell and once for
@@ -207,7 +207,7 @@ end
 
 # A subtree rooted at one cell, exactly the fixture the `needs` tests use.
 rooted(sys, base, depth) =
-    DGG.subtree(sys, DGG.cell_id(DGG.levelgrid(sys, base), 3), base + depth)
+    DGG.descendant_grid(sys, DGG.cell_id(DGG.levelgrid(sys, base), 3), base + depth)
 
 # A smooth synthetic elevation with a deterministic rough component, laid out
 # on the collection's cell axis. No RNG, so the numbers are reproducible.
@@ -271,7 +271,7 @@ function runsize(sys, tag, base, depth; permuted::Bool = false)
     cv = F.CellVector(rooted(sys, base, depth))
     n = length(cv)
     dem = synthdem(n)
-    @printf("\n--- %s: IGeo7 subtree(L%d cell 3) to L%d, %d cells, degree %d ---\n",
+    @printf("\n--- %s: IGeo7 descendant_grid(L%d cell 3) to L%d, %d cells, degree %d ---\n",
         tag, base, base + depth, n, DGG.maxneighbors(sys, DGG.Vertex()))
 
     # The full precomputed table: the ceiling's input, priced on its own.

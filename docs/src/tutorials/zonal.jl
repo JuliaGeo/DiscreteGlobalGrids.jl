@@ -183,7 +183,7 @@ DGG.covering_indices(cells, texas)
 
 #
 
-DGG.localindex(cells, -97.74, 30.27)
+DGG.cellat(cells, -97.74, 30.27)
 
 # ## Extract values and labelled slices
 #

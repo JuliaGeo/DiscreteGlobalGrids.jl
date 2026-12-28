@@ -76,7 +76,7 @@ function main()
         for d in 1:6
             tl = rl + d
             tl > last(DGG.levels(sys)) && continue
-            t = @elapsed h = collect(DGG.halo(DGG.subtree(sys, root, tl)))
+            t = @elapsed h = collect(DGG.halo(DGG.descendant_grid(sys, root, tl)))
             @printf(" d%d:%d/%.3fs", d, length(h), t)
             t > 60 && (print(" [stopped: over a minute]"); break)
         end

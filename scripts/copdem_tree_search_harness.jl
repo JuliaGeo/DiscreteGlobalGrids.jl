@@ -53,14 +53,14 @@ function build_spaces()
     tilegrid = DGG.levelgrid(source_system, 0)
     source_tile = DGG.cell_id(tilegrid,
         DGG.cellat(tilegrid, CONFIG.longitude, CONFIG.latitude))
-    source_grid = DGG.subtree(source_system, source_tile, 1)
+    source_grid = DGG.descendant_grid(source_system, source_tile, 1)
     source_space = DGG.DGGSpace(source_grid; chunklevel = 0)
 
     destination_system = DGG.IGeo7System()
     rootgrid = DGG.levelgrid(destination_system, CONFIG.destination_ancestor)
     destination_root = DGG.cell_id(rootgrid,
         DGG.cellat(rootgrid, CONFIG.longitude, CONFIG.latitude))
-    destination_grid = DGG.subtree(
+    destination_grid = DGG.descendant_grid(
         destination_system, destination_root, CONFIG.destination_level)
     destination_space = DGG.DGGSpace(
         destination_grid; chunklevel = CONFIG.destination_ancestor)
@@ -98,7 +98,7 @@ function build_multi_spaces()
     end
     @assert allunique(source_tiles)
     source_grids = map(source_tiles) do tile
-        DGG.subtree(source_system, tile, 1)
+        DGG.descendant_grid(source_system, tile, 1)
     end
     source_grid = combine_grids(source_grids)
     source_space = DGG.DGGSpace(source_grid; chunklevel = 0)
@@ -108,13 +108,13 @@ function build_multi_spaces()
         source_tile_extent(source_system, tile)
     end
     root_parts = map(source_extents) do extent
-        coverage = DGG.query(destination_system, DGG.MultiOrderCoverage(extent);
+        coverage = DGG.MultiLevelSet(destination_system, extent;
             level = CONFIG.destination_ancestor)
         DGG.CellVector(coverage; level = CONFIG.destination_ancestor)
     end
     destination_roots = collect(reduce(union, root_parts))
     destination_grids = map(destination_roots) do root
-        DGG.subtree(destination_system, root, CONFIG.destination_level)
+        DGG.descendant_grid(destination_system, root, CONFIG.destination_level)
     end
     destination_grid = combine_grids(destination_grids)
     destination_space = DGG.DGGSpace(

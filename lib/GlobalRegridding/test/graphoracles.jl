@@ -20,7 +20,7 @@
 module ChunkGraphOracles
 
 import GlobalRegridding as GR
-import GridInterface as GrI
+import GridInterface
 import GeoInterface as GI
 import GeometryOps as GO
 import GeometryOpsCore as GOCore
@@ -131,8 +131,8 @@ index, which is what makes it an oracle rather than a second opinion.
 function contributing_pairs(dst, src; radius = 0.0)
     op = GR._intersectionoperator(GOCore.best_manifold(dst))
     nd, ns = Int(GR.ncells(dst)), Int(GR.ncells(src))
-    dcells = [GrI.cell_geometry(dst, i) for i in 1:nd]
-    scells = [GrI.cell_geometry(src, j) for j in 1:ns]
+    dcells = [GridInterface.cell_geometry(dst, i) for i in 1:nd]
+    scells = [GridInterface.cell_geometry(src, j) for j in 1:ns]
     dchunk = [GR._chunkat(dst, i) for i in 1:nd]
     schunk = [GR._chunkat(src, j) for j in 1:ns]
     r = Float64(radius)
@@ -156,7 +156,7 @@ end
 
 "Cell rings carry unit-sphere points, not geographic ones."
 cellvertices(space, i) = [USPoint(GI.x(p), GI.y(p), GI.z(p))
-                          for p in GI.getpoint(GI.getexterior(GrI.cell_geometry(space, i)))]
+                          for p in GI.getpoint(GI.getexterior(GridInterface.cell_geometry(space, i)))]
 
 """
     ringdistance(a, b) -> Float64

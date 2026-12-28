@@ -18,9 +18,9 @@ const NCOLS = Int(CD.ncols_at(SYS, 50))
 const NROWS = Int(CD.lat_intervals(SYS))
 const ROWS = clamp(parse(Int, get(ENV, "COPDEM_ROWS", string(NROWS))), 1, NROWS)
 
-rowband(rows) = rows == NROWS ? DGG.subtree(SYS, TILE, 1) :
-                DGG.PartialGrid(SYS, 1, [DGG.LevelIndex(1, k) for k in
-                                         CD.pixelcell(SYS, TILE, 0, 0).index .+ (0:(rows * NCOLS - 1))])
+rowband(rows) = rows == NROWS ? DGG.descendant_grid(SYS, TILE, 1) :
+                DGG.PartialGrid(SYS, 1, [DGG.LevelCell(1, k) for k in
+                                         CD.pixelcell(SYS, TILE, 0, 0).cell_number .+ (0:(rows * NCOLS - 1))])
 
 # Densify the footprint and pad it by one pixel for bowed geodesic edges.
 function footprint(chunk)
@@ -55,7 +55,7 @@ for (name, dstsys) in (("IGEO7", DGG.IGeo7System()), ("HEALPix", DGG.HEALPixSyst
     L = matched(dstsys, chunk)
     push!(heads, "onto $name $L")
     dst = DGG.PartialGrid(DGG.CellVector(
-        DGG.query(dstsys, DGG.MultiOrderCoverage(footprint(chunk)); level=L); level=L))
+        DGG.MultiLevelSet(dstsys, footprint(chunk); level=L); level=L))
     warm = rowband(1)
     for (_, tree) in TREES     # every cursor type compiled before anything is timed
         CR.Regridder(MANIFOLD, dst, tree(warm))

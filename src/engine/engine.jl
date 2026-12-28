@@ -14,12 +14,12 @@ module Engine
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
-    AbstractCellID, LevelIndex, AbstractCellVector, Connectivity, Vertex, Edge,
+    AbstractCellID, LevelCell, AbstractCellVector, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
     ncells, cell_id, cell_boundary, cell_corners, cell_centroid,
     localindex, globalindex, rawid, convertid, cellidtypes,
     cell_geometry, cell_area, cell_extent,
-    cellat, cellindices, neighbors, ring, one_ring, neighborcount,
+    cellat, neighbors, ring, one_ring, neighborcount,
     halo, border, interior, adjacency,
     treeify, query,
     raster_tiles, raster_shape, raster_localindex, raster_cap,
@@ -28,8 +28,7 @@ import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     descendant_extent, cap_inflation, maxneighbors, maxring, winding,
     static_capacity, STATIC_RING_CAP, STATIC_RING_BYTES,
     has_sorted_subtrees, has_congruent_refinement,
-    ancestor, descendants, descendant_range,
-    subtree,
+    ancestor, descendants, descendant_range, descendant_grid, cell_ids,
     border_engine, interior_engine, halo_engine,
     lattice_decode, lattice_cell, face_orientation,
     hex_child_direction, seeded_border_engine
@@ -50,13 +49,14 @@ import GeometryOps as GO
 import GeometryOpsCore as GOCore
 import GeoInterface as GI
 import Extents
-import DE9IM
+import GridInterface: DE9IM
 import GeometryOps: SpatialTreeInterface as STI
 import GeometryOps.SpatialTreeInterface: split_weight, subtree_indices
 # The intent layer the cursors answer: `treeify(grid, hint)` and the chunk and
 # subset vocabulary the region verbs are read through.
 import GridInterface
-import GridInterface: CentroidIn, LeafHint, Balanced, ForSweeps, ForQueries, leaf_capacity, grow,
+import GridInterface: LocalIndex, GlobalIndex, CellID
+import GridInterface: CentroidIn, QueryPredicate, LeafHint, Balanced, ForSweeps, ForQueries, leaf_capacity, grow,
     chunks, chunkat, gridrelation, parentindices, cellshape, isglobal, index_span
 # Only for the `getindex` tie-break in `cell_vector.jl`: a neighbour list is one
 # of SmallCollections' vectors, and indexing a cell vector by one is otherwise

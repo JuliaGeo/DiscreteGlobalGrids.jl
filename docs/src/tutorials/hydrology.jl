@@ -34,7 +34,7 @@ dem = Raster(path; lazy = false)
 
 sys = DGG.IGeo7System()
 leaf_level = DGG.levelfor(sys, dem)
-region = DGG.query(sys, DGG.MultiOrderCoverage(Rasters.extent(dem)); level = leaf_level)
+region = DGG.MultiLevelSet(sys, Rasters.extent(dem); level = leaf_level)
 elevation = DGG.regrid(dem; to = region)
 
 # `regrid` returns a `Raster` over a `Cells` axis. Copernicus DEM declares no
@@ -73,16 +73,16 @@ fig
 # a large cell would extend beyond the tile. Its cell lookup expands that
 # compact representation to the leaf cells:
 
-length(region), length(DGG.CellLookup(region))
+DGG.ncells(region), length(DGG.CellLookup(region))
 
 # Colouring by level makes the compact hierarchy visible.
 
-levels = DGG.level.(collect(region))
+levels = DGG.level.(DGG.cell_ids(region))
 
 fig = Figure(size = (620, 540))
 ax = Axis(fig[1, 1]; aspect = shape, limits = lims,
     xlabel = "longitude", ylabel = "latitude",
-    title = "$(length(region)) coverage cells over $(length(DGG.CellLookup(region))) leaves")
+    title = "$(DGG.ncells(region)) coverage cells over $(length(DGG.CellLookup(region))) leaves")
 heatmap!(ax, dem; colormap = :grays)
 p = dggpoly!(ax, region; color = levels, alpha = 0.75,
     colormap = cgrad(:managua, length(unique(levels)); categorical = true),
@@ -101,11 +101,12 @@ count(isnan, elevation)
 # ## Accumulate flow with D8
 #
 # Geomorphometry's verbs take this raster as it is: they read neighbours and
-# cell geometry off its `Cells` axis. One cell's area, in square metres:
+# cell geometry off its `Cells` axis. One cell's area, in the square of the manifold's
+# radius unit:
 
 area_per_cell = GM.cellarea(elevation, first(eachindex(elevation)))
 
-# `flowaccumulation` returns upstream area in square metres together with the
+# `flowaccumulation` returns upstream area in that same unit together with the
 # directions used to route it. The default D8 method sends all of a cell's
 # outflow to one neighbour:
 
@@ -173,7 +174,7 @@ function downhill((z, _), (zs, ids))
 end
 
 flow, drop = DGG.mapneighbors(downhill, elevation;
-    needs = (DGG.Value(vec(elevation)), DGG.Index(DGG.Local())))
+    needs = (DGG.Value(vec(elevation)), DGG.LocalIndex()))
 flow
 
 # `flow` stores the selected downstream index and `drop` stores its elevation
@@ -216,7 +217,7 @@ mean(mine[routed] .== vec(directions)[routed])
 
 # ## Which systems each method runs on
 #
-# `MultiOrderCoverage`, `regrid`, and `mapneighbors` share the DGGS interface;
+# `MultiLevelSet`, `regrid`, and `mapneighbors` share the DGGS interface;
 # their setup can be reused with another system. Among the Geomorphometry
 # methods shown here, D8 is portable across systems, while the advanced
 # methods require IGEO7 support for relative-cell arithmetic:

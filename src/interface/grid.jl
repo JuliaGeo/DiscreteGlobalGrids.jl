@@ -125,12 +125,12 @@ level
     rawid(c::AbstractCellID) -> Integer
 
 The encoded integer behind a typed cell id: the `UInt64` of an `H3Cell` or
-`Z7Cell`, the linear index of a [`LevelIndex`](@ref).
+`Z7Cell`, the linear index of a [`LevelCell`](@ref).
 
 This is the value to write to disk, print in hex, or hand to a C library — not
 an index, and not something to do arithmetic on unless the system documents
 what the arithmetic means. Round-tripping it back into a typed id needs the id
-type (and, for [`LevelIndex`](@ref)-style schemes, the level), so `rawid` is
+type (and, for [`LevelCell`](@ref)-style schemes, the level), so `rawid` is
 lossy on its own; prefer passing typed ids.
 """
 function rawid end
@@ -282,9 +282,10 @@ cell_geometry
 """
     cell_area(grid::AbstractGrid, c::AbstractCellID) -> Float64
 
-The true spherical area of cell `c`, in steradians. Multiply by `R^2` for area
-on a sphere of radius `R`; using [`authalic_sphere`](@ref) gives ellipsoidal
-area for an equal-area DGGS.
+The true spherical area of cell `c` on the grid's manifold, in the square of the
+manifold's radius: `radius²` of `best_manifold(grid)`. The default manifold is
+`Spherical()` as GeometryOpsCore constructs it; build the system on another
+manifold, e.g. `Spherical(; radius = 1.0)`, to work in other units.
 
 The generic fallback computes the spherical area of [`cell_geometry`](@ref).
 Systems must override when the published boundary only approximates the true
@@ -336,7 +337,7 @@ nonincident cell or return `nothing` inside coverage.
 The generic implementation descends [`treeify(grid)`](@ref treeify) to a
 candidate set and then tests point-in-cell; level grids with a closed-form
 inverse projection override it (and declare
-[`location_is_analytic`](@ref)) and should say what their tie rule is.
+[`has_analytic_location`](@ref)) and should say what their tie rule is.
 
 A [`CellVector`](@ref) answers the same question with its own local index, and
 `nothing` for a point whose cell it does not hold.
@@ -766,19 +767,20 @@ function raster_cap end
 # ===========================================================================
 
 """
-    query(grid::AbstractGrid, pred) -> Vector{<:AbstractCellID}
-    query(sys::AbstractHierarchicalGridSystem, pred; level::Integer) -> Vector{<:AbstractCellID}
+    query(grid::AbstractGrid, pred) -> Vector{Int}
 
-Every cell satisfying the spatial predicate `pred`, as a **sorted** `Vector` of
-typed cell ids.
+Every cell of `grid` satisfying the spatial predicate `pred`, as ascending
+**indices** in `1:ncells(grid)`. This is GridInterface's `query`; the methods
+here answer it for this package's grids with spherical semantics.
+[`cell_ids`](@ref)`(grid, pred)` answers the same cells as typed ids, and
+`cell_ids(sys, pred; level)` asks a system at one level.
 
 # Predicates
 
 Predicates are the re-exported DE9IM.jl wrappers (`Intersects(target)`,
 `Covers(target)`, `Touches(target)`, ...) and the centroid rule
 GridInterface's [`CentroidIn`](@ref)`(target)`, given spherical semantics by
-this package (on a grid, `query(grid, CentroidIn(target))` is GridInterface's
-and answers indices).
+this package.
 
 The target is a GeoInterface geometry, an `Extents.Extent`, or a
 `GO.UnitSpherical.SphericalCap`; `Base.parent(pred)` returns it. Lon/lat
@@ -788,9 +790,6 @@ targets are lifted to the unit sphere once, at the boundary of the call.
 
 Tree pruning may over-select candidates; prepared spherical predicates determine
 the exact result.
-
-The `sys` method answers at the requested `level` without materialising the
-level grid.
 """
 query
 

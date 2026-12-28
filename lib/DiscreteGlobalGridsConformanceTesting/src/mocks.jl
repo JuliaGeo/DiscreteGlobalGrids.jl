@@ -16,9 +16,9 @@ The level grids of a wrapped system are thin explicit types.
 """
 module Mocks
 
-import GridInterface as GrI
+import GridInterface
 using GridInterface: ncells, cell_id, localindex
-const Structured = GrI.Structured
+const Structured = GridInterface.Structured
 import DiscreteGlobalGrids.Hierarchy as H
 import GeometryOpsCore as GOC
 using GeometryOps.UnitSpherical: UnitSphericalPoint, SphericalCap, spherical_distance
@@ -36,7 +36,7 @@ export CubeSystem, CubeCell, CubeGrid, BrokenCovering, BrokenDescendantRange
 # GridInterface's and Hierarchy's terms.
 # ===========================================================================
 
-struct CubeCell <: GrI.AbstractCellID
+struct CubeCell <: GridInterface.AbstractCellID
     level::Int32
     idx::Int64
 end
@@ -140,13 +140,16 @@ end
 # --- the level grid: identity and the face hooks
 H.system(g::CubeGrid) = g.sys
 H.level(g::CubeGrid) = g.level
-GOC.best_manifold(::CubeGrid) = GOC.Spherical(; radius=1.0)
-GrI.isglobal(::CubeGrid) = true
-function GrI.cell_id(g::CubeGrid, i::Integer)
+# The system defines the manifold (the unit sphere: the cube's areas are solid
+# angles); its level grids report the system's.
+GOC.best_manifold(::CubeSystem) = GOC.Spherical(; radius=1.0)
+GOC.best_manifold(g::CubeGrid) = GOC.best_manifold(g.sys)
+GridInterface.isglobal(::CubeGrid) = true
+function GridInterface.cell_id(g::CubeGrid, i::Integer)
     1 <= i <= ncells(g) || throw(BoundsError(g, i))
     return CubeCell(g.level, i - 1)
 end
-GrI.localindex(g::CubeGrid, c::CubeCell) =
+GridInterface.localindex(g::CubeGrid, c::CubeCell) =
     (Int(c.level) == g.level && 0 <= c.idx < ncells(g)) ? Int(c.idx) + 1 : nothing
 Structured.nfaces(::CubeGrid) = 6
 Structured.facesize(g::CubeGrid, f) = (_n(g), _n(g))
@@ -173,28 +176,31 @@ end
 # ===========================================================================
 
 abstract type WrappedSystem <: H.AbstractHierarchicalGridSystem end
-for f in (:levels, :rootcells, :root_index, :has_sorted_subtrees, :has_congruent_refinement)
+for f in (:levels, :rootcells, :root_tree, :has_sorted_subtrees, :has_congruent_refinement)
     @eval H.$f(w::WrappedSystem) = H.$f(w.sys)
 end
 H.children(w::WrappedSystem, c) = H.children(w.sys, c)
 Base.parent(w::WrappedSystem, c) = Base.parent(w.sys, c)
 H.descendant_extent(w::WrappedSystem, c) = H.descendant_extent(w.sys, c)
 H.descendant_range(w::WrappedSystem, c, l::Integer) = H.descendant_range(w.sys, c, l)
+GOC.best_manifold(w::WrappedSystem) = GOC.best_manifold(w.sys)
 H.levelgrid(w::WrappedSystem, l::Integer) = SysGrid(H.levelgrid(w.sys, l), w)
 
 struct SysGrid{G,S}
     grid::G
     sys::S
 end
-GrI.isgrid(::SysGrid) = true
+GridInterface.isgrid(::SysGrid) = true
 H.system(g::SysGrid) = g.sys
 H.level(g::SysGrid) = H.level(g.grid)
-for (f, Ts) in GrI.WRAPPED_VERBS
-    args = GrI._fwd_args(Ts)
-    @eval GrI.$f(g::SysGrid, $(GrI._fwd_sig(Ts)...); kw...) = GrI.$f(g.grid, $(args...); kw...)
+for (f, Ts) in GridInterface.WRAPPED_VERBS
+    args = GridInterface._fwd_args(Ts)
+    @eval GridInterface.$f(g::SysGrid, $(GridInterface._fwd_sig(Ts)...); kw...) =
+        GridInterface.$f(g.grid, $(args...); kw...)
 end
-GrI.convertid(::Type{T}, g::SysGrid, c) where {T} = GrI.convertid(T, g.grid, c)
-GrI.cell_boundary!(buf::AbstractVector, g::SysGrid, i::Integer) = GrI.cell_boundary!(buf, g.grid, i)
+GridInterface.convertid(::Type{T}, g::SysGrid, c) where {T} = GridInterface.convertid(T, g.grid, c)
+GridInterface.cell_boundary!(buf::AbstractVector, g::SysGrid, i::Integer) =
+    GridInterface.cell_boundary!(buf, g.grid, i)
 
 """
     BrokenCovering(sys)

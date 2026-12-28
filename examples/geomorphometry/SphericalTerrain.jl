@@ -157,7 +157,7 @@ Store a subtree chunk and the halo needed by a one-ring stencil.
 
 * `descendant_range(sys, root, level)` is the contiguous index block a
   chunked store reads;
-* `halo(subtree(sys, root, level); connectivity)` supplies the outside grid
+* `halo(descendant_grid(sys, root, level); connectivity)` supplies the outside grid
   indices, ascending.
 
 Only chunk and halo values are copied from `z_whole`. Access elsewhere returns
@@ -182,7 +182,7 @@ function ChunkField(k::GridCtx, sys, root, level::Integer, z_whole::Vector{Float
         halo_connectivity::Connectivity = k.connectivity, halo = nothing)
     r = chunk_range(sys, root, level)
     hidx = halo === nothing ?
-        collect(DGG.halo(DGG.subtree(sys, root, level);
+        collect(DGG.halo(DGG.descendant_grid(sys, root, level);
             connectivity = halo_connectivity)) :
         sort!([DGG.localindex(k.grid, c) for c in halo])
     hc = [k.cells[p] for p in hidx]

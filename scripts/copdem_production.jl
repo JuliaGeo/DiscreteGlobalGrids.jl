@@ -163,7 +163,7 @@ function graphmisscheck(sys7, layout, srcspace, plan, todochunks, config)
     misses, checked = 0, 0
     for d in (n > 0 ? round.(Int, range(1, length(todochunks); length = n)) : Int[])
         a = DGG.columncell(layout, todochunks[d])
-        colspace = DGG.DGGSpace(DGG.subtree(sys7, a, config.level);
+        colspace = DGG.DGGSpace(DGG.descendant_grid(sys7, a, config.level);
             chunklevel = config.ancestor)
         col = GR.chunk_dependency_graph(colspace, srcspace; radius = plan.radius)
         row = GR.sourcesof(plan.graph, d)
@@ -515,7 +515,7 @@ function main(config = CONFIG)
         @sprintf("%.3e pixels, %s", Float64(ids.n), secs(time() - t0)))
     provider === nothing || say("lazy GLO-90 source: $(provider.baseurl), cache $(provider.cachedir)")
     for (o, p) in sort!(collect(real))
-        say("  real: $(tilestem(sys, DGG.LevelIndex(0, o)))  " *
+        say("  real: $(tilestem(sys, DGG.LevelCell(0, o)))  " *
             "$(round(filesize(p) / 2^10)) KiB")
     end
 

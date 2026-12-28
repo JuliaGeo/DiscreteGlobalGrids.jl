@@ -40,6 +40,7 @@ _inner(w::GenericFallbackSystem, l::Integer) = DGG.levelgrid(w.system, Int(l))
 
 # The canonical scheme only: the wrapper wires no conversions.
 DGG.cellidtypes(w::GenericFallbackSystem) = (first(DGG.cellidtypes(w.system)),)
+DGG.GOCore.best_manifold(w::GenericFallbackSystem) = DGG.GOCore.best_manifold(w.system)
 DGG.levels(w::GenericFallbackSystem) = DGG.levels(w.system)
 DGG.rootcells(w::GenericFallbackSystem) = DGG.rootcells(w.system)
 Base.parent(w::GenericFallbackSystem, c::AbstractCellID) = Base.parent(w.system, c)
@@ -89,7 +90,7 @@ function certify(sys; levels=(1, 2, 3))
         @test DGG.cell_boundary(grid, probe) ==
               DGG.cell_boundary(DGG.levelgrid(sys, first(levels)), probe)
         @test DGG.descendant_extent(wrapped, probe) == DGG.descendant_extent(sys, probe)
-        @test !DGG.location_is_analytic(grid)
+        @test !DGG.has_analytic_location(grid)
         # The fallbacks' known costs: the extent of a cell is the cap of its
         # boundary (allocating), and the area of a cell is its straight-edged
         # polygon, whose chords differ between a parent and its children, so an

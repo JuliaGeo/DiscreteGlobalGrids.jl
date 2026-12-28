@@ -26,7 +26,7 @@ Cells whose colour is `NaN` or `missing` are not drawn.
 
 ```julia
 sys = DGG.IGeo7System()
-cells = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(extent); level = 9))
+cells = DGG.CellVector(DGG.MultiLevelSet(sys, extent; level = 9))
 dggpoly(cells; color = elevation)
 ```
 

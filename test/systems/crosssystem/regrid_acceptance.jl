@@ -17,7 +17,7 @@ module RegridAcceptanceTests
 using Test
 import DiscreteGlobalGrids as DGG
 import GlobalRegridding as GR
-import GridInterface as GrI
+import GridInterface
 import DimensionalData as DD
 import DiskArrays
 import GeometryOps as GO
@@ -135,9 +135,9 @@ end
         # lookup on the grid's level chunks. Against the scan it replaces: a
         # wrong chunk would move the whole file onto one that is not the pole's,
         # where every read assertion below would still pass.
-        @test POLARCHUNK == findfirst(c -> GrI.cellat(DST, POLE) in GR._ownedindices(DST, c),
+        @test POLARCHUNK == findfirst(c -> GridInterface.cellat(DST, POLE) in GR._ownedindices(DST, c),
             1:GR._nchunks(DST))
-        @test GrI.cellat(DST, POLE) in POLARCELLS
+        @test GridInterface.cellat(DST, POLE) in POLARCELLS
     end
 
     held, heldstats = (resetreads!(DEM); polarchunk(DEM; budget = 2^30))

@@ -27,7 +27,7 @@ fig                                                                            #
 # resolutions. Choose a system for its cell geometry and compatibility with
 # your data, then choose a level for the cell size you need.
 #
-# This tutorial compares the global systems, finds a level from a size in metres,
+# This tutorial compares the global systems, finds a level from a cell size,
 # and checks the coordinate convention used to locate cells. The globes above
 # show cells roughly 800 km across. This tutorial compares five systems;
 # the [DGGS gallery](../all_dggs.md) shows the supported global systems.
@@ -76,13 +76,13 @@ using Statistics
 #
 # ## Find the level for a cell size
 #
-# `cellsize(sys, level)` is the typical cell width in metres, the side of a
-# square with the median cell's area:
+# `cellsize(sys, level)` is the typical cell width, the side of a square with
+# the median cell's area. It is in the radius unit of the system's manifold:
 
 DGG.cellsize(DGG.IGeo7System(), 5)
 
 # Use `levelfor` to choose the closest available level. It accepts a size in
-# metres, a raster, or another grid:
+# that same unit, a raster, or another grid:
 
 DGG.levelfor(DGG.IGeo7System(), 25_000)
 

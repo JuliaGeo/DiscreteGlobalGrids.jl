@@ -154,7 +154,7 @@ p1_shoelace(ring) = sum(ring[i][1] * ring[mod1(i + 1, length(ring))][2] -
 # quadrilateral of its own four sample sites, held in two chunks so every
 # stencil crosses a source-chunk seam. Its state is its own, so the generic
 # `dualcellat` path reads it rather than the wrapped grid's chart.
-struct P1DualSpace{S<:ToyLonLatSpace} <: GrI.AbstractWrappedGrid
+struct P1DualSpace{S<:ToyLonLatSpace} <: GridInterface.AbstractWrappedGrid
     space::S
     cell::GR.DualCell{Vector{Int},Vector{NTuple{2,Float64}}}
 end
@@ -173,14 +173,14 @@ GR.chartat(::GR.Sampler{<:P1DualSpace}, p) = toy_lonlat(p)
 
 # A source with neither a cell chart nor dual cells, so its sampler prepares no
 # state and it has no cells of its own to offer.
-struct P1PlainSpace{S<:ToyLonLatSpace} <: GrI.AbstractGrid
+struct P1PlainSpace{S<:ToyLonLatSpace} <: GridInterface.AbstractGrid
     space::S
 end
 
-GrI.ncells(s::P1PlainSpace) = ncells(s.space)
-GrI.cell_centroid(s::P1PlainSpace, i::Integer) = cellcentroid(s.space, i)
+GridInterface.ncells(s::P1PlainSpace) = ncells(s.space)
+GridInterface.cell_centroid(s::P1PlainSpace, i::Integer) = cellcentroid(s.space, i)
 GOCore.best_manifold(s::P1PlainSpace) = manifold(s.space)
-GrI.conformity(::P1PlainSpace) = GrI.NonConforming()
+GridInterface.conformity(::P1PlainSpace) = GridInterface.NonConforming()
 
 # One operator from every chunk pair, in the spaces' own local indices.
 function p1_assemble(plan, dst, src)

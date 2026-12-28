@@ -11,7 +11,7 @@
 #     contracts every system owes.
 #   * SELECTION-MODE tests. A5 is the first real system with
 #     `has_sorted_subtrees == false`, so `treeify`, `query` and
-#     `MultiOrderCoverage` take the generic substrate's fallback paths here —
+#     multi-order coverage take the generic substrate's fallback paths here —
 #     the materialised-selection cursor and the `(level, index)` set order —
 #     and this suite is where those paths meet a real grid rather than a mock.
 #
@@ -37,12 +37,16 @@ import GeometryOps: SpatialTreeInterface as STI
 const A5 = DGG.A5
 const A5N = A5.A5Native
 const S = A5.A5System()
+# Closed-form solid angles are asserted on the unit sphere: a system built on
+# `Spherical(; radius = 1.0)` reports `cell_area` in steradians. The default
+# manifold's scaling by `radius²` is pinned in `test/interface/sizing.jl`.
+const S1 = A5.A5System(; manifold = DGG.GOCore.Spherical(; radius = 1.0))
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(DGG.border(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.border(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(DGG.interior(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.interior(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 const SD = GO.UnitSpherical.spherical_distance
 
 # Complete levels, built by expanding the hierarchy one level at a time — never
@@ -288,7 +292,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         @test DGG.globalindex(g2, A5.A5Cell(A5N.WORLD_CELL)) === nothing
         @test DGG.globalindex(g2, A5.A5Cell(UInt64(60) << 58 | UInt64(1) << 55)) === nothing
         @test DGG.globalindex(g2, A5.A5Cell(DGG.rawid(RES2[1]) | UInt64(1))) === nothing
-        @test DGG.globalindex(g2, DGG.LevelIndex(2, 1)) === nothing
+        @test DGG.globalindex(g2, DGG.LevelCell(2, 1)) === nothing
     end
 
     # =======================================================================
@@ -412,14 +416,14 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # individual areas carry the authalic -> geodetic latitude conversion
         # and spread about 1% peak to peak; the sum is still 4pi.
         for (l, cells) in ((0, ROOTS), (1, RES1))
-            grid = DGG.levelgrid(S, l)
+            grid = DGG.levelgrid(S1, l)
             areas = [DGG.cell_area(grid, c) for c in cells]
             @test sum(areas) ≈ 4pi rtol = 1e-7
             @test maximum(areas) - minimum(areas) < 0.015 * maximum(areas)
         end
         # From level 2 the subdivided rings' spherical areas drift a fraction of
         # a per mille in the sum; that residual is the native geometry's.
-        res2_areas = [DGG.cell_area(DGG.levelgrid(S, 2), c) for c in RES2]
+        res2_areas = [DGG.cell_area(DGG.levelgrid(S1, 2), c) for c in RES2]
         @test sum(res2_areas) ≈ 4pi rtol = 1e-3
         @test maximum(res2_areas) - minimum(res2_areas) < 2e-2 * maximum(res2_areas)
 
@@ -947,7 +951,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
 
         # A subtree-rooted chunk answers in chunk-local indices, and its root is
         # the chunk's own cell rather than the synthetic whole-sphere node.
-        chunk = DGG.subtree(S, RES1[20], 4)
+        chunk = DGG.descendant_grid(S, RES1[20], 4)
         chunk_tree = DGG.treeify(chunk)
         @test DGG.Engine.node_cell(chunk_tree) == RES1[20]
         @test STI.split_weight(chunk_tree) == 64
@@ -968,7 +972,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         cap = GO.UnitSpherical.SphericalCap(GO.UnitSphericalPoint(0.0, 0.0, 1.0), 0.5)
         for l in (1, 2, 3)
             grid = DGG.levelgrid(S, l)
-            hits = DGG.query(grid, DGG.Intersects(cap))
+            hits = DGG.cell_ids(grid, DGG.Intersects(cap))
             @test issorted(hits)
             @test allunique(hits)
             @test eltype(hits) === A5.A5Cell
@@ -980,21 +984,21 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
             @test issubset(Set(inside), Set(hits))
             @test all(c -> GO.Extents.intersects(cap, DGG.cell_extent(grid, c)), hits)
             # The system-level form answers the same without a grid in hand.
-            @test DGG.query(S, DGG.Intersects(cap); level=l) == hits
+            @test DGG.cell_ids(S, DGG.Intersects(cap); level=l) == hits
         end
         # A lon/lat extent target, lifted to the sphere at the call boundary.
         ext = Extents.Extent(X=(-10.0, 10.0), Y=(40.0, 60.0))
-        hits = DGG.query(DGG.levelgrid(S, 3), DGG.Intersects(ext))
+        hits = DGG.cell_ids(DGG.levelgrid(S, 3), DGG.Intersects(ext))
         @test !isempty(hits)
         @test issorted(hits)
     end
 
     @testset "MultiLevelSet takes the (level, index) fallback sort" begin
         cap = GO.UnitSpherical.SphericalCap(GO.UnitSphericalPoint(0.0, 0.0, 1.0), 0.5)
-        set = DGG.query(S, DGG.MultiOrderCoverage(cap); level=4)
+        set = DGG.MultiLevelSet(S, cap; level=4)
         @test set isa DGG.MultiLevelSet
-        @test !isempty(set)
-        cells = collect(set)
+        @test DGG.ncells(set) > 0
+        cells = DGG.cell_ids(set)
         @test allunique(cells)
         @test all(c -> DGG.level(c) <= 4, cells)
         @test length(unique(DGG.level.(cells))) > 1     # genuinely multi-order
@@ -1012,7 +1016,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # that meets the target has itself or an ancestor in the set.
         grid4 = DGG.levelgrid(S, 4)
         owners = Set(cells)
-        @test all(DGG.query(grid4, DGG.Intersects(cap))) do c
+        @test all(DGG.cell_ids(grid4, DGG.Intersects(cap))) do c
             any(l -> DGG.ancestor(S, c, l) in owners, 0:4)
         end
     end

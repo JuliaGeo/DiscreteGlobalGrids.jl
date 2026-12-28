@@ -145,8 +145,9 @@ The unit sphere: a globe of radius one, with no flattening and no offset.
 
 The default space for a mesh built outside a plot, where there is no axis to
 take an ellipsoid from.  A height is then in units of that radius, so real
-elevations want scaling — `zs ./ 6.371e6` puts metres on it — and any other
-ellipsoid is the four-argument form.
+elevations want scaling by the radius of the grid's manifold —
+`zs ./ GeometryOpsCore.best_manifold(grid).radius` — and any other ellipsoid is
+the four-argument form.
 """
 GlobeTarget() = GlobeTarget(identity, 1.0, 0.0, 0.0)
 

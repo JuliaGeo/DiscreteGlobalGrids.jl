@@ -326,7 +326,7 @@ The DEM over `EXTENT`, regridded onto IGEO7 and returned over a `Cells` axis.
 Regridding a level-13 tile is by far the slowest step here, and nothing about
 it depends on the indicator or the camera, so `CACHE` names a file to keep the
 result in. Only the values go in it: the axis is rebuilt by re-running the
-`MultiOrderCoverage` query, which is a second's work and is a pure function of
+`MultiLevelSet` coverage, which is a second's work and is a pure function of
 the extent and the level, and a rebuilt axis is a plain `CellLookup` — which is
 what `mapneighbors`, Geomorphometry and `dggsurface` all take.
 """
@@ -351,7 +351,7 @@ function elevation_cube()
         level === nothing && (level = DGG.levelfor(sys, dem))
     end
 
-    region = DGG.query(sys, DGG.MultiOrderCoverage(EXTENT); level)
+    region = DGG.MultiLevelSet(sys, EXTENT; level)
     axis = DGG.Cells(DGG.CellLookup(region))
     ncells = length(axis)
 

@@ -74,7 +74,7 @@ over one 1x1-degree tile, 100,000 sample sites:
 
 - The `AbstractQuadFaceGridSystem` family declaration is not a shortcut: the
   family contract already obliges every subtype to supply `cellat`, alongside
-  `levels`, `cell_boundary`, `cell_centroid`, `descendant_extent` and `one_ring`.
+  `levels`, `cell_boundary`, `cell_centroid`, `node_extent` and `one_ring`.
 - Every shipped system locates directly, so every partial grid over one composes.
   The false side is exercised: the substrate suite's mock systems implement no
   `cellat`, and the conformance library's `GenericFallbackSystem` hides a real
@@ -261,7 +261,7 @@ read frames:
 | 9.63% | `cell_centroid` through `partial_grid.jl` and `level_grid.jl` |
 | 9.63% | `getindex` on the source's tile ids |
 | 6.67% | `_readdestination!` |
-| 5.93% | `cell_id` at `level_grid.jl:70` |
+| 5.93% | `cellindex` at `level_grid.jl:70` |
 
 Top self time is 3.70 % (`getindex`, and GC marking), and the Copernicus closed
 form itself is 2.22 % at `system.jl:307`. Before, `cellat` at `locate.jl:14` was

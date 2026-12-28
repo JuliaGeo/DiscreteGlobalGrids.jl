@@ -20,7 +20,7 @@ two different functions, and neither contains the other.**
 
 | side | cap | built by |
 |---|---|---|
-| graph | `chunkextents(DGGSpace) = space.caps` | `DGG.descendant_extent(sys, id)` — centroid of `cell_box`, radius = max distance to the `cell_boundary` ring, pad `Δλ²/16` |
+| graph | `chunkextents(DGGSpace) = space.caps` | `DGG.node_extent(sys, id)` — centroid of `cell_box`, radius = max distance to the `cell_boundary` ring, pad `Δλ²/16` |
 | executor | leaf entry of the level-0 frontier tree, via `_mappedfrontierchunks!` | `STI.node_extent(::BlockCursor)` → `_box_cap(_node_box(c), _leaf_pad(c))` — centre of the *node* box, radius = max distance to its four corners |
 
 `_node_box` (`src/systems/CopernicusDEM/cursor.jl:78`) returns, for a tile block,

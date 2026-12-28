@@ -32,7 +32,7 @@ import GridInterface: ncells
 using GridInterface.Structured: AbstractStructuredGrid, TopDownQuadtreeCursor, TileIndices
 import GridInterface.Structured: isstructured
 import GridInterface.Structured: nfaces, facesize, facevertex, faceindex, facecell, blockextent
-import GridInterface.Structured: hasfaceaxes, faceaxes, facecoords, faceperiod, facelocalindex
+import GridInterface.Structured: has_faceaxes, faceaxes, facecoords, faceperiod, facelocalindex
 import GridInterface.Structured: facecross, facefan
 # Dual-cell answers are fixed-capacity, as GridInterface's rings are.
 import SmallCollections
@@ -159,7 +159,7 @@ public narrowphase, UNNAMED_NARROW, validate_dependencies
 public restrict, isrestricted, subspace_dependencies
 public destinationchunks, destinationchunk, destinationrow
 # The relation's own inputs, kept: where per-chunk cap metadata lives.
-public hasextents, destinationextents, sourceextents
+public has_extents, destinationextents, sourceextents
 public destinationextent, sourceextent
 
 # DiscreteGlobalGrids answers the grid verbs for its grids (`treeify`,

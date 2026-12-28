@@ -131,7 +131,7 @@ function main_count()
         isempty(stem) || push!(stems, String(stem))
     end
     tilecells = parsestem.(Ref(sys), stems)
-    ordinals = [Int(c.index) for c in tilecells]
+    ordinals = [Int(c.cell_number) for c in tilecells]
     perm = sortperm(ordinals)
     stems = stems[perm]
     ordinals = ordinals[perm]
@@ -139,7 +139,7 @@ function main_count()
     allunique(ordinals) || error("tile list contains duplicate ordinals")
 
     g1 = DGG.levelgrid(sys, 1)
-    ranges = [let r = DGG.descendant_range(sys, DGG.LevelIndex(0, o), 1)
+    ranges = [let r = DGG.descendant_range(sys, DGG.LevelCell(0, o), 1)
                   Int(first(r)):Int(last(r))
               end for o in ordinals]
     srcids = CountConcatIds(g1, ranges)
@@ -174,7 +174,7 @@ function main_count()
     dstlonhalf = [count_lonhalfwidth(dstlat[d], dstrdeg[d]) for d in eachindex(dstcaps)]
     tilelat, tilelon = Float64[], Float64[]
     for ordinal in ordinals
-        lat, lon = CDCOUNT.tilecorner(sys, DGG.LevelIndex(0, ordinal))
+        lat, lon = CDCOUNT.tilecorner(sys, DGG.LevelCell(0, ordinal))
         push!(tilelat, lat + 0.5)
         push!(tilelon, lon + 0.5)
     end
@@ -212,7 +212,7 @@ function main_count()
     for s in samples
         bytes = headlength(stems[s])
         lengths[s] = bytes
-        lat_s, _ = CDCOUNT.tilecorner(sys, DGG.LevelIndex(0, ordinals[s]))
+        lat_s, _ = CDCOUNT.tilecorner(sys, DGG.LevelCell(0, ordinals[s]))
         ncols = CDCOUNT.ncols_at(sys, lat_s)
         @printf("| %s | `%s` | %.1f | %d | %d | %.3f |\n",
             BANDLABELS[bandindex(tilelat[s])], stems[s], tilelat[s], ncols,

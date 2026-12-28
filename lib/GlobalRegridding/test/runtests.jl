@@ -93,7 +93,7 @@ struct UnimplementedMethod <: AbstractRegriddingMethod end
         global_space = ToyLonLatSpace(8, 4)
         @test sum(graticule_area(global_space, i) for i in 1:ncells(global_space)) ≈ 4pi
         @test sum(GO.area(manifold(global_space), getcell(global_space, i))
-                  for i in 1:ncells(global_space)) ≈ 4pi
+                  for i in 1:ncells(global_space)) ≈ 4pi * GOCore.Spherical().radius^2
 
         # Cell rings are counter-clockwise from outside.
         oriented = GOCore.Spherical(; radius = 1.0, oriented = true)

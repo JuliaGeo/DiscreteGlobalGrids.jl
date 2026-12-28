@@ -3,7 +3,7 @@ module PartitionWorkerFixtures
 import DiscreteGlobalGrids as DGG
 import DimensionalData as DD
 import GlobalRegridding as GR
-import GridInterface as GrI
+import GridInterface
 
 partitioner_loaded() = any(name -> Base.get_extension(DGG, name) !== nothing,
     (:DiscreteGlobalGridsMetisExt, :DiscreteGlobalGridsKaHyParExt, :DiscreteGlobalGridsScotchExt))
@@ -29,8 +29,8 @@ end
 
 function regrid_fixture()
     system = DGG.S2System()
-    source = GrI.mockchunks(DGG.levelgrid(system, 1), DGG.Hierarchy.LevelChunks(0))
-    destination = GrI.mockchunks(DGG.levelgrid(system, 2), DGG.Hierarchy.LevelChunks(1))
+    source = GridInterface.mockchunks(DGG.levelgrid(system, 1), DGG.Hierarchy.LevelChunks(0))
+    destination = GridInterface.mockchunks(DGG.levelgrid(system, 2), DGG.Hierarchy.LevelChunks(1))
     data = Float64.(1:GR.ncells(source))
     plan = GR.ChunkedPlan(GR.NearestCell(), GR.Weighted(1.0), destination, source;
         dependencies=true)

@@ -8,7 +8,7 @@ module HierarchyTests
 
 using Test
 include("grids.jl")
-const STI = GrI.STI
+const STI = GridInterface.STI
 using GridInterface.Structured
 
 leaves(tree) = (out = Int[]; STI.depth_first_search(i -> (push!(out, i); nothing), _ -> true, tree); sort!(out))
@@ -30,15 +30,15 @@ end
     @test localindex(lg, QuadCell(2, 4)) == 5
     @test localindex(lg, QuadCell(1, 0)) === nothing
     @test level(cell_id(lg, 1)) == 2
-    @test GrI.Indices.toindex(lg, 3, Index(QuadCell)) == QuadCell(2, 2)
+    @test cell_id(lg, 3, QuadCell) == QuadCell(2, 2)
 end
 
 @testset "location and neighbours of a level grid" begin
     lg = levelgrid(QuadSystem(4), 3)
-    @test cellat(lg, (0.3, 0.7)) == GrI.fallback_cellat(GOC.Planar(), lg, (0.3, 0.7))
+    @test cellat(lg, (0.3, 0.7)) == GridInterface.fallback_cellat(GOC.Planar(), lg, (0.3, 0.7))
     @test_noalloc cellat(lg, (0.3, 0.7))
     lg = levelgrid(QuadSystem(3), 2)
-    @test sort(neighbors(lg, 1)) == sort(GrI.fallback_neighbors(GOC.Planar(), lg, 1, Vertex()))
+    @test sort(neighbors(lg, 1)) == sort(GridInterface.fallback_neighbors(GOC.Planar(), lg, 1, Vertex()))
 end
 
 @testset "tree" begin
@@ -113,7 +113,7 @@ end
     @test conformity(m) isa NonConforming
     @test_throws ArgumentError dual(m)
     @test leaves(treeify(m)) == 1:10
-    @test location_is_analytic(m)
+    @test has_analytic_location(m)
     @test cellat(m, (0.1, 0.1)) == localindex(m, QuadCell(1, 0))
     @test cellat(m, (0.6, 0.6)) == localindex(m, QuadCell(1, 3))
     @test cell_area(m, localindex(m, QuadCell(3, 40))) ≈ 1 / 64
@@ -180,7 +180,7 @@ end
     ss = subset(r, [2, 5, 9])           # a subset of a subset restricts twice
     @test sort!(walk(treeify(ss))) == 1:3 && index_span(treeify(ss)) == 1:3
     @test leaves(subtree(r, ss)) == [2, 5, 9]
-    @test GrI.Trees.own_tree(g, 4) isa HierarchyCursor
+    @test GridInterface.Trees.own_tree(g, 4) isa HierarchyCursor
 end
 
 @testset "restriction laws over the hierarchy cursors" begin
@@ -214,9 +214,9 @@ end
     end
     sys = QuadSystem(5); qg = levelgrid(sys, 4)
     for cs in cellsets(qg), hint in (ForQueries(), Balanced(), ForSweeps())
-        cells = collect(Int, cs isa GrI.AbstractGrid ? parentindices(cs) : cs)
+        cells = collect(Int, cs isa GridInterface.AbstractGrid ? parentindices(cs) : cs)
         @test laws(subtree(qg, cs; leaf_capacity=hint), cells, qg, identity)
-        cs isa GrI.AbstractGrid && continue
+        cs isa GridInterface.AbstractGrid && continue
         # (e) a subset's own tree emits its local indices, which name the parent's cells
         s = subset(qg, cells)
         @test laws(treeify(s; leaf_capacity=hint), collect(1:length(cells)), qg, k -> cells[k])
@@ -225,7 +225,7 @@ end
     # the same laws over a selection cursor, which no test system's own tree is
     sel = H.SelectionCursor(H.LevelFrontier(qg, sys, 4); bucket=4)
     for cs in cellsets(qg)
-        cells = collect(Int, cs isa GrI.AbstractGrid ? parentindices(cs) : cs)
+        cells = collect(Int, cs isa GridInterface.AbstractGrid ? parentindices(cs) : cs)
         @test laws(MaskedCursor{false}(sel, cells), cells, qg, identity)
         @test laws(MaskedCursor{true}(sel, cells), collect(1:length(cells)), qg, k -> cells[k])
     end

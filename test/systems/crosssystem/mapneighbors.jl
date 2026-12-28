@@ -9,8 +9,8 @@ import Extents
 using Random: shuffle, Xoshiro
 
 using DiscreteGlobalGrids: levelgrid, cell_id, localindex, neighbors, ring,
-    mapneighbors, foreachneighbors, StorageOrder, adjacency, subtree,
-    PartialGrid, CellVector, CellLookup, Cells, MultiOrderCoverage,
+    mapneighbors, foreachneighbors, StorageOrder, adjacency, descendant_grid,
+    PartialGrid, CellVector, CellLookup, Cells, MultiLevelSet,
     AuthalicSystem, Vertex, Edge, query, system, level, neighborcount,
     Neighbors, Values, NeighborSlices, Disc, Ring, Cell
 
@@ -38,7 +38,7 @@ end
 const TILE = Extents.Extent(X=(10.0, 11.0), Y=(46.0, 47.0))
 
 rooted_pg(sys, base, depth) =
-    subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth)
+    descendant_grid(sys, cell_id(levelgrid(sys, base), 3), base + depth)
 
 # Include cell index, neighbour indices, and ring order in one result.
 probe(c, nbrs) =
@@ -53,7 +53,7 @@ naive(cv; connectivity = Vertex()) =
 
 @testset "$(syslabel(sys))" for (sys, base, depth, covlvl) in SWEEP
     sub = CellVector(rooted_pg(sys, base, depth))
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=covlvl))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=covlvl))
 
     @testset "$label" for (label, cv) in
                           ("one rooted subtree" => sub,
@@ -178,7 +178,7 @@ end
 
 @testset "the sequential sweep allocates nothing" begin
     sys = DGG.IGeo7System()
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=8))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=8))
     s = IndexSum(Ref(0))
     foreachneighbors(s, coverage)
     @test @allocated(foreachneighbors(s, coverage)) == 0
@@ -372,7 +372,7 @@ const SELECTORS = (Disc(0), Disc(1), Disc(2), Disc(3), Ring(1), Ring(2), Ring(3)
         (sys, base, depth, covlvl) in SWEEP
 
     sub = CellVector(rooted_pg(sys, base, depth))
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=covlvl))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=covlvl))
 
     # What `conns` skips, and why it is safe to skip it.
     @test ishexwalk(sys) ==

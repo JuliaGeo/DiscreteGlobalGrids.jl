@@ -24,7 +24,7 @@ if HAS_ZARR
 
 import DimensionalData as DD
 using DimensionalData: Lookups
-using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
+using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
     levelgrid, ncells, cell_id, Cells, CellVector, CellLookup, DGGSFormatError,
     dggread, dggwrite, StoreDescription
 using DiscreteGlobalGrids.Encodings: idselect, idranges, DenseEncoding,

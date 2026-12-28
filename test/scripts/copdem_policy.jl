@@ -379,7 +379,7 @@ end
     @test GR.ndestinationchunks(graph) == 3
     # A relation built from caps keeps them, so a consumer that needs a chunk's
     # extent — the lazy executor's wave costing — reads it here.
-    @test GR.hasextents(graph)
+    @test GR.has_extents(graph)
     @test GR.sourceextents(graph) === srccaps
 
     keys = [morton2(round(Int, p[1]) + 180, round(Int, p[2]) + 90) for p in srcpts]

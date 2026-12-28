@@ -75,9 +75,10 @@ parent(back) === m.pixels
 #
 # Masking removes the bright galactic plane before computing an off-plane
 # statistic. Equal-area cells make a plain `mean` an areal mean; each pixel
-# represents `4π / npix` steradians.
+# represents `4π / npix` steradians. `cell_area` is in the square of the radius unit of the
+# grid's manifold, so divide by that `radius²` for the solid angle:
 
-DGG.cell_area(grid, first(lookup)) ≈ 4pi / DGG.ncells(grid)
+DGG.cell_area(grid, first(lookup)) / DGG.GOCore.best_manifold(grid).radius^2 ≈ 4pi / DGG.ncells(grid)
 
 # The mask keeps cell centres more than 20° from the plane. Boolean indexing
 # returns a `DimArray` whose lookup carries the surviving cells:
@@ -179,6 +180,6 @@ fig2
 # ids, and `globalindex` maps those ids to indices in the level grid, so the
 # same cone statistic works without a `DimArray`:
 
-ids = DGG.query(grid, DGG.Intersects(cone))
+ids = DGG.cell_ids(grid, DGG.Intersects(cone))
 idx = DGG.globalindex.(grid, ids)
 mean(m.pixels[idx]) ≈ mean(incone)

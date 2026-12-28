@@ -17,7 +17,7 @@ Throws `ArgumentError` unless the ratio is exact; column counts scale by the sam
 end
 
 """
-    refine(coarse::CopernicusDEMSystem, fine::CopernicusDEMSystem, c) -> Vector{LevelIndex}
+    refine(coarse::CopernicusDEMSystem, fine::CopernicusDEMSystem, c) -> Vector{LevelCell}
 
 **Module-local**: call it as `DiscreteGlobalGrids.CopernicusDEM.refine`.
 
@@ -34,26 +34,26 @@ The post at coarse `(j, i)` coincides with fine `(k*j, k*i)`.
     GLO-90 is not a 3x3 mean of public GLO-30. This relates cells, not values.
 """
 function refine(coarse::CopernicusDEMSystem, fine::CopernicusDEMSystem,
-        c::DGG.LevelIndex)
+        c::DGG.LevelCell)
     k = nesting_factor(coarse, fine)
     r, q, j, i = decode(coarse, c)
     # Level 0 is the same tile lattice at both resolutions.
-    DGG.level(c) == 0 && return [DGG.LevelIndex(0, tileordinal(r, q))]
+    DGG.level(c) == 0 && return [DGG.LevelCell(0, tileordinal(r, q))]
     nc = ncols(fine, r)
     base = tilebase(fine, r, q) + Int64(k) * Int64(j) * nc + Int64(k) * Int64(i)
-    out = Vector{DGG.LevelIndex}(undef, k * k)
+    out = Vector{DGG.LevelCell}(undef, k * k)
     n = 0
     for a in 0:(k - 1)
         rowstart = base + Int64(a) * nc
         for b in 0:(k - 1)
-            out[n += 1] = DGG.LevelIndex(1, rowstart + Int64(b))
+            out[n += 1] = DGG.LevelCell(1, rowstart + Int64(b))
         end
     end
     return out
 end
 
 """
-    coarsen(fine::CopernicusDEMSystem, coarse::CopernicusDEMSystem, c) -> LevelIndex
+    coarsen(fine::CopernicusDEMSystem, coarse::CopernicusDEMSystem, c) -> LevelCell
 
 **Module-local**: call it as `DiscreteGlobalGrids.CopernicusDEM.coarsen`.
 
@@ -61,10 +61,10 @@ Returns the same tile at level 0 or coarse pixel `(j ÷ k, i ÷ k)` at level 1.
 This is the exact inverse of [`refine`](@ref); its warnings also apply.
 """
 function coarsen(fine::CopernicusDEMSystem, coarse::CopernicusDEMSystem,
-        c::DGG.LevelIndex)
+        c::DGG.LevelCell)
     k = nesting_factor(coarse, fine)
     r, q, j, i = decode(fine, c)
-    DGG.level(c) == 0 && return DGG.LevelIndex(0, tileordinal(r, q))
-    return DGG.LevelIndex(1, tilebase(coarse, r, q) +
+    DGG.level(c) == 0 && return DGG.LevelCell(0, tileordinal(r, q))
+    return DGG.LevelCell(1, tilebase(coarse, r, q) +
                              Int64(j ÷ k) * ncols(coarse, r) + Int64(i ÷ k))
 end

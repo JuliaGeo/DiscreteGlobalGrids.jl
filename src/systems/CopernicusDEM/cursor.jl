@@ -544,11 +544,11 @@ end
 # `maxlen`. Ids ascend strictly, so `id(p+k) - id(p) - k` never decreases and a
 # binary search finds the last `k` where it is still zero.
 function _idrun(grid, p::Int, maxlen::Int)
-    base = DGG.cell_id(grid, p).index
+    base = DGG.cell_id(grid, p).cell_number
     lo, hi = 0, maxlen - 1
     while lo < hi
         mid = (lo + hi + 1) >> 1
-        if DGG.cell_id(grid, p + mid).index - base == mid
+        if DGG.cell_id(grid, p + mid).cell_number - base == mid
             lo = mid
         else
             hi = mid - 1

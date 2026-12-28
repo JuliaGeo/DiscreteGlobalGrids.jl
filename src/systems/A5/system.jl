@@ -2,12 +2,16 @@
 # `quintant * 4^(level-1) + S + 1`. Level 0 uses origin order.
 
 """
-    A5System() <: AbstractHierarchicalGridSystem
+    A5System(; manifold = Spherical()) <: AbstractHierarchicalGridSystem
+
+`manifold` is the sphere the system's grids lie on, and so their unit of length:
+areas are in the square of its radius and cell sizes in its radius. The default
+is `GeometryOpsCore.Spherical()`; see `best_manifold`.
 
 The [A5](https://a5geo.org) dodecahedral pentagonal grid at resolutions `0:29`.
 The canonical id is [`A5Cell`](@ref); projection, hierarchy, geometry, and
 adjacency follow upstream a5. A5 is equal-area on the *ellipsoid* and its
-coordinates are geodetic, so unit-sphere [`cell_area`](@ref) carries the
+coordinates are geodetic, so spherical [`cell_area`](@ref) carries the
 authalic conversion and varies about 1% peak to peak within a level, still
 summing to 4π. Being geodetic already, this system cannot be wrapped in
 [`AuthalicSystem`](@ref) — that wrapper converts a system that publishes
@@ -16,7 +20,13 @@ authalic latitude, and A5 has done the conversion itself.
 The encoding also represents a level `-1` world cell and 42 of 60 level-30
 quintants; neither belongs to a complete system level.
 """
-struct A5System <: AbstractHierarchicalGridSystem end
+struct A5System <: AbstractHierarchicalGridSystem
+    manifold::DGG.Sphere
+    A5System(; manifold::DGG.GOCore.Spherical=DGG.GOCore.Spherical()) = new(DGG.sphere(manifold))
+end
+
+DGG.GOCore.best_manifold(sys::A5System) = sys.manifold
+Base.show(io::IO, sys::A5System) = DGG.show_system(io, "A5System", sys.manifold)
 
 # Grid descriptor for all cells at one A5 resolution.
 #
@@ -24,7 +34,6 @@ struct A5System <: AbstractHierarchicalGridSystem end
 # root indices. Use a `PartialGrid` for deep queries.
 const A5LevelGrid = HierarchicalLevelGrid{A5System}
 
-Base.show(io::IO, ::A5System) = print(io, "A5System()")
 
 
 # ===========================================================================
@@ -118,7 +127,7 @@ to level-1 quintant fan-out.
 has_sorted_subtrees(::A5System) = false
 
 # `lonlat_to_cell` is the inverse projection, so location reads the point.
-GridInterface.location_is_analytic(::A5LevelGrid) = true
+GridInterface.has_analytic_location(::A5LevelGrid) = true
 
 """
     cap_inflation(::A5System) -> Float64

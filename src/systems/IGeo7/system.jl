@@ -79,7 +79,11 @@ is_valid_cell(c::Z7Cell) = is_valid_cell(c.id)
 # ---------------------------------------------------------------------------
 
 """
-    IGeo7System() <: AbstractHierarchicalGridSystem
+    IGeo7System(; manifold = Spherical()) <: AbstractHierarchicalGridSystem
+
+`manifold` is the sphere the system's grids lie on, and so their unit of length:
+areas are in the square of its radius and cell sizes in its radius. The default
+is `GeometryOpsCore.Spherical()`; see `best_manifold`.
 
 An aperture-7 hexagonal hierarchy on the icosahedron using the Snyder ISEA
 chart and [`Z7Cell`](@ref) identifiers. Level `r` contains `10·7^r + 2` cells:
@@ -89,7 +93,13 @@ pentagons six; child cells can overhang the parent boundary.
 [`cell_area`](@ref) measures the published great-circle corner ring.
 [`equal_area_steradians`](@ref) returns the distinct nominal Snyder-chart area.
 """
-struct IGeo7System <: AbstractHierarchicalGridSystem end
+struct IGeo7System <: AbstractHierarchicalGridSystem
+    manifold::DGG.Sphere
+    IGeo7System(; manifold::DGG.GOCore.Spherical=DGG.GOCore.Spherical()) = new(DGG.sphere(manifold))
+end
+
+DGG.GOCore.best_manifold(sys::IGeo7System) = sys.manifold
+Base.show(io::IO, sys::IGeo7System) = DGG.show_system(io, "IGeo7System", sys.manifold)
 
 DGG.cellidtypes(::IGeo7System) = (Z7Cell,)
 
@@ -98,7 +108,7 @@ DGG.levels(::IGeo7System) = 0:MAX_RESOLUTION
 DGG.has_sorted_subtrees(::IGeo7System) = true
 
 # The gnomonic inverse and the Z7 digit walk name the cell from the point.
-GridInterface.location_is_analytic(::DGG.HierarchicalLevelGrid{IGeo7System}) = true
+GridInterface.has_analytic_location(::DGG.HierarchicalLevelGrid{IGeo7System}) = true
 
 # Hexagons and pentagons: vertex adjacency and edge adjacency coincide, so the
 # bound is 6 under either connectivity (a pentagon reaches 5).
@@ -361,8 +371,8 @@ Nominal Snyder-chart solid angle: `4π/(10·7^r)` for a level-`r` hexagon and
 `5/6` of that for a pentagon. This differs from [`cell_area`](@ref), which
 measures the published great-circle corner ring — a structural gap, not a
 numerical one: the rings tile exactly but run +1.6% on level-1 hexagons and
-−9.9% on pentagons, narrowing as cells shrink. Multiply by
-`ISEA.R_AUTHALIC^2` for ellipsoidal area.
+−9.9% on pentagons, narrowing as cells shrink. Multiply by the squared radius
+of the grid's manifold for an area in its units.
 """
 function equal_area_steradians(c::Z7Cell)
     res = _geometry_checked(c.id)
@@ -537,7 +547,7 @@ end
 """
     subtree_border_count(sys::IGeo7System, c::Z7Cell, l::Integer) -> Int
 
-The size of `border(subtree(sys, c, l))` without enumerating it: `3^(d+1) − 3` for a
+The size of `border(descendant_grid(sys, c, l))` without enumerating it: `3^(d+1) − 3` for a
 hexagon subtree and `5·(3^d − 1)/2` for a pentagon one, `d = l - level(c)`.
 """
 function subtree_border_count(::IGeo7System, c::Z7Cell, l::Integer)

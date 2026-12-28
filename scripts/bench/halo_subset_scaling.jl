@@ -25,9 +25,9 @@ sys = HEALPixSystem()
 root = cell_id(levelgrid(sys, 0), 1)
 
 # Stable control that does not use the subset path.
-whole = subtree(sys, root, 10)
+whole = descendant_grid(sys, root, 10)
 control = best(() -> collect(halo(whole)))
-@printf("control  halo(subtree(HEALPix, level-0 root, l = 10))  %8.3f ms\n\n", control)
+@printf("control  halo(descendant_grid(HEALPix, level-0 root, l = 10))  %8.3f ms\n\n", control)
 
 # Former batching boundary.
 

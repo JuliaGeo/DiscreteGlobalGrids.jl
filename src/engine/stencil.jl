@@ -150,8 +150,8 @@ neighborcount(cv::CellVector, c::AbstractCellID;
 # ===========================================================================
 
 # The generic route, for a grid with no faster membership test than its own
-# `localindex`. A complete level grid lands here too, where the clip is a
-# no-op.
+# `localindex`. A complete level grid has its own methods below, where there is
+# nothing to clip.
 @inline function _indices(sub, cells::SmallCollections.SmallVector{N}) where {N}
     # Build mutably, then freeze once. Repeated immutable `SmallVector.push`
     # copies the inline payload at every surviving neighbour and is slower than
@@ -164,14 +164,56 @@ neighborcount(cv::CellVector, c::AbstractCellID;
     return SmallCollections.SmallVector(out)
 end
 
+# One pass into a result sized once: the candidates bound the answer, so the
+# vector is allocated at that length and trimmed, never grown.
 function _indices(sub, cells)
-    out = Int[]
+    out = Vector{Int}(undef, length(cells))
+    n = 0
     for nb in cells
         p = localindex(sub, nb)
-        p === nothing || push!(out, p)
+        p === nothing && continue
+        @inbounds out[n += 1] = p
     end
+    n == length(out) || resize!(out, n)
     return out
 end
+
+# On a complete level nothing is clipped — every cell the system answers with
+# is a cell of the level — and the local index IS the system's global one. So a
+# heap answer (`k >= 2`) is not copied into a second vector: the ids are read as
+# indices in place, one `globalindex` per element looked at. The id form the
+# system built is the only allocation, which is what it cost before indices
+# were the primary spelling.
+#
+# `LevelIndices(grid, cells)` is that reading: `v[i] == localindex(grid,
+# cells[i])`, computed on access. `collect` it for a `Vector{Int}`.
+struct LevelIndices{G<:HierarchicalLevelGrid,V<:AbstractVector} <: AbstractVector{Int}
+    grid::G
+    cells::V
+end
+
+Base.size(v::LevelIndices) = size(v.cells)
+Base.showarg(io::IO, ::LevelIndices, toplevel) = print(io, "LevelIndices")
+Base.IndexStyle(::Type{<:LevelIndices}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(v::LevelIndices, i::Int) =
+    _level_index(v.grid, v.cells[i])
+
+# `_canonical` has nothing to decide for a cell the grid's own system just
+# produced, so this is the system's index walk and nothing else.
+@inline _level_index(grid::HierarchicalLevelGrid, c::AbstractCellID) =
+    globalindex(grid.system, c)::Int
+
+@inline function _indices(grid::HierarchicalLevelGrid,
+        cells::SmallCollections.SmallVector{N}) where {N}
+    out = SmallCollections.MutableSmallVector{N,Int}()
+    for nb in cells
+        push!(out, _level_index(grid, nb))
+    end
+    return SmallCollections.SmallVector(out)
+end
+
+@inline _indices(grid::HierarchicalLevelGrid, cells::AbstractVector) =
+    LevelIndices(grid, cells)
 
 """
     neighbors(grid::AbstractGrid, p::Int, k = 1; connectivity = Vertex()) -> AbstractVector{Int}
@@ -181,34 +223,63 @@ The neighbourhood of the cell at **local index** `p`, as in-set local indices in
 the same counter-clockwise order the id form answers in. `p` outside
 `1:ncells(grid)` is a `BoundsError`, from [`cell_id`](@ref).
 
+Only an `AbstractVector{Int}` is promised. The one-ring is a fixed-capacity
+`SmallVector`; a wider answer on a complete level is a lazy view of the
+system's id answer, converting each index as it is read, so it costs no second
+vector — `collect` it to hold the indices.
+
 See [`neighbors`](@ref) for the contract these keep, and [`adjacency`](@ref)
 for a whole region's worth at once.
 """
-neighbors(grid::AbstractGrid, p::Int, k::Integer = 1;
+# Inlined, and with `k` propagated: the answer's container follows `k` (inline
+# at `k == 1`, a view of the system's heap answer beyond), so a caller that
+# names `k` gets the one concrete type, and one that does not gets the small
+# union split at the call site instead of a boxed return.
+Base.@constprop :aggressive @inline neighbors(grid::AbstractGrid, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
     _indices(grid, neighbors(grid, cell_id(grid, p), Int(k); connectivity))
 
-ring(grid::AbstractGrid, p::Int, k::Integer;
+Base.@constprop :aggressive @inline ring(grid::AbstractGrid, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
     _ring_indices(grid, grid, cell_id(grid, p), Int(k), connectivity)
 
-# The one-ring is `neighbors(grid, c, 1)` by contract (ring 1 is the whole
-# disc) and arrives in the system's fixed-capacity `SmallVector`, which the
-# conversion keeps; a wider ring's capacity depends on the run-time `k`, so its
-# container is not a compile-time fact and the conversion pins it to a
-# `Vector{Int}` instead of letting the answer's type depend on `k`.
-@inline function _ring_indices(sub, grid, c::AbstractCellID, k::Int, connectivity::Connectivity)
-    k == 1 && return _indices(sub, neighbors(grid, c, 1; connectivity))
-    return _vector_indices(sub, ring(grid, c, k; connectivity))
+# The authalic wrapper keeps the wrapped grid's indices and its adjacency, so
+# its index forms are the wrapped grid's — whichever of the routes here that is.
+Base.@constprop :aggressive @inline neighbors(grid::AuthalicGrid, p::Int, k::Integer = 1;
+        connectivity::Connectivity = Vertex()) =
+    neighbors(grid.grid, p, k; connectivity)
+
+Base.@constprop :aggressive @inline ring(grid::AuthalicGrid, p::Int, k::Integer;
+        connectivity::Connectivity = Vertex()) =
+    ring(grid.grid, p, k; connectivity)
+
+# The id selector on a complete level, `neighbors(grid, p, CellID{T}())`, in the grid's
+# canonical scheme: the system's one-ring is already those ids, so it is handed
+# back as it came instead of going to indices and lazily back again, which is
+# what GridInterface's generic method does for an index-native grid. Any other
+# `T` — another declared scheme, or one to refuse — stays that method's.
+function neighbors(grid::HierarchicalLevelGrid, p::Int, sel::CellID{T};
+        connectivity::Connectivity = Vertex()) where {T<:AbstractCellID}
+    T === first(cellidtypes(grid)) || return invoke(neighbors,
+        Tuple{Any,Integer,CellID{T}}, grid, p, sel; connectivity)
+    return neighbors(grid, cell_id(grid, p), 1; connectivity)
 end
 
-function _vector_indices(sub, cells)
-    out = Int[]
-    for nb in cells
-        p = localindex(sub, nb)
-        p === nothing || push!(out, p)
-    end
-    return out
+# The wrapper names the same cells by the same ids, so it keeps the route above
+# rather than demoting the selector to the generic method.
+neighbors(grid::AuthalicGrid, p::Int, sel::CellID{T};
+        connectivity::Connectivity = Vertex()) where {T<:AbstractCellID} =
+    neighbors(grid.grid, p, sel; connectivity)
+
+# The one-ring is `neighbors(grid, c, 1)` by contract (ring 1 is the whole
+# disc) and arrives in the system's fixed-capacity `SmallVector`, which the
+# conversion keeps; a wider ring's capacity depends on the run-time `k`, so the
+# system answers it in a `Vector` and the conversion follows the container it
+# is handed — a `Vector{Int}` on a subset, the lazy `LevelIndices` on a
+# complete level — rather than letting the answer's type depend on `k`.
+@inline function _ring_indices(sub, grid, c::AbstractCellID, k::Int, connectivity::Connectivity)
+    k == 1 && return _indices(sub, neighbors(grid, c, 1; connectivity))
+    return _indices(sub, ring(grid, c, k; connectivity))
 end
 
 """
@@ -312,7 +383,7 @@ than approximated away.
 
 Where children do not tile their parent — IGEO7 and H3 (aperture 7) and A5 —
 a member's footprint is NOT its descendants' union, and no level-`L` statement
-can be a statement about the drawn polygons; see [`MultiOrderCoverage`](@ref)
+can be a statement about the drawn polygons; see [`MultiLevelSet`](@ref)
 for the size of that gap. The answer there is the hierarchy's, which is the
 same relation [`border`](@ref) is defined by, and it is consistent with
 every other subtree verb in this package. That is a carve-out about the

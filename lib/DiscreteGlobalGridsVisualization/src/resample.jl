@@ -19,10 +19,6 @@
 # more than the viewport — a `buffer` factor around it — and stands until the
 # view leaves that window or the zoom changes enough to want another level.
 
-# WGS84 authalic radius, in metres: the sphere `DiscreteGlobalGrids.cellsize`
-# lays its areas on, so the two agree about what a metre is.
-const EARTH_RADIUS = 6371007.180918475
-
 """
     to_pixels(pv, resolution, p) -> (Point2d, depth)
 
@@ -257,18 +253,20 @@ function cellpixels_at(pyr::CellPyramid, level::Integer, scales::Vector{Float64}
     isempty(scales) && return 0.0
     scale = length(scales) == 1 ? scales[1] :
         partialsort(copy(scales), (length(scales) + 1) ÷ 2)
-    return scale * levelsize(pyr, level) / EARTH_RADIUS
+    return scale * levelsize(pyr, level)
 end
 
 """
     levelsize(pyramid, level) -> Float64
 
-The typical width of a cell of `level`, in metres, remembered between frames
-because a level's size is a property of the system and a view asks for it every
-time it changes.
+The typical width of a cell of `level` as an angle, in radians: the system's
+`cellsize`, which is in the length unit of its manifold, over that manifold's
+radius. An angle is the same on every manifold, so it is remembered between
+frames by system type alone; a view asks for it every time it changes.
 """
 levelsize(pyr::CellPyramid, level::Integer) =
-    get!(() -> DGG.cellsize(pyr.system, level; samples = 64),
+    get!(() -> DGG.cellsize(pyr.system, level; samples = 64) /
+               DGG.GOCore.best_manifold(pyr.system).radius,
         LEVEL_SIZES, (nameof(typeof(pyr.system)), Int(level)))
 
 const LEVEL_SIZES = Dict{Tuple{Symbol, Int}, Float64}()

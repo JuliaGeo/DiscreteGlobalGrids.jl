@@ -9,7 +9,7 @@ module DGGSIOXdggsPythonTests
 
 using Test
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: HEALPixSystem, CellVector, CellLookup, Cells, LevelIndex,
+using DiscreteGlobalGrids: HEALPixSystem, CellVector, CellLookup, Cells, LevelCell,
     levelgrid, ncells, cell_id, cell_centroid
 import DimensionalData as DD
 using CondaPkg: CondaPkg, PkgSpec
@@ -82,7 +82,7 @@ else
         @test facts["first_id"] == "0"
         @test occursin("tas", facts["data_vars"])
 
-        lon, lat = lonlat(Tuple(cell_centroid(grid, LevelIndex(3, 0))))
+        lon, lat = lonlat(Tuple(cell_centroid(grid, LevelCell(3, 0))))
         @test parse(Float64, facts["first_lon"]) ≈ lon atol = 1e-9
         @test parse(Float64, facts["first_lat"]) ≈ lat atol = 1e-9
     end

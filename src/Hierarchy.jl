@@ -29,12 +29,12 @@ import GridInterface: AbstractGrid, AbstractWrappedGrid, Extents, GOC, RangeCat,
 import GridInterface.Indices: AbstractCellID, GridRelation, NoParent, cell_id, cellidtypes, globalindex,
     gridrelation, localindex, parentindices
 import GridInterface.Geometry: Overlapping, Tessellating, cell_area, cell_boundary, cell_centroid, cell_contains,
-    cell_corners, cell_extent, cell_geometry, cell_geometry_is_expensive, cellshape, edgekind, tessellation
+    cell_corners, cell_extent, cell_geometry, has_expensive_cell_geometry, cellshape, edgekind, tessellation
 import GridInterface.Trees: Balanced, _capacity, _default_treeify, grid_extent, leaf_capacity, index_span,
     subtree, treeify
-import GridInterface.Location: cellat, location_is_analytic
+import GridInterface.Location: cellat, has_analytic_location
 import GridInterface.Vertices: NonConforming, conformity
-import GridInterface.Neighbors: neighbors_are_analytic
+import GridInterface.Neighbors: has_analytic_neighbors
 import GridInterface.Subsets: ChunkedGrid, Subset, _union_extent, chunkat, chunks, mockchunks, subset_extent
 
 include("hierarchy/identity.jl")
@@ -45,8 +45,9 @@ include("hierarchy/multilevel.jl")
 export level, system, ParentSystem
 export AbstractHierarchicalGridSystem, issystem, levels, rootcells, children, levelgrid
 export has_sorted_subtrees, descendant_range, descendant_extent, has_congruent_refinement, ancestor
-export RootIndex, root_index, HierarchyCursor, SelectionCursor, hierarchy_tree
+export RootTree, root_tree, HierarchyCursor, SelectionCursor, hierarchy_tree
 export hierarchy_chunks, LevelChunks, hierarchy_extent
+export cell_ids
 export MultiLevelSet, expand_to_reference, aggregation_pairs, iscontained, coarsest_contained
 
 end

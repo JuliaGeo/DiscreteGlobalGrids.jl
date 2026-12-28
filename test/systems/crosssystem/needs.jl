@@ -9,10 +9,10 @@ import Extents
 using Random: shuffle, Xoshiro
 
 using DiscreteGlobalGrids: levelgrid, cell_id, localindex, globalindex,
-    neighbors, mapneighbors, mapneighbors!, foreachneighbors, subtree,
-    CellVector, CellLookup, Cells, MultiOrderCoverage, AuthalicSystem, Vertex,
+    neighbors, mapneighbors, mapneighbors!, foreachneighbors, descendant_grid,
+    CellVector, CellLookup, Cells, MultiLevelSet, AuthalicSystem, Vertex,
     Edge, query, cell_centroid, rawid, convertid, cellidtypes,
-    Cell, Index, Local, Global, Value, Centroid, cellfield, border, ncells,
+    Cell, LocalIndex, GlobalIndex, CellID, Value, Centroid, cellfield, border, ncells,
     chunkplan, nchunks, Neighbors, Values, NeighborSlices
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
@@ -36,7 +36,7 @@ end
 const TILE = Extents.Extent(X=(10.0, 11.0), Y=(46.0, 47.0))
 
 rooted_pg(sys, base, depth) =
-    subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth)
+    descendant_grid(sys, cell_id(levelgrid(sys, base), 3), base + depth)
 
 # The record the sweep is asked for: the whole center tuple and the whole
 # ring tuple, so every slot of every need is compared.
@@ -62,17 +62,17 @@ weighted(center, rings) = Float64(rawid(center[1])) + 3.0 * center[2] +
 
 @testset "$(syslabel(sys))" for (sys, base, depth, covlvl) in SWEEP
     sub = CellVector(rooted_pg(sys, base, depth))
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=covlvl))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=covlvl))
 
     @testset "$label" for (label, cv) in
                           ("one rooted subtree" => sub,
                            "multi-window coverage" => coverage)
         n = length(cv)
         data = collect(1.0:n)
-        needs = (Cell(), Index(Local()), Index(Global()), Value(data),
+        needs = (Cell(), LocalIndex(), GlobalIndex(), Value(data),
             Centroid())
 
-        # The subtree fixture has local ≠ global, so `Index(Global())` served
+        # The subtree fixture has local ≠ global, so `GlobalIndex` served
         # from the local index dies here.
         @testset "every slot is the per-cell verb's answer" begin
             for conn in (Vertex(), Edge())
@@ -100,10 +100,10 @@ weighted(center, rings) = Float64(rawid(center[1])) + 3.0 * center[2] +
         end
 
         # Every declared id scheme is reachable, and answers `convertid`.
-        @testset "Index(T) is convertid" begin
+        @testset "an id type is convertid" begin
             for T in cellidtypes(sys)
                 ids, ringids = mapneighbors((c, r) -> (c[1], collect(r[1])), cv;
-                    needs = (Index(T),), threaded = false)
+                    needs = (CellID{T}(),), threaded = false)
                 @test eltype(ids) === T
                 @test ids == [convertid(T, sys, cv[k]) for k in 1:n]
                 @test all(1:n) do k
@@ -139,7 +139,7 @@ weighted(center, rings) = Float64(rawid(center[1])) + 3.0 * center[2] +
         # A concrete tuple result is one vector per component, index ordered.
         @testset "a tuple result splits per component" begin
             a, b = mapneighbors((c, r) -> (c[2], Float64(length(r[1]))), cv;
-                needs = (Cell(), Index(Local())), threaded = false)
+                needs = (Cell(), LocalIndex()), threaded = false)
             @test a isa Vector{Int} && b isa Vector{Float64}
             @test a == collect(1:n)
             @test b == [Float64(length(neighbors(cv, c))) for c in cv]
@@ -177,27 +177,40 @@ end
     @test_throws "did you mean" mapneighbors(record, cv; needs = Cell())
 
     # A malformed space is refused where it is written, not by a MethodError
-    # from inside the sweep. `Index(Local)` names the type where the space was
-    # meant — the typo the documented `Index(T)` form invites.
-    @test_throws ArgumentError Index(:local)
-    @test_throws ArgumentError Index(Float64)
-    @test_throws "`Local` is the type" Index(Local)
-    @test_throws "`Global` is the type" Index(Global)
+    # from inside the sweep. A selector is an instance; a bare type is pointed at it.
+    @test_throws ArgumentError mapneighbors(record, cv; needs = (:local,))
+    @test_throws ArgumentError mapneighbors(record, cv; needs = (Float64,))
+    @test_throws "write `LocalIndex()`" mapneighbors(record, cv; needs = (LocalIndex,))
+    @test_throws "write `GlobalIndex()`" mapneighbors(record, cv; needs = (GlobalIndex,))
+    @test_throws "write `CellID{Z7Cell}()`" mapneighbors(record, cv; needs = (first(cellidtypes(sys)),))
+    @test_throws "write `CellID{T}()`" mapneighbors(record, cv; needs = (CellID,))
+    # The selectors are GridInterface's own: no wrapper type stands between.
+    @test LocalIndex === DGG.GridInterface.LocalIndex && GlobalIndex === DGG.GridInterface.GlobalIndex
+    @test CellID === DGG.GridInterface.CellID
+    @test CellID(DGG.LevelCell) === CellID{DGG.LevelCell}()
+    @test !isdefined(DGG, :Index) && !isdefined(DGG, :ID)
+    @test !isdefined(DGG.Engine, :_Selected) && !isdefined(DGG.Engine, :_asneed)
+    # A lone selector behind a missing comma gets the same hint as a need,
+    # and a lone bare type is pointed at the instance.
+    @test_throws "did you mean `(LocalIndex(),)`" mapneighbors(record, cv; needs = LocalIndex())
+    @test_throws "did you mean `(CellID{Z7Cell}(),)`" mapneighbors(record, cv;
+        needs = CellID(first(cellidtypes(sys))))
+    @test_throws "write `LocalIndex()`" mapneighbors(record, cv; needs = LocalIndex)
     # An id type the system does not declare is refused up front, not by
     # `convertid` at the first cell: IGeo7 answers in `Z7Cell` alone, and an
     # empty collection — which has no first cell — must refuse it too.
-    @test !(DGG.LevelIndex in cellidtypes(sys))
+    @test !(DGG.LevelCell in cellidtypes(sys))
     empty = cv[1:0]
     @test length(empty) == 0
     @test_throws ArgumentError mapneighbors(record, cv;
-        needs = (Index(DGG.LevelIndex),))
+        needs = (CellID{DGG.LevelCell}(),))
     @test_throws ArgumentError mapneighbors(record, empty;
-        needs = (Index(DGG.LevelIndex),))
+        needs = (CellID{DGG.LevelCell}(),))
     @test_throws ArgumentError foreachneighbors(record, empty;
-        needs = (Index(DGG.LevelIndex),))
+        needs = (CellID{DGG.LevelCell}(),))
     # The scheme the system does declare sweeps that same empty collection.
     @test isempty(mapneighbors((c, r) -> 1.0, empty;
-        needs = (Index(first(cellidtypes(sys))),)))
+        needs = (CellID(first(cellidtypes(sys))),)))
     # A `Value` is one vector on the cell axis, so a cube is refused at the
     # request, not at the first read.
     @test_throws ArgumentError Value(zeros(2, n))
@@ -245,22 +258,28 @@ function (s::NeedsSum)(center, rings)
 end
 
 # Cells, indices and values are read out of state the sweep already has, so a
-# request for them alone still allocates nothing at all.
+# request for them alone still allocates nothing at all. The selectors are
+# instances, so the request tuple is concretely typed and the sweep's entry
+# resolves it statically: an id selector costs nothing either.
 @testset "the sequential needs sweep allocates nothing" begin
     sys = DGG.IGeo7System()
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=8))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=8))
     data = collect(1.0:length(coverage))
-    needs = (Cell(), Index(Local()), Index(Global()), Value(data))
+    needs = (Cell(), LocalIndex(), GlobalIndex(), Value(data))
     s = FieldSum(Ref(0.0))
     foreachneighbors(s, coverage; needs)
     @test @allocated(foreachneighbors(s, coverage; needs)) == 0
+    T = first(cellidtypes(sys))
+    idneeds = (CellID{T}(), LocalIndex(), GlobalIndex(), Value(data))
+    foreachneighbors(s, coverage; needs = idneeds)
+    @test @allocated(foreachneighbors(s, coverage; needs = idneeds)) == 0
 end
 
 # One sweep's centroid bytes, measured inside a function that receives the
 # collection.
 function centroidbytes(cv)
     data = collect(1.0:length(cv))
-    needs = (Cell(), Index(Local()), Index(Global()), Value(data), Centroid())
+    needs = (Cell(), LocalIndex(), GlobalIndex(), Value(data), Centroid())
     s = NeedsSum(Ref(0.0))
     foreachneighbors(s, cv; needs)
     return @allocated foreachneighbors(s, cv; needs)
@@ -299,7 +318,7 @@ end
 # be the allocation this whole design exists to avoid.
 @testset "the centroid working set is per task, not per cell" begin
     sys = DGG.IGeo7System()
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=10))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=10))
     sub = CellVector(rooted_pg(sys, 1, 6))
     @test length(coverage) == 47659
     @test length(sub) == 7^6
@@ -401,7 +420,7 @@ end
     # index leaving the axis: the layout check cannot see it and the
     # collection check must. Sibling subtrees at the same level are exactly
     # that pair.
-    other = CellVector(subtree(sys, cell_id(levelgrid(sys, 1), 4), 4))
+    other = CellVector(descendant_grid(sys, cell_id(levelgrid(sys, 1), 4), 4))
     @test length(other) == n
     @test other != cv
     @test_throws ArgumentError mapneighbors(record, cv;
@@ -471,7 +490,7 @@ end
 
     # The side-effecting form visits every cell of the cell axis once.
     visits = zeros(Int, n)
-    foreachneighbors(cube; needs = (Index(Local()),)) do center, rings
+    foreachneighbors(cube; needs = (LocalIndex(),)) do center, rings
         visits[center[1]] += 1
     end
     @test visits == ones(Int, n)
@@ -537,7 +556,7 @@ end
         data = collect(1.0:n)
         A = DD.DimArray(copy(data), (Cells(CellLookup(cv)),))
         T = last(cellidtypes(sys))
-        needs = (Cell(), Index(Local()), Index(Global()), Index(T),
+        needs = (Cell(), LocalIndex(), GlobalIndex(), CellID{T}(),
             Value(data), Centroid())
         want = mapneighbors(record, cv; needs, threaded = false)
 
@@ -596,7 +615,7 @@ end
         fields = ("no" => cellfield(cell_centroid, cv), "a subset" => part,
             "a complete" => table)
         @testset "$kind known" for (kind, field) in fields
-            fneeds = (Value(data), Value(field), Index(Local()))
+            fneeds = (Value(data), Value(field), LocalIndex())
             fwant = mapneighbors(record3, cv; needs = fneeds, threaded = false)
             fdest = map(similar, fwant)
             mapneighbors!(fdest, record3, A, plan; needs = fneeds,
@@ -615,14 +634,14 @@ end
     dest = zeros(Float64, n)
     err = try
         mapneighbors!(dest, record3, A, plan;
-            needs = (Value(collect(1.0:(n-1))), Index(Local())))
+            needs = (Value(collect(1.0:(n-1))), LocalIndex()))
     catch e
         e
     end
     @test err isa ArgumentError
     @test occursin("1:$n", err.msg)
     # A field over other cells is refused by the same up-front check.
-    other = CellVector(subtree(sys, cell_id(levelgrid(sys, 1), 4), 4))
+    other = CellVector(descendant_grid(sys, cell_id(levelgrid(sys, 1), 4), 4))
     @test_throws ArgumentError mapneighbors!(dest, record3, A, plan;
         needs = (Value(parent(A)), Value(cellfield(cell_centroid, other))))
 end

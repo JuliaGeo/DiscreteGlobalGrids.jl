@@ -92,7 +92,7 @@ _chartgrid(grid) = grid
 _chartgrid(g::GridInterface.AbstractWrappedGrid) = _chartgrid(parent(g))
 
 _chartface(grid) = (g = _chartgrid(grid);
-    isstructured(g) && nfaces(g) == 1 && hasfaceaxes(g, 1))
+    isstructured(g) && nfaces(g) == 1 && has_faceaxes(g, 1))
 
 # Whether a grid has a cell chart a point method interpolates on.
 _hascellchart(grid) = _chartface(grid)

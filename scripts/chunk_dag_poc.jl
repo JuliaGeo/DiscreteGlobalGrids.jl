@@ -138,7 +138,7 @@ function main()
         lon = parse(Int, m[4]) * (m[3] == "W" ? -1 : 1)
         CD.tilecell(sys, lat, lon)
     end
-    ordinals = [Int(c.index) for c in tilecells]
+    ordinals = [Int(c.cell_number) for c in tilecells]
     perm = sortperm(ordinals)
     tilestems = stems[perm]           # source chunk k <-> tilestems[k]
     tileordinals = ordinals[perm]
@@ -146,7 +146,7 @@ function main()
 
     g1 = DGG.levelgrid(sys, 1)
     tsrc = @elapsed begin
-        srcranges = [let r = DGG.descendant_range(sys, DGG.LevelIndex(0, o), 1)
+        srcranges = [let r = DGG.descendant_range(sys, DGG.LevelCell(0, o), 1)
                          Int(first(r)):Int(last(r))
                      end for o in tileordinals]
         srcids = ConcatIds(g1, srcranges)
@@ -243,7 +243,7 @@ function main()
     tilelat = Float64[]
     tilelon = Float64[]
     for o in tileordinals
-        lat_s, lon_w = CD.tilecorner(sys, DGG.LevelIndex(0, o))
+        lat_s, lon_w = CD.tilecorner(sys, DGG.LevelCell(0, o))
         push!(tilelat, lat_s + 0.5)
         push!(tilelon, lon_w + 0.5)
     end
@@ -307,7 +307,7 @@ function main()
     @printf("wrote %s (%.1f MiB)\n", REFINED, filesize(REFINED) / 2^20)
 
     # Cross-check against the independently built adjacency. That one uses the
-    # run's own exact `MultiOrderCoverage` rule; this one uses covering caps, so
+    # run's own exact multi-order coverage rule; this one uses covering caps, so
     # the correct relation between them is CONTAINMENT, not equality: every
     # exact edge must appear here, and the excess is this graph's conservatism.
     println("\n== cross-check ==")

@@ -32,7 +32,7 @@ end
     system = DGG.HEALPixSystem()
     grid = DGG.levelgrid(system, 1)
     root = first(DGG.rootcells(system))
-    partial = DGG.subtree(system, root, 1)
+    partial = DGG.descendant_grid(system, root, 1)
     authalic = DGG.levelgrid(DGG.AuthalicSystem(system), 1)
 
     for candidate in (grid, partial, authalic)
@@ -62,14 +62,6 @@ end
     @test length(expanded) == 16
     polygons = only(Makie.convert_arguments(Makie.Poly, expanded))
     @test length(polygons) == length(expanded)
-end
-
-@testset "multi-order coverage Makie conversion" begin
-    target = GI.Polygon([GI.LinearRing([
-        (-10.0, 40.0), (10.0, 40.0), (10.0, 50.0),
-        (-10.0, 50.0), (-10.0, 40.0),
-    ])])
-    test_conversions(DGG.MultiOrderCoverage(target), target)
 end
 
 @testset "subtree iterator Makie conversion" begin

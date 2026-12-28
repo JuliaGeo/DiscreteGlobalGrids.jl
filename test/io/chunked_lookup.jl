@@ -8,7 +8,7 @@
 
 using Test
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
+using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
     levelgrid, ncells, cell_id, rawid, level, ancestor,
     cell_extent, CellVector, CellLookup, Cells, Covering
 import DimensionalData as DD

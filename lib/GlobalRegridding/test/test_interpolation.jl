@@ -37,10 +37,10 @@ end
 
 # A one-cell grid with neither a cell chart (it is not a Structured grid) nor
 # dual cells (it does not tessellate).
-struct T4NoChartSpace <: GrI.AbstractGrid end
-GrI.ncells(::T4NoChartSpace) = 1
-GOCore.best_manifold(::T4NoChartSpace) = GOCore.Spherical(; radius = 1.0)
-GrI.conformity(::T4NoChartSpace) = GrI.NonConforming()
+struct T4NoChartSpace <: GridInterface.AbstractGrid end
+GridInterface.ncells(::T4NoChartSpace) = 1
+GOCore.best_manifold(::T4NoChartSpace) = GOCore.Spherical()
+GridInterface.conformity(::T4NoChartSpace) = GridInterface.NonConforming()
 
 # Two methods whose sampling is a field, so one method type can carry either
 # sampling. `weightblock` dispatches on the sampling, never on the method type.
@@ -221,7 +221,7 @@ other grid verb unchanged. `located` is therefore the number of point
 locations a build performed, whichever route it took; builds may run on
 spawned tasks, hence the atomic counter.
 """
-struct T6LocateCount{S} <: GrI.AbstractWrappedGrid
+struct T6LocateCount{S} <: GridInterface.AbstractWrappedGrid
     space::S
     located::Threads.Atomic{Int}
 end
@@ -229,9 +229,9 @@ end
 T6LocateCount(space) = T6LocateCount(space, Threads.Atomic{Int}(0))
 Base.parent(cs::T6LocateCount) = cs.space
 
-function GrI.cellat(cs::T6LocateCount, p)
+function GridInterface.cellat(cs::T6LocateCount, p)
     Threads.atomic_add!(cs.located, 1)
-    return GrI.cellat(cs.space, p)
+    return GridInterface.cellat(cs.space, p)
 end
 
 """

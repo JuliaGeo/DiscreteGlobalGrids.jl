@@ -140,7 +140,7 @@ subtree_indices(node::IndexTreeNode) =
 Return a spatial tree for any [`AbstractGrid`](@ref). Hierarchical grids receive
 an `O(1)` [`HierarchicalGridCursor`](@ref); other grids receive an
 [`IndexTree`](@ref) built over every cell. The manifold overload supports
-callers that pass the grid's unit-sphere manifold.
+callers that pass the grid's manifold.
 """
 # The bare form is this package's own tree; the keyword is GridInterface's
 # intent layer, read only when a caller spells it.

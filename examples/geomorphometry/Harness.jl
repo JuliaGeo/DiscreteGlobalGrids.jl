@@ -197,7 +197,7 @@ function check_subtree_case(sys, root, level::Integer, conn::Connectivity,
     tag = describe(sys, root, level, conn, fieldkind)
     k = gridctx(sys, level, conn)
     r = chunk_range(sys, root, level)
-    pg = DGG.subtree(sys, root, level)
+    pg = DGG.descendant_grid(sys, root, level)
 
     # Reproducibility.
     halo1 = collect(DGG.halo(pg; connectivity = conn, cells = true))
@@ -318,7 +318,7 @@ end
 
 Checks `halo(PartialGrid)`, `halo(CellVector)` and `halo(CellLookup)` against
 the brute-force subset oracle, for an arbitrary member set (holes included).
-Also checks the rooted `subtree(sys, root, level)` path where `members` is
+Also checks the rooted `descendant_grid(sys, root, level)` path where `members` is
 exactly a subtree.
 """
 function check_subset_case(sys, level::Integer, conn::Connectivity,
@@ -375,7 +375,7 @@ function laziness_failures(sys, root, shallow::Integer, deep::Integer,
     tag = string(nameof(typeof(sys)), " root=", root, " L", shallow, " vs L", deep,
         " ", nameof(typeof(conn)))
     probe(l) = begin
-        pg = DGG.subtree(sys, root, l)
+        pg = DGG.descendant_grid(sys, root, l)
         DGG.halo(pg; connectivity = conn)                           # warm
         cons = @allocated DGG.halo(pg; connectivity = conn)
         it = DGG.halo(pg; connectivity = conn)
@@ -429,7 +429,7 @@ end
 function classify_root(sys, root, level::Integer, conn::Connectivity)
     k = gridctx(sys, level, conn)
     r = chunk_range(sys, root, level)
-    hp = collect(DGG.halo(DGG.subtree(sys, root, level); connectivity = conn))
+    hp = collect(DGG.halo(DGG.descendant_grid(sys, root, level); connectivity = conn))
     tags = Set{Symbol}()
     modal = modal_degree(k)
     for p in vcat(collect(r), hp)

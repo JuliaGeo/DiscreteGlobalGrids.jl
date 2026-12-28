@@ -8,7 +8,7 @@
 
 using Test
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
+using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
     levelgrid, ncells, cell_id, localindex, rawid, level
 
 # Every well-formed level-`L` digit string, ascending: base in 0:11 and `L`

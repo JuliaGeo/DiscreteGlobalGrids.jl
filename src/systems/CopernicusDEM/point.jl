@@ -63,7 +63,7 @@ end
 function _pointstate(grid::DGG.PartialGrid{CopernicusDEMSystem{N}}) where {N}
     t = tables(DGG.system(grid))
     windows = DGG.Hierarchy.hierarchy_chunks(grid, 0)
-    tiles = Int64[Int64(r.index) for r in windows.roots]
+    tiles = Int64[Int64(r.cell_number) for r in windows.roots]
     return PointState{N,typeof(grid)}(grid, t.ncols, t.rowbase, copy(windows.starts), tiles)
 end
 
@@ -132,7 +132,7 @@ end
     lo = @inbounds st.starts[k]
     hi = @inbounds st.starts[k + 1]
     hi - lo == ntile && return lo + Int(off)
-    i = DGG.localindex(st.grid, DGG.LevelIndex(1, id))
+    i = DGG.localindex(st.grid, DGG.LevelCell(1, id))
     return i === nothing ? 0 : Int(i)
 end
 

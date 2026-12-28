@@ -2,7 +2,7 @@
     DiscreteGlobalGrids.ISEA4R
 
 An aperture-4 hierarchy over ten equal-area ISEA rhombus charts. Level `l`
-uses `nside = 2^l` and contains `10*4^l` cells. Canonical `LevelIndex`
+uses `nside = 2^l` and contains `10*4^l` cells. Canonical `LevelCell`
 identifiers use `diamond*4^l + morton(ix, iy)`.
 
 The diamond pairing, numbering, and axis orientations are package-specific.

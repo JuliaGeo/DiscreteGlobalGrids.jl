@@ -11,9 +11,9 @@ using SmallCollections: SmallVector
 using DiscreteGlobalGrids: levelgrid, ncells, cell_id, localindex, globalindex,
     neighbors, ring, neighborcount, level, rawid, has_sorted_subtrees,
     cellidtypes, cell_centroid, cell_boundary, cell_area, cell_extent,
-    cell_geometry, PartialGrid, subtree,
-    CellVector, CellLookup, MultiOrderCoverage, AuthalicSystem, Vertex, Edge,
-    query, system, SubsetIndexedCell, Cells
+    cell_geometry, PartialGrid, descendant_grid,
+    CellVector, CellLookup, AuthalicSystem, Vertex, Edge,
+    query, MultiLevelSet, system, SubsetIndexedCell, Cells
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel, sweepcovers
@@ -42,7 +42,7 @@ end
 const TILE = Extents.Extent(X=(10.0, 11.0), Y=(46.0, 47.0))
 
 rooted(sys, base, depth) =
-    CellVector(subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth))
+    CellVector(descendant_grid(sys, cell_id(levelgrid(sys, base), 3), base + depth))
 
 nwindows(cv) = EN.nwindows(EN.windows(cv))
 
@@ -54,7 +54,7 @@ lookup_neighbor_bytes(lk, conn) =
 
 @testset "$(syslabel(sys))" for (sys, base, depth, covlvl) in SWEEP
     sub = rooted(sys, base, depth)
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=covlvl))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=covlvl))
     # The coverage must exercise window transitions.
     @test nwindows(coverage) > 1
 
@@ -86,7 +86,7 @@ lookup_neighbor_bytes(lk, conn) =
                       all(same(cx, cy) && length(nx) == length(ny) &&
                           all(splat(same), zip(nx, ny))
                           for ((cx, nx), (cy, ny)) in zip(x, y))
-        pg = subtree(sys, cell_id(levelgrid(sys, base), 3), base + depth)
+        pg = descendant_grid(sys, cell_id(levelgrid(sys, base), 3), base + depth)
         @test agree(collect(neighbors(pg)), collect(neighbors(sub)))
         @test agree(collect(neighbors(CellLookup(sub))), collect(neighbors(sub)))
     end
@@ -167,7 +167,7 @@ end
 # The multi-window sweep allocates nothing after warmup.
 @testset "the sweep allocates nothing" begin
     sys = DGG.IGeo7System()
-    coverage = CellVector(query(sys, MultiOrderCoverage(TILE); level=8))
+    coverage = CellVector(MultiLevelSet(sys, TILE; level=8))
     @test nwindows(coverage) > 1
     sweeploop(it) = (n = 0; for (c, nbrs) in it
         n += localindex(c)

@@ -19,7 +19,7 @@ function z7_curve_fixture()
     local_interval = descendant_range(system, chunk, LOCAL_CURVE_LEVEL)
     local_cells = CellVector(local_grid)[collect(local_interval)]
     footprint_cells = collect(border(
-        subtree(system, chunk, LOCAL_CURVE_LEVEL); cells = true))
+        descendant_grid(system, chunk, LOCAL_CURVE_LEVEL); cells = true))
     global_grid = levelgrid(system, GLOBAL_CURVE_LEVEL)
     global_cells = collect(CellVector(global_grid))
     return (; system, chunk, chunk_center, local_grid, local_cells,

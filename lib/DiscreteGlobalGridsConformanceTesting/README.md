@@ -70,7 +70,14 @@ the docstrings for the rest.
 
 The hierarchy family checks that the levels ascend, that the root cells are the
 coarsest level, that `parent` and `children` are inverses, and that the
-children of every cell at one level partition the next. Where a system declares
+children of every cell at one level partition the next. It checks that the
+system defines its manifold: `GeometryOpsCore.best_manifold(sys)` is a required
+method with no fallback, it must return a GeometryOpsCore manifold, and every
+level grid and every grid derived from one (a subset, a multi-level set) must
+report that same manifold. The manifold's radius is the unit of length, so
+lengths and `cellsize` are in that unit and areas in its square; a system
+usually stores it in a `manifold` field whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it. Where a system declares
 sorted subtrees it checks `descendant_range` against a recursion over
 `children`. It checks that each cell's `descendant_extent` contains the geometry
 of its descendants, on a bushy walk from the roots and on a chain to the deepest

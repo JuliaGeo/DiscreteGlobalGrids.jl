@@ -921,7 +921,7 @@ in ascending id, by one pruned quadtree descent per rectangle in `rects` — whi
 are one per face and ascending by face, so the concatenation is already the
 canonical merge.
 
-`faceside` is a face's full lattice side at `level`. Yields [`LevelIndex`](@ref)
+`faceside` is a face's full lattice side at `level`. Yields [`LevelCell`](@ref)
 on `SquareBorderEngine`'s reasoning and takes the same
 [`quadrant_step`](@ref) curves. `O(candidates + depth)` time, `O(depth)` memory.
 
@@ -1008,7 +1008,7 @@ end
     _touches_root(chk.system, chk.grid, chk.root, chk.rootlevel, cell,
         chk.connectivity)
 
-Base.eltype(::Type{<:SquareBandEngine}) = LevelIndex
+Base.eltype(::Type{<:SquareBandEngine}) = LevelCell
 
 Base.IteratorSize(::Type{<:SquareBandEngine{V,NoCheck}}) where {V} =
     Base.HasLength()
@@ -1081,7 +1081,7 @@ function Base.iterate(e::SquareBandEngine, w::SquareBandWalk)
         rect.face == e.homeface && _inside_block(e, cx, cy, half) && continue
         child = code + p * half * half
         if half == 1
-            cell = LevelIndex(e.level,
+            cell = LevelCell(e.level,
                 Int64(rect.face) * e.faceside * e.faceside + child)
             _band_emit(e.check, e, cell, cx, cy) || continue
             # Emitted without descending, so `code`/`x`/`y` still describe the
@@ -1142,7 +1142,7 @@ end
 #
 # `d == 0` is depth zero, which the generic engine answers with the cell's own
 # one-ring — exact at the irregular vertices, where a band of one is not.
-function halo_engine(sys::AbstractQuadFaceGridSystem, c::LevelIndex, target::Int,
+function halo_engine(sys::AbstractQuadFaceGridSystem, c::LevelCell, target::Int,
         connectivity::Connectivity)
     check_halo_level(sys, c, target)
     checked_id(sys, c)

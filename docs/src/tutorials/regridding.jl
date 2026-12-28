@@ -54,9 +54,10 @@ fig
 sys = DGG.HEALPixSystem()
 grid = DGG.levelgrid(sys, DGG.levelfor(sys, soil))
 
-# Metres across a source cell, and across a destination cell:
+# `levelfor` matched the destination to the source's resolution. Metres across
+# a destination cell:
 
-DGG.cellsize(soil), DGG.cellsize(grid)
+DGG.cellsize(grid)
 
 # One call regrids all twelve months:
 

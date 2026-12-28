@@ -54,7 +54,7 @@ DGG.ncells(grid)                         # 3072
 
 i = DGG.cellat(grid, 8.5, 47.4)           # index of the cell at longitude, latitude in degrees
 cell = DGG.cell_id(grid, i)              # its typed id
-DGG.cell_area(grid, cell)                # area in steradians
+DGG.cell_area(grid, cell)                # area, in the manifold's radius unit squared
 DGG.neighbors(grid, cell)                # adjacent cell ids
 DGG.ring(grid, cell, 2)                  # cells exactly two neighbor steps away
 
@@ -106,7 +106,7 @@ lazy execution, and weight caching.
 | `cellat(grid, lon, lat)` | Find the index of the cell containing a location in degrees; `cell_id(grid, i)` names it. |
 | `cell_geometry(grid, cell)`, `cell_area(grid, cell)` | Read a cell's geometry or area. |
 | `neighbors(grid, cell)`, `ring(grid, cell, k)` | Find adjacent cells or cells at distance `k`. |
-| `query(grid, Intersects(geometry))` | Select cells that intersect a region. |
+| `cell_ids(grid, Intersects(geometry))` | Select cells that intersect a region. |
 | `regrid(data; to, method, ...)`, `plan_regrid(data; to, ...)` | Regrid data or prepare reusable weights. |
 
 These names are available through `DGG` in the examples. See the
@@ -126,7 +126,14 @@ its slot in a particular collection. `CellVector` represents cell collections,
 including regions stored as compressed index ranges. `CellLookup` connects
 these collections to dimensional arrays through the `Cells` dimension.
 
-Geometry uses the unit sphere internally, and cell areas are in steradians.
+A system lies on a manifold, whose radius is its unit of length: cell areas
+are in that unit squared and `cellsize` in that unit. Every shipped system
+stores its manifold in a `manifold` field, whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it; pass another, such as
+`HEALPixSystem(; manifold = Spherical(; radius = 1.0))`, to work in other
+units. There is no fallback manifold: a system you write must define
+`GeometryOpsCore.best_manifold(sys)`. Points and boundaries are unit-sphere
+points on every manifold.
 Longitude/latitude entry points use degrees. For geodetic data, follow the
 [coordinate guidance](docs/src/tutorials/choosing_a_grid.jl) when choosing your grid.
 
@@ -138,6 +145,9 @@ To add a grid, follow [Writing a grid system](https://juliageo.org/DiscreteGloba
 GridInterface's conformance tests (`GridInterfaceConformance.test_grid`) and this package's
 hierarchy laws (`test_system` from
 [DiscreteGlobalGridsConformanceTesting](lib/DiscreteGlobalGridsConformanceTesting/README.md)) on it.
+
+The [benchmarks](benchmark/README.md) time the documentation's examples, for steady-state cost and for
+time to first execution, and CI reports both on each pull request against its base.
 
 ## License and attribution
 

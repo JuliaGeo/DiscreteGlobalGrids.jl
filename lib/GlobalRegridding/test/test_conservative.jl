@@ -1,7 +1,7 @@
 # Conservative weight construction.
 
 import ConservativeRegridding as CR
-import GridInterface as GrI
+import GridInterface
 import DimensionalData as DD
 import DiscreteGlobalGrids as DGG
 import GeometryOps: SpatialTreeInterface as STI
@@ -14,16 +14,16 @@ import Random
 A one-cell graticule box whose parallel edges have `n` segments, producing a
 non-convex spherical ring for clipping tests.
 """
-struct DensifiedCellSpace <: GrI.AbstractGrid
+struct DensifiedCellSpace <: GridInterface.AbstractGrid
     lon::Tuple{Float64,Float64}
     lat::Tuple{Float64,Float64}
     n::Int
 end
 
-GrI.ncells(::DensifiedCellSpace) = 1
-GOCore.best_manifold(::DensifiedCellSpace) = GOCore.Spherical(; radius = 1.0)
+GridInterface.ncells(::DensifiedCellSpace) = 1
+GOCore.best_manifold(::DensifiedCellSpace) = GOCore.Spherical()
 
-function GrI.cell_geometry(space::DensifiedCellSpace, i::Integer)
+function GridInterface.cell_geometry(space::DensifiedCellSpace, i::Integer)
     i == 1 || throw(BoundsError(space, i))
     lon0, lon1 = space.lon
     lat0, lat1 = space.lat
@@ -47,7 +47,7 @@ from the lattice's vertices, so the cell count is exactly what a weight build
 synthesizes. Block builders may run on `Threads.@spawn` tasks, hence the
 atomic counters.
 """
-struct CellCountSpace{S<:ToyLonLatSpace} <: GrI.AbstractWrappedGrid
+struct CellCountSpace{S<:ToyLonLatSpace} <: GridInterface.AbstractWrappedGrid
     space::S
     cells::Threads.Atomic{Int}
     builds::Threads.Atomic{Int}
@@ -57,19 +57,19 @@ CellCountSpace(space::ToyLonLatSpace) =
     CellCountSpace(space, Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
 Base.parent(cs::CellCountSpace) = cs.space
 
-GrI.cell_geometry(cs::CellCountSpace, i::Integer) =
-    (Threads.atomic_add!(cs.cells, 1); GrI.cell_geometry(cs.space, i))
+GridInterface.cell_geometry(cs::CellCountSpace, i::Integer) =
+    (Threads.atomic_add!(cs.cells, 1); GridInterface.cell_geometry(cs.space, i))
 
-GrI.subtree(cs::CellCountSpace, inds::AbstractVector{<:Integer}; kw...) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.subtree(cs.space, inds; kw...))
-GrI.subtree(cs::CellCountSpace, s::GrI.Subset; kw...) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.subtree(cs.space, s; kw...))
-GrI.treeify(cs::CellCountSpace; leaf_capacity = GrI.Balanced()) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.treeify(cs.space; leaf_capacity))
-GrI.treeify(cs::CellCountSpace, hint::GrI.LeafHint) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.treeify(cs.space, hint))
-GrI.treeify(cs::CellCountSpace, n::Integer) =
-    (Threads.atomic_add!(cs.builds, 1); GrI.treeify(cs.space, n))
+GridInterface.subtree(cs::CellCountSpace, inds::AbstractVector{<:Integer}; kw...) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.subtree(cs.space, inds; kw...))
+GridInterface.subtree(cs::CellCountSpace, s::GridInterface.Subset; kw...) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.subtree(cs.space, s; kw...))
+GridInterface.treeify(cs::CellCountSpace; leaf_capacity = GridInterface.Balanced()) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.treeify(cs.space; leaf_capacity))
+GridInterface.treeify(cs::CellCountSpace, hint::GridInterface.LeafHint) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.treeify(cs.space, hint))
+GridInterface.treeify(cs::CellCountSpace, n::Integer) =
+    (Threads.atomic_add!(cs.builds, 1); GridInterface.treeify(cs.space, n))
 
 """
     T5PairOnly()
@@ -170,7 +170,7 @@ end
 
         # Full-coverage denominators equal destination areas.
         @test block.denom ≈ areas rtol = 1e-8
-        @test sum(W) ≈ 4pi rtol = 1e-8
+        @test sum(W) ≈ 4pi * GOCore.Spherical().radius^2 rtol = 1e-8
     end
 
     @testset "refinement" begin
@@ -188,7 +188,7 @@ end
         @test vec(sum(W; dims = 2)) ≈ areas rtol = 1e-8
 
         # Refinement preserves total area.
-        @test sum(W) ≈ 4pi rtol = 1e-8
+        @test sum(W) ≈ 4pi * GOCore.Spherical().radius^2 rtol = 1e-8
         @test block.denom ≈ areas rtol = 1e-8
     end
 
@@ -536,8 +536,8 @@ end
         ncell = Int(ncells(cells))
 
         # A raster cell is cheap to synthesize; an unknown space's is not.
-        @test !GrI.cell_geometry_is_expensive(raster)
-        @test GrI.cell_geometry_is_expensive(cells)
+        @test !GridInterface.has_expensive_cell_geometry(raster)
+        @test GridInterface.has_expensive_cell_geometry(cells)
         @test GR.preparesdestination(Conservative(), cells)
         @test !GR.preparesdestination(Conservative(), raster)
         @test !GR.preparesdestination(BarycentricPoint(), cells)
@@ -694,18 +694,18 @@ end
         # weights are its windows' (an upper bound on the members below).
         tree = subtree(space, inds)
         @test sort!(leafindices!(Int[], tree)) == sort(inds)
-        @test GrI.split_weight(tree) >= length(inds)
-        STI.isleaf(tree) || @test sum(GrI.split_weight, STI.getchild(tree)) ==
-                                  GrI.split_weight(tree)
+        @test GridInterface.split_weight(tree) >= length(inds)
+        STI.isleaf(tree) || @test sum(GridInterface.split_weight, STI.getchild(tree)) ==
+                                  GridInterface.split_weight(tree)
         reference_weights = CR.intersection_areas(manifold(space), GOCore.False(),
             other_space, space; dst_tree = other, src_tree = tree, progress = false)
         # The generic packed R-tree over the same cells, at any node capacity,
         # names the same leaves and clips to the same weights.
         reference_pairs = nothing
         for capacity in (2, 3, 16)
-            packed = GrI.fallback_subtree(manifold(space), space, inds, capacity)
+            packed = GridInterface.fallback_subtree(manifold(space), space, inds, capacity)
             @test sort!(leafindices!(Int[], packed)) == sort(inds)
-            @test GrI.split_weight(packed) == length(inds)
+            @test GridInterface.split_weight(packed) == length(inds)
             pairs = candidates(packed, other)
             weights = CR.intersection_areas(manifold(space), GOCore.False(), other_space, space;
                 dst_tree = other, src_tree = packed, progress = false)
@@ -722,8 +722,8 @@ end
         dst = ToyLonLatSpace(8, 4)
         src = ToyLonLatSpace(16, 8)
         native_dst, native_src = celltree(dst), celltree(src)
-        fallback_dst = GrI.fallback_subtree(manifold(dst), dst, 1:ncells(dst), 3)
-        fallback_src = GrI.fallback_subtree(manifold(src), src, 1:ncells(src), 2)
+        fallback_dst = GridInterface.fallback_subtree(manifold(dst), dst, 1:ncells(dst), 3)
+        fallback_src = GridInterface.fallback_subtree(manifold(src), src, 1:ncells(src), 2)
 
         m = manifold(dst)
         reference = CR.intersection_areas(m, GOCore.False(), dst, src;

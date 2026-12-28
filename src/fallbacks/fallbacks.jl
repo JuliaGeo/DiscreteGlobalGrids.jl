@@ -27,12 +27,12 @@ module Fallbacks
 import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
-    AbstractCellID, LevelIndex, Connectivity, Vertex, Edge,
+    AbstractCellID, LevelCell, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
     ncells, cell_id, cell_boundary, cell_corners, cell_centroid,
     localindex, globalindex, rawid, convertid, cellidtypes,
     cell_geometry, cell_area, cell_extent,
-    cellat, cellindices, neighbors, ring, one_ring, neighborcount,
+    cellat, neighbors, ring, one_ring, neighborcount,
     treeify, query,
     system, level,
     levels, levelgrid, rootcells, children,
@@ -49,7 +49,7 @@ import GeometryOps as GO
 import GeometryOpsCore as GOCore
 import GeoInterface as GI
 import Extents
-import DE9IM
+import GridInterface: DE9IM
 import GeometryOps: SpatialTreeInterface as STI
 import GridInterface
 # Only for the `getindex` tie-break in `cell_vector.jl`: a neighbour list is one

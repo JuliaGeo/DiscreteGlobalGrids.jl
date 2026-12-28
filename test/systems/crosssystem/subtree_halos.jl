@@ -21,18 +21,18 @@ using .DGGTestHelpers: syslabel, ishexwalk, hassortedsubtrees, forsystems
 # The laws below are about the id walk, so the verbs are spelled with
 # `cells = true` throughout, and the eager references are their `collect`.
 hcells(region; kw...) = halo(region; cells = true, kw...)
-eager_halo(sys, c, l; kw...) = collect(hcells(subtree(sys, c, l); kw...))
+eager_halo(sys, c, l; kw...) = collect(hcells(descendant_grid(sys, c, l); kw...))
 eager_border(sys, c, l; kw...) =
-    collect(border(subtree(sys, c, l); cells = true, kw...))
+    collect(border(descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(interior(subtree(sys, c, l); cells = true, kw...))
+    collect(interior(descendant_grid(sys, c, l); cells = true, kw...))
 
 # Fixture types must be declared outside the local scope of the outer testset.
 
 struct MiscountingEngine end
-Base.iterate(::MiscountingEngine) = (DGG.LevelIndex(0, 0), 1)
+Base.iterate(::MiscountingEngine) = (DGG.LevelCell(0, 0), 1)
 Base.iterate(::MiscountingEngine, ::Int) = nothing
-Base.eltype(::Type{MiscountingEngine}) = DGG.LevelIndex
+Base.eltype(::Type{MiscountingEngine}) = DGG.LevelCell
 Base.IteratorSize(::Type{MiscountingEngine}) = Base.HasLength()
 Base.length(::MiscountingEngine) = 3
 
@@ -970,7 +970,7 @@ state_size(it) = Base.summarysize(it)
     @testset "$(syslabel(sys)): halo on subsets" for sys in systems()
         l = min(2, last(levels(sys)))
         c = cell_id(levelgrid(sys, 0), 1)
-        pg = subtree(sys, c, l)
+        pg = descendant_grid(sys, c, l)
         cv = CellVector(pg)
         expected = eager_halo(sys, c, l)
         @test collect(hcells(pg)) == expected
@@ -1146,7 +1146,7 @@ state_size(it) = Base.summarysize(it)
         for sys in systems()
             l = min(2, last(levels(sys)))
             c = cell_id(levelgrid(sys, 0), 1)
-            loose = PartialGrid(sys, l, collect(subtree(sys, c, l).ids))
+            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c, l).ids))
             check_prefix(hcells(loose))
             check_prefix(hcells(CellVector(loose)))
         end
@@ -1178,7 +1178,7 @@ state_size(it) = Base.summarysize(it)
             end
             l = min(2, mx)
             check_eltype(sys, generic_iterator(sys, c0, l))          # walk, or scan
-            pg = subtree(sys, c0, l)
+            pg = descendant_grid(sys, c0, l)
             loose = PartialGrid(sys, l, collect(pg.ids))
             check_eltype(sys, hcells(pg))
             check_eltype(sys, hcells(loose))
@@ -1232,7 +1232,7 @@ state_size(it) = Base.summarysize(it)
             end
             l = min(2, mx)
             check_count(generic_iterator(sys, c0, l))
-            loose = PartialGrid(sys, l, collect(subtree(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
             check_count(hcells(loose))
             check_count(hcells(CellVector(loose)))
         end
@@ -1291,7 +1291,7 @@ state_size(it) = Base.summarysize(it)
             end
             l = min(2, mx)
             check_indices(levelgrid(sys, l), generic_iterator(sys, c0, l))
-            loose = PartialGrid(sys, l, collect(subtree(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
             check_indices(levelgrid(sys, l), hcells(loose))
             check_indices(levelgrid(sys, l), hcells(CellVector(loose)))
         end
@@ -1305,7 +1305,7 @@ state_size(it) = Base.summarysize(it)
         # connectivities.
         for sys in systems()
             l = min(2, last(levels(sys)))
-            pg = subtree(sys, cell_id(levelgrid(sys, 0), 1), l)
+            pg = descendant_grid(sys, cell_id(levelgrid(sys, 0), 1), l)
             for conn in (Vertex(), Edge())
                 @test collect(halo(pg; connectivity = conn)) ==
                       [globalindex(levelgrid(sys, l), x)
@@ -1377,7 +1377,7 @@ state_size(it) = Base.summarysize(it)
             l = min(2, last(levels(sys)))
             c0 = cell_id(levelgrid(sys, 0), 1)
             @test sizehint(generic_iterator(sys, c0, l)) === nothing
-            loose = PartialGrid(sys, l, collect(subtree(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
             @test sizehint(hcells(loose)) === nothing
             @test sizehint(hcells(CellVector(loose))) === nothing
         end
@@ -1448,7 +1448,7 @@ state_size(it) = Base.summarysize(it)
             c0 = cell_id(levelgrid(sys, 0), 1)
             check_batches(SubtreeHaloIterator(sys, c0, l))
             check_batches(generic_iterator(sys, c0, l))
-            loose = PartialGrid(sys, l, collect(subtree(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
             check_batches(hcells(loose))
         end
         for sys in SQUARE_SYSTEMS
@@ -1608,7 +1608,7 @@ state_size(it) = Base.summarysize(it)
             sizes = Int[]
             for l in unique((1, min(4, mx)))
                 c = cell_id(levelgrid(sys, 0), 1)
-                loose = PartialGrid(sys, l, collect(subtree(sys, c, l).ids))
+                loose = PartialGrid(sys, l, collect(descendant_grid(sys, c, l).ids))
                 push!(sizes, ncells(loose))
                 for (built, sub) in ((ctor.grid, loose),
                         (ctor.vector, CellVector(loose)))
@@ -1625,7 +1625,7 @@ state_size(it) = Base.summarysize(it)
             deep = min(4, mx)
             root = cell_id(levelgrid(sys, 0), 1)
             cv = CellVector(PartialGrid(sys, deep,
-                collect(subtree(sys, root, deep).ids)))
+                collect(descendant_grid(sys, root, deep).ids)))
             complete = levelgrid(sys, deep)
             lazy = CountingSubset(cv)
             lp, lc, lh = counted_walk(
@@ -1734,7 +1734,7 @@ state_size(it) = Base.summarysize(it)
             wrapped = DGG.AuthalicSystem(sys)
             l = min(2, last(levels(sys)))
             c = cell_id(levelgrid(sys, 0), 1)
-            pg = subtree(wrapped, c, l)
+            pg = descendant_grid(wrapped, c, l)
             loose = PartialGrid(wrapped, l, collect(pg.ids))
             expected = eager_halo(sys, c, l)
             @test hcells(pg) isa (DGG.has_sorted_subtrees(sys) ? SubtreeHaloIterator :
@@ -1755,7 +1755,7 @@ state_size(it) = Base.summarysize(it)
         for sys in systems()
             l = min(2, last(levels(sys)))
             c0 = cell_id(levelgrid(sys, 0), 1)
-            pg = subtree(sys, c0, l)
+            pg = descendant_grid(sys, c0, l)
             for walk in (hcells(pg), halo(pg), border(pg; cells = true),
                          border(pg), interior(pg; cells = true), interior(pg))
                 out = collect(walk)

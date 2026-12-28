@@ -101,7 +101,7 @@ whenever the cube's data is chunked, and collects the results.
 A [field request](@ref "Requesting neighbour fields") takes it too.
 `mapneighbors!(dest, f, A, plan; needs = (Value(dem), Centroid()))` states the
 request once, about the cube that was passed, and the route translates it onto
-each chunk: `Index(Local())` keeps answering the caller's cell-axis index,
+each chunk: `LocalIndex()` keeps answering the caller's cell-axis index,
 never a chunk-local one, and each stored `Value` is read along its own chunk
 grid the way the swept data is. `mapneighbors` and `foreachneighbors` reach for
 it by themselves under the rule `Values()` uses — a chunked parent and

@@ -195,11 +195,11 @@ cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) = cell_boun
 """
     cell_area(grid, c) -> Float64
 
-Return the cell's spherical area in steradians, computed on the exact ring with
-a unit-radius spherical manifold.
+Return the cell's spherical area, computed on the exact ring on the grid's
+manifold: in `radius²` of `best_manifold(grid)`.
 """
 cell_area(grid::AbstractGrid, c::AbstractCellID) =
-    Float64(GO.area(GO.Spherical(; radius=1.0), cell_geometry(grid, c)))
+    Float64(GO.area(GOCore.best_manifold(grid), cell_geometry(grid, c)))
 
 # ===========================================================================
 # Longitude/latitude extent
@@ -296,7 +296,49 @@ descendant_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
 """
     GeometryOpsCore.best_manifold(grid::AbstractGrid) -> GO.Spherical
 
-Return the unit-sphere compute manifold. Areas are therefore steradians; callers
-apply physical scaling once with `R²`.
+The sphere the grid lies on, which is its system's. Its radius is the grid's
+unit of length: [`cell_area`](@ref) is in the square of the manifold's radius,
+and [`cellsize`](@ref) and the widths [`levelfor`](@ref) takes are in the
+manifold's radius.
+
+Every shipped system takes a `manifold` keyword whose default is `Spherical()`
+as GeometryOpsCore constructs it. (Its radius is GeometryOpsCore's default, the
+Earth's in metres.) Pass another manifold to work in other units:
+
+```julia
+unit = GeometryOpsCore.Spherical(; radius = 1.0)
+grid = levelgrid(HEALPixSystem(; manifold = unit), 3)
+cell_area(grid, cell_id(grid, 1)) ≈ 4π / ncells(grid)
+```
+
+There is no fallback manifold. A system must define this method, usually by
+storing the manifold:
+
+```julia
+struct MySystem <: AbstractHierarchicalGridSystem
+    manifold::GeometryOpsCore.Spherical{Float64}
+end
+MySystem(; manifold = GeometryOpsCore.Spherical()) = MySystem(manifold)
+GeometryOpsCore.best_manifold(sys::MySystem) = sys.manifold
+```
+
+A system without the method throws an `ArgumentError` naming it, and so does a
+grid that has no system and defines no method of its own. Every grid built from
+a system — a level grid, a subset, a multi-level set, a dual — reads its
+manifold through that system, so a derived grid lies on its parent's.
+
+Points, boundaries and extents are on the unit sphere on every manifold. A
+system's own `cell_area` method multiplies its solid angle by
+[`area_scale`](@ref DiscreteGlobalGrids.Fallbacks.area_scale)`(grid)`.
 """
-GOCore.best_manifold(grid::AbstractGrid) = GO.Spherical(; radius=1.0)
+GOCore.best_manifold(grid::AbstractGrid) = _systemmanifold(grid, system(grid))
+_systemmanifold(grid, ::Nothing) = DGG.Hierarchy._throw_nomanifold(grid)
+_systemmanifold(_, sys) = GOCore.best_manifold(sys)
+
+"""
+    area_scale(grid) -> Float64
+
+`radius²` of `best_manifold(grid)`: what a solid angle in steradians is
+multiplied by to give `cell_area` in the grid's units.
+"""
+area_scale(grid) = abs2(Float64(GOCore.best_manifold(grid).radius))

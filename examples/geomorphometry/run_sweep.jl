@@ -137,7 +137,7 @@ function main()
         for (what, l) in (("level below the cell", 1),
                           ("level above maxlevel", last(DGG.levels(sys)) + 1))
             try
-                DGG.halo(DGG.subtree(sys, root, l))
+                DGG.halo(DGG.descendant_grid(sys, root, l))
                 push!(allfails, Failure(:no_error,
                     string(nameof(typeof(sys))),
                     "subtree accepted $what (l=$l) without throwing"))

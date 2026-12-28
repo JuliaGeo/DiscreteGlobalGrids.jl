@@ -486,7 +486,7 @@ GR.dimsource(::DD.Lookups.Lookup{T6Cell}) = T6Grid()
 
         # Chunk rectangles retain the restricted CR cursor in either orientation.
         @test all(subtree(space, ownedindices(space, c)) isa
-                  GrS.TopDownQuadtreeCursor
+                  GridInterface.Structured.TopDownQuadtreeCursor
                   for c in 1:nchunks(space))
         @test subtree(space, [1, 5, 30]) isa GR.FlexibleRTrees.RTree
     end
@@ -604,8 +604,9 @@ end
     @test hasdualcells(hp) && hasdualcells(i7)
     @test !hascellchart(hp)
     @test GR.samplerstate(BarycentricPoint(), hp) isa GR.DualState
-    @test subtree(hp, ownedindices(hp, 2)) isa GrI.MaskedCursor{<:DGG.HierarchicalGridCursor}
-    @test GrI.mockchunks(hp, DGG.Hierarchy.LevelChunks(1)) |> nchunks == DGG.ncells(DGG.levelgrid(DGG.HEALPixSystem(), 1))
+    @test subtree(hp, ownedindices(hp, 2)) isa GridInterface.MaskedCursor{<:DGG.HierarchicalGridCursor}
+    @test GridInterface.mockchunks(hp, DGG.Hierarchy.LevelChunks(1)) |> nchunks ==
+          DGG.ncells(DGG.levelgrid(DGG.HEALPixSystem(), 1))
     t7_suite("HEALPix L3 ← IGeo7 L2", hp, i7; analytic = true)
     t7_suite("IGeo7 L2 ← HEALPix L3", i7, hp; analytic = true)
 

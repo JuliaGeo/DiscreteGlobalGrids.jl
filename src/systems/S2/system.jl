@@ -18,7 +18,11 @@
 # ===========================================================================
 
 """
-    S2System() <: AbstractQuadFaceGridSystem
+    S2System(; manifold = Spherical()) <: AbstractQuadFaceGridSystem
+
+`manifold` is the sphere the system's grids lie on, and so their unit of length:
+areas are in the square of its radius and cell sizes in its radius. The default
+is `GeometryOpsCore.Spherical()`; see `best_manifold`.
 
 The [S2](https://s2geometry.io) discrete global grid system on the unit sphere:
 six cube-face charts, each refined by aperture-4 quadrant subdivision, with
@@ -31,7 +35,7 @@ cell boundary.
 
 # Ids
 
-The canonical [`LevelIndex`](@ref) stores the 0-based scaffold ordinal
+The canonical [`LevelCell`](@ref) stores the 0-based scaffold ordinal
 `face * 4^level + hilbert_position`; complete-grid index is `index + 1`.
 Native 64-bit `s2_cellid` is not an alternate scheme.
 
@@ -46,7 +50,13 @@ overflow `Int64`.
 4 for `Edge()`. [`descendant_extent`](@ref) uses the exact four-corner subtree cap.
 [`border`](@ref) on a subtree is an `O(border)` walk over its square block.
 """
-struct S2System <: DGG.AbstractQuadFaceGridSystem end
+struct S2System <: DGG.AbstractQuadFaceGridSystem
+    manifold::DGG.Sphere
+    S2System(; manifold::DGG.GOCore.Spherical=DGG.GOCore.Spherical()) = new(DGG.sphere(manifold))
+end
+
+DGG.GOCore.best_manifold(sys::S2System) = sys.manifold
+Base.show(io::IO, sys::S2System) = DGG.show_system(io, "S2System", sys.manifold)
 
 # Grid descriptor for all `6 * 4^l` cells in face-major Hilbert order.
 const S2LevelGrid = DGG.HierarchicalLevelGrid{S2System}
@@ -63,7 +73,7 @@ const MAX_LEVEL = 30
 # System interface
 # ===========================================================================
 
-# The six cube faces, which `rootcells` names `LevelIndex(0, 0:5)` in the
+# The six cube faces, which `rootcells` names `LevelCell(0, 0:5)` in the
 # s2geometry face order `+x, +y, +z, -x, -y, -z` (see `FACE_NORMAL`).
 DGG.nbasefaces(::S2System) = 6
 DGG.systemname(::S2System) = "S2"
@@ -104,7 +114,7 @@ The ring starts at the `(s+, t+)` corner and runs `(s+, t+)`, `(s-, t+)`,
 Chart lines map to great-circle arcs, so the four-corner polygon is the cell and
 requires no densification. Generic `cell_area` therefore returns its true area.
 """
-function DGG.cell_boundary(sys::S2System, c::DGG.LevelIndex)
+function DGG.cell_boundary(sys::S2System, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
     ix, iy, face = hilbert_to_xyf(DGG.checked_id(sys, c), nside)
     corners = cell_corners(ix, iy, face, nside)
@@ -120,7 +130,7 @@ The S2 cell centre: the chart evaluated at the lattice cell's midpoint
 This matches `S2CellId::ToPoint` and is strictly interior. It is not the
 spherical quadrilateral's area centroid.
 """
-function DGG.cell_centroid(sys::S2System, c::DGG.LevelIndex)
+function DGG.cell_centroid(sys::S2System, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
     ix, iy, face = hilbert_to_xyf(DGG.checked_id(sys, c), nside)
     return cell_center(ix, iy, face, nside)
@@ -156,9 +166,9 @@ outside it — the covering law bounds descendant polygons, not descendant bound
 The maximum radius is `acos(1/√3) ≈ 0.9553` rad, below `π/2`, so every extent is
 geodesically convex.
 """
-function DGG.descendant_extent(::S2System, c::DGG.LevelIndex)
+function DGG.descendant_extent(::S2System, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
-    ix, iy, face = hilbert_to_xyf(c.index, nside)
+    ix, iy, face = hilbert_to_xyf(c.cell_number, nside)
     return _cell_cap(ix, iy, face, nside)
 end
 
@@ -186,7 +196,7 @@ self-consistent — the returned cell's own centroid maps back to it:
 function DGG.cellat(g::S2LevelGrid, p::GO.UnitSphericalPoint)
     nside = DGG.nside(g.level)
     ix, iy, face = point_to_xyf(p, nside)
-    return DGG.localindex(g, DGG.LevelIndex(g.level, xyf_to_hilbert(ix, iy, face, nside)))
+    return DGG.localindex(g, DGG.LevelCell(g.level, xyf_to_hilbert(ix, iy, face, nside)))
 end
 
 # ===========================================================================
@@ -194,15 +204,15 @@ end
 # ===========================================================================
 
 """
-    one_ring(grid, c, connectivity) -> SmallVector{8,LevelIndex}
+    one_ring(grid, c, connectivity) -> SmallVector{8,LevelCell}
 
 The immediate neighbours of `c` in **counter-clockwise rotational order seen
 from outside the sphere, starting at the `+s` lattice direction**
 ([`NEIGHBOR_OFFSETS`](@ref)), with cube-corner steps and repeats dropped.
 """
-function DGG.one_ring(g::S2LevelGrid, c::DGG.LevelIndex, connectivity::DGG.Connectivity)
+function DGG.one_ring(g::S2LevelGrid, c::DGG.LevelCell, connectivity::DGG.Connectivity)
     DGG.checked_id(g, c)
-    return _lattice_neighbors(DGG.LevelIndex, c.index, g.level, connectivity)
+    return _lattice_neighbors(DGG.LevelCell, c.cell_number, g.level, connectivity)
 end
 
 """
@@ -238,10 +248,10 @@ spoke through the first ring-1 neighbour; see [`ring`](@ref).
 `k == 0` returns an empty container; `k == 1` returns a
 `SmallCollections.SmallVector` sized by `maxneighbors`.
 """
-Base.@constprop :aggressive function DGG.neighbors(g::S2LevelGrid, c::DGG.LevelIndex, k::Integer = 1;
+Base.@constprop :aggressive function DGG.neighbors(g::S2LevelGrid, c::DGG.LevelCell, k::Integer = 1;
         connectivity::DGG.Connectivity = DGG.Vertex())
     steps = DGG.checked_steps(k)
-    steps == 0 && return SmallVector{8,DGG.LevelIndex}()
+    steps == 0 && return SmallVector{8,DGG.LevelCell}()
     steps == 1 && return DGG.one_ring(g, c, connectivity)
     return DGG.shell_disc(g, c, steps, connectivity)
 end
@@ -256,10 +266,10 @@ outside the sphere. `ring(grid, c, 0)` is `[c]`.
 the centre, counter-clockwise from the first ring-1 neighbour. Azimuth ties use
 canonical id.
 """
-Base.@constprop :aggressive function DGG.ring(g::S2LevelGrid, c::DGG.LevelIndex, k::Integer;
+Base.@constprop :aggressive function DGG.ring(g::S2LevelGrid, c::DGG.LevelCell, k::Integer;
         connectivity::DGG.Connectivity = DGG.Vertex())
     steps = DGG.checked_steps(k)
-    steps == 0 && return DGG.LevelIndex[c]
+    steps == 0 && return DGG.LevelCell[c]
     steps == 1 && return DGG.one_ring(g, c, connectivity)
     return DGG.shell_ring(g, c, steps, connectivity)
 end
@@ -268,18 +278,18 @@ end
 # type parameter so the declared ring bound folds to a fixed buffer capacity and
 # the shell is built and returned on the stack. See the interface `Val` methods
 # for why this is opt-in rather than generic.
-function DGG.neighbors(g::S2LevelGrid, c::DGG.LevelIndex, ::Val{K};
+function DGG.neighbors(g::S2LevelGrid, c::DGG.LevelCell, ::Val{K};
         connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
     DGG.checked_steps(K)
-    K == 0 && return SmallVector{8,DGG.LevelIndex}()
+    K == 0 && return SmallVector{8,DGG.LevelCell}()
     K == 1 && return DGG.one_ring(g, c, connectivity)
     return DGG.shell_disc(g, c, Val(K), connectivity)
 end
 
-function DGG.ring(g::S2LevelGrid, c::DGG.LevelIndex, ::Val{K};
+function DGG.ring(g::S2LevelGrid, c::DGG.LevelCell, ::Val{K};
         connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
     DGG.checked_steps(K)
-    K == 0 && return DGG.LevelIndex[c]
+    K == 0 && return DGG.LevelCell[c]
     K == 1 && return DGG.one_ring(g, c, connectivity)
     return DGG.shell_ring(g, c, Val(K), connectivity)
 end

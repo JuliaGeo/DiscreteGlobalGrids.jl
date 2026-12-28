@@ -197,9 +197,9 @@ end
 @testset "Geomorphometry on synthetic DGGS fields" begin
     @testset "IGeo7System" begin
         sys = DGG.IGeo7System()
-        coverage = DGG.query(sys, DGG.MultiOrderCoverage(tile); level=10)
+        coverage = DGG.MultiLevelSet(sys, tile; level=10)
         root = DGG.coarsest_contained(coverage)
-        subtree = DGG.CellVector(DGG.subtree(sys, root, DGG.level(root) + 3))
+        subtree = DGG.CellVector(DGG.descendant_grid(sys, root, DGG.level(root) + 3))
         scattered = DGG.CellVector(coverage; level=10)
 
         # Exercise both one-window and multi-window storage.
@@ -231,9 +231,9 @@ end
         (DGG.ISEA4RSystem(), 11, 4),
         (DGG.H3System(), 7, 3),
     )
-        coverage = DGG.query(sys, DGG.MultiOrderCoverage(tile); level=covlvl)
+        coverage = DGG.MultiLevelSet(sys, tile; level=covlvl)
         root = DGG.coarsest_contained(coverage)
-        subtree = DGG.CellVector(DGG.subtree(sys, root, DGG.level(root) + depth))
+        subtree = DGG.CellVector(DGG.descendant_grid(sys, root, DGG.level(root) + depth))
         scattered = DGG.CellVector(coverage; level=covlvl)
 
         @test nwindows(subtree) == 1

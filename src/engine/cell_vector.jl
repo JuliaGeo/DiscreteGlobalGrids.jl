@@ -286,7 +286,7 @@ end
 function _selection_indices(set::MultiLevelSet, grid::AbstractGrid, l::Int)
     sys = system(set)
     out = Int[]
-    for c in set
+    for c in cell_ids(set)
         level(c) <= l || throw(ArgumentError(
             "cannot expand to level $l: the set contains a level-$(level(c)) cell"))
         for d in descendants(sys, c, l)
@@ -526,7 +526,7 @@ _bare(cv::CellVector, ::Nothing) = cv
 """
     covering(cv::CellVector, target) -> CellVector
 
-The cells of `cv` that a [`MultiOrderCoverage`](@ref) of `target` names, at
+The cells of `cv` that the multi-order coverage ([`MultiLevelSet`](@ref)) of `target` names, at
 `cv`'s own level — the region selector, as a `CellVector` again, so what a
 subset *stores* is windows rather than an id vector.
 
@@ -534,7 +534,7 @@ subset *stores* is windows rather than an id vector.
 `Extents.Extent` in lon/lat degrees, or a `GO.UnitSpherical.SphericalCap`.
 
 ```julia
-cv    = CellVector(query(sys, MultiOrderCoverage(canton); level = 9))
+cv    = CellVector(MultiLevelSet(sys, canton; level = 9))
 basin = covering(cv, watershed)          # a CellVector again
 data[covering_indices(cv, watershed)]    # the same selection as indices
 ```
@@ -580,7 +580,7 @@ end
     predicate_indices(cv::CellVector, pred) -> Vector{Int}
 
 The indices in `cv` of the cells that satisfy `pred` at `cv`'s level, ascending
-— `query(system(cv), pred; level = level(cv))` intersected with `cv`, answered
+— `cell_ids(system(cv), pred; level = level(cv))` intersected with `cv`, answered
 in index space so a data array laid out against `cv` can be indexed by it.
 
 `pred` is any predicate [`query`](@ref) implements, over any target it accepts;
@@ -591,7 +591,7 @@ inherits no over-covering from a coverage.
 """
 function predicate_indices(cv::CellVector, pred::QueryPredicate)
     out = Int[]
-    for c in _query_ids(cv.grid, pred)
+    for c in cell_ids(cv.grid, pred)
         k = localindex(cv, c)
         k === nothing || push!(out, k)
     end
@@ -610,7 +610,7 @@ end
 # Use ranges for sorted subtrees and explicit descendants otherwise.
 function _each_leaf_index(f, cv::CellVector, target)
     sys = system(cv)
-    set = query(sys, MultiOrderCoverage(target); level=cv.level)
+    set = MultiLevelSet(sys, target; level=cv.level)
     if has_sorted_subtrees(sys)
         for r in level_ranges(set, cv.level), p in r
             f(p)

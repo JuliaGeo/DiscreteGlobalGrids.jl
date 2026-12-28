@@ -31,7 +31,7 @@ import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     halo, border, interior, adjacency, DE9IMPredicate, QueryPredicate
 import ..DiscreteGlobalGrids: Helpers
 import ..DiscreteGlobalGrids.Engine: PartialGrid, SubtreeIds,
-    MultiOrderCoverage, MultiLevelSet, level_ranges
+    MultiLevelSet, level_ranges
 # Core collection operations delegated to `CellVector`.
 import ..DiscreteGlobalGrids.Engine: CellVector, cellset, covering,
     covering_indices, predicate_indices, windows, nwindows, RangeWindows, CellWindows, _derive,
@@ -82,7 +82,7 @@ A `DimensionalData` lookup naming cells at one level. Pair it with
 [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) to make a cube axis:
 
 ```julia
-set = query(sys, MultiOrderCoverage(region); level = 9)
+set = MultiLevelSet(sys, region; level = 9)
 lk  = CellLookup(set)
 A   = DimensionalData.DimArray(values, Cells(lk))
 ```
@@ -120,7 +120,7 @@ directly.
 ```julia
 A[Cells(DimensionalData.At(c))]              # a typed cell id
 A[Cells(DimensionalData.Contains(8.0, 46.5))] # a lon/lat point, through `cellat`
-A[Cells(Covering(polygon))]                   # a region, through `MultiOrderCoverage`
+A[Cells(Covering(polygon))]                   # a region, through its multi-order coverage
 ```
 
 `At` and `Contains` resolve to one index; [`Covering`](@ref) to the
@@ -641,7 +641,7 @@ result per cell. Values come from its `Value` requests, not implicitly from
 `A`. Combining `needs` with a nondefault `pass` raises `ArgumentError`.
 
 Stored arrays use chunked execution for `Values()` or `needs` with storage order.
-`Index(Local())` still refers to the original cell axis. A permutation order
+`LocalIndex()` still refers to the original cell axis. A permutation order
 uses the ordinary traversal instead. See [Neighbours and stencils](@ref) for
 mode examples and [Workflow execution details](@ref) for routing details.
 """
@@ -912,7 +912,8 @@ foreachneighbors(f::F, A::DD.AbstractDimArray, dims::DimSelector;
 """
     Covering(target)
 
-Select every stored cell named by [`MultiOrderCoverage`](@ref) for `target` at
+Select every stored cell named by the multi-order coverage
+([`MultiLevelSet`](@ref)) of `target` at
 the lookup's level.
 
 ```julia

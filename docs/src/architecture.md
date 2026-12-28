@@ -109,7 +109,7 @@ use fixed-capacity storage and avoid a heap allocation when the bound is known.
 
 A region is a subset of one complete level, or a complete level itself. `PartialGrid`, any
 `AbstractCellVector` — computed or read from a store — and a complete grid are all regions;
-`subtree` is the verb that turns a subtree into one.
+`descendant_grid` is the verb that turns a subtree into one.
 
 On a region, `neighbors` and `ring` answer the complete level's question clipped to
 membership. Distance is measured in the system, not in the subset, so a hole does not
@@ -311,7 +311,7 @@ and tree laws, and the covering law — that a descendant's boundary lies inside
 ancestor's node extent, at every depth.
 
 A system opts out by capability rather than by name: the suite reads the traits a grid
-declares (`cellshape`, `winding`, `location_is_analytic`, …) and skips or relaxes the
+declares (`cellshape`, `winding`, `has_analytic_location`, …) and skips or relaxes the
 corresponding laws accordingly. This package's own stricter oracles — rotational order of
 every ring, the two-hop neighbour closure — live in `test/conformance_helpers.jl` and are
 asserted by each system's suite. A new grid or system is

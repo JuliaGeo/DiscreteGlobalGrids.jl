@@ -12,8 +12,9 @@
     AbstractNeed
 
 One per-neighbour quantity a neighbourhood sweep streams: [`Cell`](@ref),
-[`Index`](@ref DiscreteGlobalGrids.Engine.Index), [`Value`](@ref) or
-[`Centroid`](@ref).
+[`Value`](@ref) or [`Centroid`](@ref). A request also takes GridInterface's
+three selectors as they are — [`LocalIndex`](@ref)`()`, [`GlobalIndex`](@ref)`()`
+and [`CellID`](@ref)`{T}()` — the same instances `neighbors(grid, i, sel)` takes.
 
 A tuple of these is the `needs` keyword of [`mapneighbors`](@ref) and
 [`foreachneighbors`](@ref). The callback is then `f(center, rings)`, where
@@ -28,56 +29,75 @@ abstract type AbstractNeed end
 
 Request each neighbour's cell identity, in the system's canonical id scheme.
 The ring's element type is the collection's own (`eltype(cv)`), and the
-center entry is the visited cell. Use [`Index`](@ref DiscreteGlobalGrids.Engine.Index)
-to ask for the same cell in another scheme.
+center entry is the visited cell. Put a [`CellID`](@ref) in `needs`
+(`needs = (CellID{H3Cell}(),)`) to ask for the same cell in another scheme.
 """
 struct Cell <: AbstractNeed end
 
+# The selectors a request may hold besides an `AbstractNeed` are GridInterface's
+# own, the instances `neighbors(grid, i, sel)` takes:
+#
+#   - `LocalIndex()`: each neighbour's index in the collection the caller
+#     passed — the `CellVector`, or the cube's cell axis — not any chunk a
+#     sweep splits it into. The `Int`s `localindex` answers with.
+#   - `GlobalIndex()`: its index in the complete grid at the collection's
+#     level, the `Int`s `globalindex` answers with. The two integer spaces
+#     coincide on a complete grid and differ on every subset.
+#   - `CellID{T}()`, `T` an id type listed in `cellidtypes(system(cv))`: the
+#     same cell re-encoded, as `convertid` answers.
+#
+# They are GridInterface's types and cannot subtype `AbstractNeed`, so the
+# request machinery is written against the union below. Each selector is a
+# singleton instance, so a request tuple holding one is concretely typed and
+# the sweep resolves it without a dynamic dispatch.
+const Selector = Union{LocalIndex,GlobalIndex,CellID}
+const Need = Union{AbstractNeed,Selector}
+
 """
-    Local()
+    LocalIndex()
 
-The index space of the collection the sweep was called on: `1:length(cv)`,
-the same numbers `localindex` answers with. An argument of
-[`Index`](@ref DiscreteGlobalGrids.Engine.Index).
-"""
-struct Local end
+In a `needs` request, each neighbour's index in the collection the sweep was
+called on: an `Int` in `1:length(cv)`, the number `localindex` answers with.
+`needs = (Cell(), LocalIndex())`.
 
+It names the collection the caller passed — the `CellVector`, or the cube's
+cell axis — not any chunk a sweep splits it into. This is GridInterface's
+`LocalIndex`, the selector `neighbors(grid, i, LocalIndex())` takes.
 """
-    Global()
-
-The index space of the complete grid at the collection's level: the numbers
-`globalindex` answers with. An argument of
-[`Index`](@ref DiscreteGlobalGrids.Engine.Index).
-"""
-struct Global end
+LocalIndex
 
 """
-    Index(Local())
-    Index(Global())
-    Index(T::Type{<:AbstractCellID})
+    GlobalIndex()
 
-Request each neighbour's index in one named space: [`Local`](@ref) for the
-collection's own `1:length(cv)`, [`Global`](@ref) for the complete grid at
-that level, or an id type listed in `cellidtypes(system(cv))` for the same
-cell re-encoded, as `convertid` answers.
+In a `needs` request, each neighbour's index in the complete grid at the
+collection's level: the `Int` `globalindex` answers with.
+`needs = (GlobalIndex(),)`.
 
-`Index(Local())` names the collection the caller passed — the `CellVector`,
-or the cube's cell axis — not any chunk a sweep splits it into. The two
-integer spaces coincide on a complete grid and differ on every subset.
+The local and global index spaces coincide on a complete grid and differ on
+every subset. This is GridInterface's `GlobalIndex`, the selector
+`neighbors(grid, i, GlobalIndex())` takes.
 """
-struct Index{S} <: AbstractNeed
-    space::S
-    # An inner constructor suppresses the permissive default outer one, so the
-    # three spaces named below are the only arguments that build an `Index`
-    # and anything else is an `ArgumentError` at the call site rather than a
-    # `MethodError` from inside the sweep.
-    Index{S}(space::S) where {S} = new{S}(space)
-end
+GlobalIndex
 
-Index(space::Local) = Index{Local}(space)
-Index(space::Global) = Index{Global}(space)
-Index(::Type{T}) where {T<:AbstractCellID} = Index{Type{T}}(T)
-Index(x) = _need_space(x)
+"""
+    CellID{T}()
+    CellID(T)
+
+In a `needs` request, each neighbour's id in scheme `T`, as `convertid`
+answers: `needs = (CellID{H3Cell}(),)`. `T` is one of
+`cellidtypes(system(cv))`; any other type is refused before the sweep starts.
+[`Cell`](@ref)`()` asks for the canonical scheme without naming it.
+
+This is GridInterface's `CellID`, the selector
+`neighbors(grid, i, CellID{T}())` takes.
+"""
+CellID
+
+# How a need is spelled back to the caller in a message.
+_spell(::LocalIndex) = "LocalIndex()"
+_spell(::GlobalIndex) = "GlobalIndex()"
+_spell(::CellID{T}) where {T} = "CellID{$(T isa DataType ? nameof(T) : T)}()"
+_spell(n) = repr(n)
 
 """
     Value(data::AbstractVector)
@@ -127,14 +147,14 @@ struct Centroid <: AbstractNeed end
 # nothing below this line knows that centroids are special. The field is built
 # here, once per sweep, and shared by every task — it is pure, so that is safe.
 _resolve(::Centroid, cv::CellVector) = Value(cellfield(cell_centroid, cv))
-_resolve(n::AbstractNeed, ::CellVector) = n
+_resolve(n::Need, ::CellVector) = n
 
 _resolveneeds(needs::Tuple, cv::CellVector) = map(n -> _resolve(n, cv), needs)
 
 # Each task reads through its own reader: a plain vector is its own, and a
 # field gets the bounded window built inside that task from its range.
 _taskneed(n::Value, r::UnitRange{Int}) = Value(_taskreader(n.data, r))
-_taskneed(n::AbstractNeed, ::UnitRange{Int}) = n
+_taskneed(n::Need, ::UnitRange{Int}) = n
 
 _taskneeds(needs::Tuple, r::UnitRange{Int}) = map(n -> _taskneed(n, r), needs)
 
@@ -142,9 +162,9 @@ _taskneeds(needs::Tuple, r::UnitRange{Int}) = map(n -> _taskneed(n, r), needs)
 
 # The element type one need's ring carries, and the type of its center entry.
 _needtype(::Cell, cv::CellVector) = eltype(cv)
-_needtype(::Index{Local}, ::CellVector) = Int
-_needtype(::Index{Global}, ::CellVector) = Int
-_needtype(::Index{Type{T}}, ::CellVector) where {T<:AbstractCellID} = T
+_needtype(::LocalIndex, ::CellVector) = Int
+_needtype(::GlobalIndex, ::CellVector) = Int
+_needtype(::CellID{T}, ::CellVector) where {T} = T
 _needtype(n::Value, ::CellVector) = eltype(n.data)
 
 _centertype(needs::Tuple, cv::CellVector) =
@@ -157,10 +177,10 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 
 # The visited cell, named by its local index `k` and its handle `c`.
 @inline _center(::Cell, ::CellVector, k::Int, c::SubsetIndexedCell) = c.cell
-@inline _center(::Index{Local}, ::CellVector, k::Int, c) = k
-@inline _center(::Index{Global}, cv::CellVector, k::Int, c) =
+@inline _center(::LocalIndex, ::CellVector, k::Int, c) = k
+@inline _center(::GlobalIndex, cv::CellVector, k::Int, c) =
     globalindex(cv.grid, c)::Int
-@inline _center(::Index{Type{T}}, cv::CellVector, k::Int, c) where {T} =
+@inline _center(::CellID{T}, cv::CellVector, k::Int, c) where {T} =
     convertid(T, system(cv), c)
 # Both names for the visited cell reach the reader: `k` is what it is keyed
 # by, and `c.cell` is the cell a field would otherwise decode again.
@@ -171,11 +191,11 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 # field's reader is built on, so a neighbour and the visit that later lands on
 # it share a slot, and the cell itself, which the clip already resolved.
 @inline _slot(::Cell, ::CellVector, h::SubsetIndexedCell) = h.cell
-@inline _slot(::Index{Local}, ::CellVector, h::SubsetIndexedCell) = h.index
-@inline _slot(::Index{Global}, cv::CellVector, h::SubsetIndexedCell) =
+@inline _slot(::LocalIndex, ::CellVector, h::SubsetIndexedCell) = h.index
+@inline _slot(::GlobalIndex, cv::CellVector, h::SubsetIndexedCell) =
     globalindex(cv.grid, h.cell)::Int
-@inline _slot(::Index{Type{T}}, cv::CellVector,
-    h::SubsetIndexedCell) where {T} = convertid(T, system(cv), h.cell)
+@inline _slot(::CellID{T}, cv::CellVector, h::SubsetIndexedCell) where {T} =
+    convertid(T, system(cv), h.cell)
 @inline _slot(n::Value, ::CellVector, h::SubsetIndexedCell) =
     _read(n.data, h.index, h.cell)
 
@@ -185,7 +205,7 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 # witness names — the same witness `_ringstype` derives the declared type from,
 # so the ring the callback receives and the type the output was sized for
 # cannot disagree. A declared bound keeps the row stack-allocated.
-@inline function _ring(n::AbstractNeed, cv::CellVector, nbrs, cap::Val)
+@inline function _ring(n::Need, cv::CellVector, nbrs, cap::Val)
     out = _newring(cap, _needtype(n, cv))
     for h in nbrs
         out = _pushring(out, _slot(n, cv, h))
@@ -193,7 +213,7 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
     return out
 end
 
-@inline function _ring(n::AbstractNeed, cv::CellVector, nbrs, ::Nothing)
+@inline function _ring(n::Need, cv::CellVector, nbrs, ::Nothing)
     out = Vector{_needtype(n, cv)}(undef, length(nbrs))
     for (i, h) in enumerate(nbrs)
         @inbounds out[i] = _slot(n, cv, h)
@@ -215,35 +235,33 @@ end
     "needs must name at least one field, got ()"))
 
 @noinline _need_kind(n) = throw(ArgumentError(
-    "each entry of needs must be an AbstractNeed — Cell(), Index(Local()), " *
-    "Index(Global()), Index(T), Value(data) or Centroid() — got $(typeof(n))"))
+    "each entry of needs must be Cell(), LocalIndex(), GlobalIndex(), CellID{T}(), " *
+    "Value(data) or Centroid() — got $(repr(n))$(_kind_hint(n))"))
 
 # A lone request behind a missing comma is not a tuple. Name the value, not
 # just its type, and spell the form that would have worked.
-_tuple_hint(n::AbstractNeed) = " — did you mean `($(repr(n)),)`?"
+_tuple_hint(n::Need) = " — did you mean `($(_spell(n)),)`?"
+_tuple_hint(n::Type) = _kind_hint(n)
 _tuple_hint(_) = ""
 
 @noinline _need_tuple(needs) = throw(ArgumentError(
     "needs must be a tuple of field requests, got $(repr(needs))" *
     _tuple_hint(needs)))
 
-# `Index(Local)` names the type where the space was meant — the typo the
-# documented `Index(T)` form invites — so the message points at the instance.
-_space_hint(::Type{Local}) = "; `Local` is the type, `Local()` the space"
-_space_hint(::Type{Global}) = "; `Global` is the type, `Global()` the space"
-_space_hint(_) = ""
-
-@noinline _need_space(x) = throw(ArgumentError(
-    "Index takes one index space: Index(Local()), Index(Global()), or " *
-    "Index(T) for a cell id type T in cellidtypes(system(cv)) — got " *
-    "$(repr(x))$(_space_hint(x))"))
+# A selector is an instance, so a bare type gets pointed at the one to write.
+_kind_hint(::Type{LocalIndex}) = "; a selector is an instance, write `LocalIndex()`"
+_kind_hint(::Type{GlobalIndex}) = "; a selector is an instance, write `GlobalIndex()`"
+_kind_hint(::Type{T}) where {T<:AbstractCellID} =
+    "; a selector is an instance, write `CellID{$(nameof(T))}()`"
+_kind_hint(::Type{<:CellID}) = "; a selector is an instance, write `CellID{T}()`"
+_kind_hint(_) = ""
 
 @noinline _need_vector(x) = throw(ArgumentError(
     "Value takes one vector laid out on the collection's cell axis — index " *
     "k of the vector is index k of the collection — got a $(typeof(x))"))
 
 @noinline _need_idtype(::Type{T}, cv::CellVector) where {T} = throw(ArgumentError(
-    "Index(T) takes an id type the collection's system declares: " *
+    "the id type of a CellID in needs must be one the collection's system declares: " *
     "$(system(cv)) accepts $(join(cellidtypes(system(cv)), ", ")), " *
     "got $T"))
 
@@ -275,9 +293,9 @@ _cvbrief(cv::CellVector) = isempty(cv) ? "no cells of $(system(cv)) level $(leve
         "$(_cvbrief(from)); the sweep is over $(_cvbrief(cv))"))
 # The scheme is checked here, before the sweep starts, rather than left to the
 # first `convertid` call to fail on.
-_checkneed(::Index{Type{T}}, cv::CellVector) where {T<:AbstractCellID} =
+_checkneed(::CellID{T}, cv::CellVector) where {T} =
     T in cellidtypes(system(cv)) ? nothing : _need_idtype(T, cv)
-_checkneed(::AbstractNeed, ::CellVector) = nothing
+_checkneed(::Need, ::CellVector) = nothing
 _checkneed(n, ::CellVector) = _need_kind(n)
 
 # Recursion, not iteration: the entries have different types.

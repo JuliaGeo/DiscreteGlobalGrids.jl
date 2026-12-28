@@ -4,7 +4,7 @@
 # a grid per chunk: built in O(1), numbered 1:ncells so a cell's index into the
 # grid is its index into the chunk's data array, and never naming a cell the chunk does not own.
 #
-#     grid = DGG.subtree(DGG.H3System(), chunk, LEAF_LEVEL)
+#     grid = DGG.descendant_grid(DGG.H3System(), chunk, LEAF_LEVEL)
 #
 # is the whole constructor. On a system with sorted subtrees the ids are the
 # lazy `descendant_range` window, so nothing is materialised at all.
@@ -46,7 +46,7 @@ println("="^78)
 # 1. The grid holds exactly the chunk, and numbers it from 1.
 # --------------------------------------------------------------------------
 
-grid = DGG.subtree(SYS, CHUNK, LEAF_LEVEL)
+grid = DGG.descendant_grid(SYS, CHUNK, LEAF_LEVEL)
 tree = DGG.treeify(grid)
 
 expected = length(DGG.descendant_range(SYS, CHUNK, LEAF_LEVEL))
@@ -83,7 +83,7 @@ note("globe at level $LEAF_LEVEL: $(DGG.ncells(globe)) cells " *
 near = Extents.Extent(X=(9.9, 10.1), Y=(44.9, 45.1))
 far = Extents.Extent(X=(-150.5, -149.5), Y=(-40.5, -39.5))
 
-hits = DGG.query(grid, DGG.Intersects(near))
+hits = DGG.cell_ids(grid, DGG.Intersects(near))
 indices = [DGG.localindex(grid, c) for c in hits]
 check("in-chunk query hits index the chunk", !isempty(hits) &&
                                              all(p -> p isa Int && 1 <= p <= expected, indices);
@@ -91,7 +91,7 @@ check("in-chunk query hits index the chunk", !isempty(hits) &&
 check("hits really do meet the target",
     all(DGG.cell_id(grid, p) in hits for p in indices))
 check("out-of-chunk query returns nothing",
-    isempty(DGG.query(grid, DGG.Intersects(far))))
+    isempty(DGG.cell_ids(grid, DGG.Intersects(far))))
 
 # `cellat` is the point form of the same question, and answers `nothing` outside
 # the chunk's coverage rather than pointing at some other chunk's cell.
@@ -151,8 +151,8 @@ check("sizehint bounds it, and is not a count",
 # --------------------------------------------------------------------------
 
 coarse = parent(SYS, CHUNK)
-build_fine = () -> DGG.subtree(SYS, CHUNK, LEAF_LEVEL)
-build_coarse = () -> DGG.subtree(SYS, coarse, LEAF_LEVEL)
+build_fine = () -> DGG.descendant_grid(SYS, CHUNK, LEAF_LEVEL)
+build_coarse = () -> DGG.descendant_grid(SYS, coarse, LEAF_LEVEL)
 build_fine();
 build_coarse();                       # warm up
 
@@ -173,7 +173,7 @@ check("build cost does not scale with the chunk", coarse_bytes <= 4 * fine_bytes
 # --------------------------------------------------------------------------
 # 5. The same two lines on every system.
 #
-# `subtree(sys, cell, leaf)` is generic: sorted-subtree systems get the O(1)
+# `descendant_grid(sys, cell, leaf)` is generic: sorted-subtree systems get the O(1)
 # lazy window, and A5 — which does not claim sorted subtrees — falls back to
 # materialising `descendants`. The call site does not change either way.
 # --------------------------------------------------------------------------
@@ -185,7 +185,7 @@ for sys in (DGG.systems()..., DGG.AuthalicSystem(DGG.H3System()))
     root_level, leaf_level = 2, base isa Union{DGG.H3System,DGG.IGeo7System} ? 5 : 6
     rootgrid = DGG.levelgrid(sys, root_level)
     chunk = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, 10.0, 45.0))
-    g = DGG.subtree(sys, chunk, leaf_level)
+    g = DGG.descendant_grid(sys, chunk, leaf_level)
     lazy = !DGG.has_sorted_subtrees(sys)
     name = sys isa DGG.AuthalicSystem ?
            "Authalic($(nameof(typeof(base))))" : string(nameof(typeof(sys)))
@@ -195,7 +195,7 @@ for sys in (DGG.systems()..., DGG.AuthalicSystem(DGG.H3System()))
 end
 
 println()
-note("call site, verbatim:  grid = DGG.subtree(sys, chunk, LEAF_LEVEL)")
+note("call site, verbatim:  grid = DGG.descendant_grid(sys, chunk, LEAF_LEVEL)")
 note("`treeify(grid)` is the tree; `localindex(grid, c)` is the data index")
 
 println()

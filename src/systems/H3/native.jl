@@ -36,6 +36,7 @@ export MAX_RESOLUTION,
     cell_to_children_7,
     cell_to_children_size,
     cell_to_parent,
+    cell_to_vertex,
     cell_to_vertexes,
     child_pos_to_cell,
     get_base_cell,
@@ -206,6 +207,21 @@ function cell_to_vertexes(id)
         (H3Index, Ptr{H3Index}), _to_id(id), Base.unsafe_convert(Ptr{H3Index}, buf))
     _check(err, "cellToVertexes")
     return buf[]
+end
+
+"""
+    cell_to_vertex(id, vertex_number) -> H3Index
+
+libh3's `cellToVertex`: the id of one vertex of the cell, `vertex_number` in
+`0:5` (`0:4` at a pentagon). It is slot `vertex_number + 1` of
+[`cell_to_vertexes`](@ref).
+"""
+function cell_to_vertex(id, vertex_number::Integer)
+    out = Ref{H3Index}(0)
+    _check(ccall((:cellToVertex, H3_jll.libh3), H3Error,
+                 (H3Index, Cint, Ref{H3Index}), _to_id(id), vertex_number, out),
+           "cellToVertex")
+    return out[]
 end
 
 """

@@ -24,7 +24,7 @@ function smoke()
         "Copernicus_DSM_COG_30_N60_00_E010_00_DEM",
         "Copernicus_DSM_COG_30_S90_00_E000_00_DEM",
     ]
-    ordinals = [Int(stemtile(sys, stem).index) for stem in stems]
+    ordinals = [Int(stemtile(sys, stem).cell_number) for stem in stems]
     listedset = Set(listed)
     check_smoke("all three smoke tiles are listed", all(in(listedset), ordinals))
 
@@ -56,7 +56,7 @@ function smoke()
     println("\nDecoded real tiles:")
     for (stem, ordinal) in zip(stems, ordinals)
         vals = loadtile(provider, ordinal)
-        tile = DGG.LevelIndex(0, ordinal)
+        tile = DGG.LevelCell(0, ordinal)
         lat, _ = CD.tilecorner(sys, tile)
         dims = (Int(CD.ncols_at(sys, lat)), Int(CD.lat_intervals(sys)))
         finite = count(isfinite, vals)
@@ -92,7 +92,7 @@ function smoke()
     end
     column = columns[argmin(distance.(columns))]
     ancestor = DGG.cell_id(g5, column)
-    dstgrid = DGG.subtree(sys7, ancestor, 12)
+    dstgrid = DGG.descendant_grid(sys7, ancestor, 12)
     dstspace = DGG.DGGSpace(dstgrid; chunklevel = 5)
     vals = Float32[]
     elapsed = @elapsed begin

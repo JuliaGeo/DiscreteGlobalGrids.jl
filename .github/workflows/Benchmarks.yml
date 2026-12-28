@@ -1,0 +1,123 @@
+name: Benchmarks
+on:
+  pull_request:
+    # Only for changes that can move a number.
+    paths:
+      - 'src/**'
+      - 'ext/**'
+      - 'lib/GlobalRegridding/**'
+      - 'benchmark/**'
+      - 'Project.toml'
+      - '.github/workflows/Benchmarks.yml'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The branch, tag or commit to compare this one against
+        default: main
+      large:
+        description: Run the regridding and raster benchmarks at the tutorials' full sizes
+        type: boolean
+        default: false
+
+concurrency:
+  # Skip intermediate builds: always.
+  # Cancel intermediate builds: only if it is a pull request build.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+# The comparison goes to the job summary and an artifact, neither of which
+# needs a write scope, so this also runs unchanged on pull requests from forks.
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Compare against the base
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # What the test jobs use, so a threaded code path is exercised but the
+      # cores of a hosted runner are not oversubscribed.
+      JULIA_NUM_THREADS: '2'
+      DGG_BENCH_LARGE: ${{ inputs.large && 'true' || 'false' }}
+      BASE_NAME: ${{ github.base_ref || inputs.base }}
+    steps:
+      # Both revisions are built and measured in this one job, one after the
+      # other on the same machine: numbers from two runners do not compare.
+      - uses: actions/checkout@v6
+        with:
+          path: head
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.base }}
+          path: base
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+
+      # The base is measured with the head's suite and the head's benchmark
+      # project, so both sides run the same workloads. Its `[sources]` paths
+      # are relative, so in `base/` they still name the base's own packages.
+      - name: Give the base the head's suite
+        run: |
+          rm -rf base/benchmark
+          cp -R head/benchmark base/benchmark
+
+      # `benchmark/` is a member of the package's workspace, so instantiating
+      # it resolves the root manifest from the root `[sources]`, the same way
+      # the test jobs get GridInterface, GeometryOps and ConservativeRegridding
+      # from their branches.
+      - name: Instantiate the head
+        run: julia --project=head/benchmark -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      # A base that cannot hold the head's benchmark project, or lacks the API
+      # a benchmark uses, is not this pull request's fault. The steps on the
+      # base may therefore fail; the summary then says the base has no result
+      # for those benchmarks, and names each one that failed there.
+      - name: Instantiate the base
+        id: base
+        continue-on-error: true
+        run: julia --project=base/benchmark -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+
+      - name: Run the suite on the base
+        if: steps.base.outcome == 'success'
+        continue-on-error: true
+        run: julia --project=base/benchmark base/benchmark/run.jl --output "$PWD/results/base" --allow-failures
+      # The head's steps record their outcome and let the job go on, so that
+      # the comparison is always written; the last step fails the job if any
+      # of them failed.
+      - name: Run the suite on the head
+        id: head
+        continue-on-error: true
+        run: julia --project=head/benchmark head/benchmark/run.jl --output "$PWD/results/head"
+
+      - name: Time to first execution on the base
+        if: steps.base.outcome == 'success'
+        continue-on-error: true
+        run: julia --project=base/benchmark base/benchmark/ttfx.jl --precompile --output "$PWD/results/base"
+      - name: Time to first execution on the head
+        id: ttfx
+        continue-on-error: true
+        run: julia --project=head/benchmark head/benchmark/ttfx.jl --precompile --output "$PWD/results/head"
+
+      - name: Compare
+        id: compare
+        if: always()
+        run: |
+          mkdir -p results/base results/head
+          julia --project=head/benchmark head/benchmark/compare.jl results/base results/head \
+            --base "$BASE_NAME" --head "this change" --output results/comparison.md
+          cat results/comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-results
+          path: results
+
+      # A slower benchmark does not fail this job. A benchmark that no longer
+      # runs on the head does.
+      - name: Fail if the head's benchmarks did not all run
+        if: steps.head.outcome == 'failure' || steps.ttfx.outcome == 'failure'
+        run: |
+          echo "::error::A benchmark or a time-to-first-execution scenario failed on the head; see the job summary."
+          exit 1

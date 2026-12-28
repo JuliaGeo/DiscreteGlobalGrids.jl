@@ -15,10 +15,11 @@ planar ones. The result depends on the query form:
 
 | Query | Result |
 | --- | --- |
-| `query(grid, predicate)` or `query(sys, predicate; level=l)` | Sorted `Vector` of typed cell IDs at one level |
-| `query(sys, MultiOrderCoverage(target); level=l)` or `maxcells=n` | `MultiLevelSet` with cells at several levels |
+| `query(grid, predicate)` | Ascending `Vector{Int}` of indices in `1:ncells(grid)` |
+| `cell_ids(grid, predicate)` or `cell_ids(sys, predicate; level=l)` | Sorted `Vector` of typed cell IDs at one level |
+| `MultiLevelSet(sys, target; level=l)` or `maxcells=n` | `MultiLevelSet` with cells at several levels |
 
-A query result contains identities, not field values. Use the collection
+A query result contains indices or identities, not field values. Use the collection
 conversions below to attach values or apply region operations.
 
 ## Cell collections
@@ -59,6 +60,7 @@ region
 
 ```@docs
 query
+cell_ids
 covering
 covering_indices
 cellset
@@ -69,10 +71,9 @@ cellset
 The DE9IM types are DE9IM.jl's and `CentroidIn` is GridInterface's; the
 semantics throughout are this package's, evaluated on the sphere. Every one of
 them takes the target geometry as its argument; `Base.parent` gives it back
-from a DE9IM predicate and `pred.region` from `CentroidIn`. On a grid,
-`query(grid, CentroidIn(zone))` is GridInterface's `query` and answers
-ascending indices; the system form `query(sys, CentroidIn(zone); level)`
-answers sorted ids like the DE9IM forms.
+from a DE9IM predicate and `pred.region` from `CentroidIn`. Every predicate
+answers ascending indices through `query(grid, pred)` and sorted ids through
+`cell_ids(grid, pred)` or `cell_ids(sys, pred; level)`.
 
 Read `Predicate(target)` as **cell RELATION target**. The DE9IM predicates
 test the cell footprint; `CentroidIn` tests the cell's centroid.
@@ -120,15 +121,13 @@ CentroidIn
 
 ## Multi-order answers
 
-`MultiOrderCoverage` queries a region using cells at several levels and returns
-a [`MultiLevelSet`](@ref), the hierarchy layer's grid of cells from several
-levels. See [Multi-order coverage](../tutorials/multiorder.md) for a worked
+`MultiLevelSet(sys, region; level)` covers a region using cells at several
+levels: it builds a [`MultiLevelSet`](@ref), the hierarchy layer's grid of
+cells from several levels. See [Multi-order coverage](../tutorials/multiorder.md) for a worked
 example.
 
 ```@docs
-MultiOrderCoverage
 level_ranges
-cellindices
 iscontained
 coarsest_contained
 ```

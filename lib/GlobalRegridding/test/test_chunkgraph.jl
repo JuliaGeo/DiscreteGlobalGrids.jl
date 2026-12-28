@@ -40,7 +40,7 @@ planned_dependencies(dst, src; radius = 0.0, kw...) =
 # `chunkindex` packs all come through `_chunkextents`, so this counter is
 # nonzero exactly when a relation is being derived from this grid and zero
 # when nothing is.
-mutable struct G4ProbeSpace{S} <: GrI.AbstractWrappedGrid
+mutable struct G4ProbeSpace{S} <: GridInterface.AbstractWrappedGrid
     space::S
     queries::Int
 end
@@ -65,7 +65,7 @@ function GR.candidatechunks!(out::Vector{Int}, ix::E2QueryIndex, dstcap::GR.Cap;
     return GR.candidatechunks!(out, ix.inner, dstcap; radius)
 end
 
-struct E2QuerySpace{S,I} <: GrI.AbstractWrappedGrid
+struct E2QuerySpace{S,I} <: GridInterface.AbstractWrappedGrid
     space::S
     index::E2QueryIndex{I}
 end
@@ -84,7 +84,7 @@ GR.chunkindex(s::E2QuerySpace) = s.index
 # the shape `scripts/copdem_production.jl`'s per-column destination has. Each
 # chunk is a `Subset` of this grid rooted at the parent's chunk number, whose
 # extent is that parent chunk's.
-struct E1Subspace{S} <: GrI.AbstractGrid
+struct E1Subspace{S} <: GridInterface.AbstractGrid
     parent::S
     chunks::Vector{Int}
     cells::Vector{Int}                  # local index -> parent local index
@@ -102,15 +102,15 @@ function E1Subspace(parent, chunks)
     return E1Subspace(parent, collect(Int, chunks), cells, spans)
 end
 
-GrI.ncells(s::E1Subspace) = length(s.cells)
-GrI.cell_geometry(s::E1Subspace, i::Integer) = getcell(s.parent, s.cells[i])
-GrI.cell_centroid(s::E1Subspace, i::Integer) = cellcentroid(s.parent, s.cells[i])
-GrI.cell_extent(s::E1Subspace, i::Integer) = GrI.cell_extent(s.parent, s.cells[i])
+GridInterface.ncells(s::E1Subspace) = length(s.cells)
+GridInterface.cell_geometry(s::E1Subspace, i::Integer) = getcell(s.parent, s.cells[i])
+GridInterface.cell_centroid(s::E1Subspace, i::Integer) = cellcentroid(s.parent, s.cells[i])
+GridInterface.cell_extent(s::E1Subspace, i::Integer) = GridInterface.cell_extent(s.parent, s.cells[i])
 GOCore.best_manifold(s::E1Subspace) = manifold(s.parent)
-GrI.chunks(s::E1Subspace) =
-    [GrI.Subset(s, s.spans[k]; root = s.chunks[k]) for k in eachindex(s.chunks)]
-GrI.grid_extent(c::GrI.Subset{<:E1Subspace}) =
-    GrI.grid_extent(GrI.chunks(parent(c).parent)[c.root])
+GridInterface.chunks(s::E1Subspace) =
+    [GridInterface.Subset(s, s.spans[k]; root = s.chunks[k]) for k in eachindex(s.chunks)]
+GridInterface.grid_extent(c::GridInterface.Subset{<:E1Subspace}) =
+    GridInterface.grid_extent(GridInterface.chunks(parent(c).parent)[c.root])
 
 @testset "chunk dependency graph" begin
 
@@ -1038,8 +1038,8 @@ GrI.grid_extent(c::GrI.Subset{<:E1Subspace}) =
         @test :chunktree ∉ names(GlobalRegridding)
         @test !Base.ispublic(GR, :chunktree)
         @test chunkextents(ToyLonLatSpace(8, 4; chunks = (4, 2))) ==
-              [convert(GR.Cap, GrI.grid_extent(c))
-               for c in GrI.chunks(ToyLonLatSpace(8, 4; chunks = (4, 2)))]
+              [convert(GR.Cap, GridInterface.grid_extent(c))
+               for c in GridInterface.chunks(ToyLonLatSpace(8, 4; chunks = (4, 2)))]
 
         # Behaviourally: every edge comes through `candidatechunks!` on the
         # source space's own chunk index, one query per destination cap, and

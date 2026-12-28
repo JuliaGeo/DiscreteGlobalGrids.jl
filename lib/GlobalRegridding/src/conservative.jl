@@ -97,12 +97,12 @@ polygons, given room for them.
 
 An area method reads a destination cell's polygon once per overlapping source
 leaf, so it keeps them where synthesizing one is expensive
-(`GridInterface.cell_geometry_is_expensive`). A point method evaluates at a
+(`GridInterface.has_expensive_cell_geometry`). A point method evaluates at a
 destination's sample site and reads no cell polygon, so it keeps none.
 """
 preparesdestination(::AbstractRegriddingMethod, ::Any) = false
 preparesdestination(::Conservative, dst_space) =
-    GridInterface.cell_geometry_is_expensive(dst_space)
+    GridInterface.has_expensive_cell_geometry(dst_space)
 
 """
     preparedestination(method, dst_space, dst_inds, budget) -> DestinationCache, DestinationTree or dst_inds

@@ -71,7 +71,7 @@ For A5, descendants need not lie inside their parent's footprint, so expanding a
 names leaves the target does not touch — most visibly inside a hole. A
 [`covering`](@ref) subset on A5 is therefore a superset of the cells that meet
 the region, by the same margin the refinement itself is; see
-[`MultiOrderCoverage`](@ref).
+[`MultiLevelSet`](@ref).
 
 ## Subtree extent contract
 

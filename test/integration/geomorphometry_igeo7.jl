@@ -30,7 +30,7 @@ sys = DGG.IGeo7System()
 center = to_sphere(((west + east) / 2, (south + north) / 2))
 rootgrid = DGG.levelgrid(sys, 5)
 root = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, center))
-grid = DGG.subtree(sys, root, 8)
+grid = DGG.descendant_grid(sys, root, 8)
 
 regridder = CR.Regridder(GO.Spherical(; radius=1.0), grid, corners)
 source = vec(Float64.(reverse(parent(dem); dims=2)))

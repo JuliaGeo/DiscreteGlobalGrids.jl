@@ -1,31 +1,28 @@
-# Benchmarking environment for DiscreteGlobalGrids.jl.
+# The benchmarking environment for DiscreteGlobalGrids.jl: the suite
+# (`benchmarks.jl`, `suites/`), its runner and reports (`run.jl`, `compare.jl`,
+# `ttfx.jl`, `profile.jl`) and the one-off investigations in `experiments/`.
 #
-# A workspace member, so it shares the root Manifest and the same resolved
-# versions the package and its tests use. Adds only measurement tools and the
-# raster I/O needed to feed real Copernicus DEM data through the regridder.
+# A workspace member, so it shares the root Manifest and the versions the
+# package and its tests resolve to. See `README.md`.
 #
-#     julia -t auto --project=benchmark bench/regrid_bench.jl
+#     julia --project=benchmark benchmark/run.jl
 
 [deps]
-ArchGDAL = "c9ce4bd3-c3d5-55b8-8973-c0e20141b8c3"
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
-ConservativeRegridding = "8e50ac2c-eb48-49bc-a402-07c87b949343"
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DimensionalData = "0703355e-b756-11e9-17c0-8b28908087d0"
 DiscreteGlobalGrids = "443be784-8f3c-41ab-9ff0-108bddc7e690"
-DiskArrays = "3c3547ce-8d99-4f5e-a174-61eb10b00ae3"
-Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 Extents = "411431e0-e8b7-467b-b5e0-f676ba4f2910"
 FlameGraphs = "08572546-2f56-4bcf-ba4e-bab62c3a3f89"
 GeoInterface = "cf35fbd7-0cd7-5166-be24-54bfbe79505f"
 GeometryOps = "3251bfac-6a57-4b6d-aa61-ac1fef2975ab"
-GeometryOpsCore = "05efe853-fabf-41c8-927e-7063c8b9f013"
-Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"
 GlobalRegridding = "76847d5f-3a3e-4aa5-90cc-2a3a47dd1c11"
-InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
+GridInterface = "ae69c2d7-6fba-4c43-9473-473fff3cdc1f"
 JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Profile = "9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"
-RasterDataSources = "3cb90ccd-e1b6-4867-9617-4276c8b2ca36"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Rasters = "a3a2b9e3-a471-40c9-b274-f788e487c689"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
@@ -34,6 +31,5 @@ Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 [sources]
 DiscreteGlobalGrids = {path = ".."}
 GlobalRegridding = {path = "../lib/GlobalRegridding"}
-ConservativeRegridding = {url = "https://github.com/JuliaGeo/ConservativeRegridding.jl.git", rev = "gridinterface"}
+GridInterface = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "gridinterface"}
 GeometryOps = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main"}
-GeometryOpsCore = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main", subdir = "GeometryOpsCore"}

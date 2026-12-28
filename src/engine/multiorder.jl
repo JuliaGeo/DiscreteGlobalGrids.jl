@@ -3,53 +3,30 @@
 # MOC/NUNIQ.
 
 """
-    MultiOrderCoverage(target)
+    MultiLevelSet(sys, region; level) -> MultiLevelSet
+    MultiLevelSet(sys, region; maxcells, maxlevel = deepest) -> MultiLevelSet
 
-Request cells at several levels through [`query`](@ref). `target` accepts a
-GeoInterface geometry, a longitude/latitude extent in degrees, or a spherical cap.
-Supply exactly one mode to `query`:
+The multi-order coverage of `region`: the coarsest cells of `sys` covering it,
+at several levels. `region` is a GeoInterface geometry, a longitude/latitude
+extent in degrees, or a spherical cap. Supply exactly one of `level` and
+`maxcells`; invalid combinations raise `ArgumentError`.
 
 - `level=l`: refine boundary crossings to level `l`. Expanding the result at
   that level includes every intersecting cell. With congruent refinement, the
-  expansion equals the fixed-level intersection result.
+  expansion equals the fixed-level intersection result. The emitted polygons
+  need not cover the same region as their descendants.
 - `maxcells=n`: refine within a cell budget, optionally limited by `maxlevel`.
-  If the initial seed exceeds `n`, it is returned over budget. On noncongruent
-  systems, this mode does not guarantee full polygon or reference-level coverage.
+  It is a refinement budget, not an unconditional maximum: the initial
+  coarsest-cell seed is returned whole if it already exceeds the budget;
+  otherwise `ncells(result) <= maxcells`. `maxcells < 1` raises
+  `ArgumentError`. Set `maxlevel` with this mode to limit depth, especially
+  for small targets.
 
 HEALPix, S2, and ISEA4R have congruent refinement. IGeo7, H3, and A5 do not:
-a parent's polygon can differ from the union of its descendants.
-Use [`iscontained`](@ref) for proven containment and [`level_ranges`](@ref)
-for represented leaves where sorted subtrees are available.
-See [Multi-order coverage](@ref) for the mode comparison and examples.
-"""
-struct MultiOrderCoverage{T}
-    target::T
-end
-
-Base.parent(coverage::MultiOrderCoverage) = coverage.target
-
-Base.show(io::IO, coverage::MultiOrderCoverage) =
-    print(io, "MultiOrderCoverage(", typeof(coverage.target).name.name, ")")
-
-"""
-    query(sys, coverage::MultiOrderCoverage; level) -> MultiLevelSet
-    query(sys, coverage::MultiOrderCoverage; maxcells, maxlevel = deepest) -> MultiLevelSet
-
-Return a mixed-level representation of the target. Supply exactly one of
-`level` and `maxcells`; invalid combinations raise `ArgumentError`.
-
-`level` fixes the finest level. Its expanded membership includes every
-intersecting cell at that level and equals that set on congruent systems.
-The emitted polygons need not cover the same region as their descendants.
-
-`maxcells` is a refinement budget, not an unconditional maximum. The initial
-coarsest-cell seed is returned whole if it already exceeds the budget.
-Otherwise `length(result) <= maxcells`. `maxcells < 1` raises `ArgumentError`.
-Set `maxlevel` with this mode to limit depth, especially for small targets.
-
-On HEALPix, S2, and ISEA4R, the budget result covers the target and represents
-all intersecting leaves at its reference level. IGeo7, H3, and A5 have no such
-budget-mode guarantee: both polygon and leaf coverage can miss part of the target.
+a parent's polygon can differ from the union of its descendants. On the first
+three, the budget result covers the target and represents all intersecting
+leaves at its reference level. The other three have no such budget-mode
+guarantee: both polygon and leaf coverage can miss part of the target.
 Increasing a budget does not turn empirical error measurements into a contract.
 
 The reference level is the requested `level`, or the deepest level reached in
@@ -60,10 +37,16 @@ budget mode. It is the default for expansion and `CellLookup` construction.
 
 See [Multi-order coverage](@ref) for a worked comparison of the two modes.
 """
-query(sys::AbstractHierarchicalGridSystem, coverage::MultiOrderCoverage;
+MultiLevelSet(sys::AbstractHierarchicalGridSystem, region;
     level::Union{Integer,Nothing}=nothing, maxcells::Union{Integer,Nothing}=nothing,
     maxlevel::Union{Integer,Nothing}=nothing) =
-    _multi_order_query(sys, coverage.target, level, maxcells, maxlevel)
+    _multi_order_query(sys, region, level, maxcells, maxlevel)
+
+# A vector of ids is the set's own members (`Hierarchy`'s constructor), never a
+# region; stated here because the method above would otherwise be ambiguous
+# with it.
+MultiLevelSet(sys::AbstractHierarchicalGridSystem, cells::AbstractVector; kw...) =
+    invoke(MultiLevelSet, Tuple{Any,AbstractVector}, sys, cells; kw...)
 
 # One place where the two modes are told apart, so that both entry points give
 # the same errors for the same keyword combinations.

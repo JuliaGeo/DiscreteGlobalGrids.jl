@@ -207,6 +207,13 @@ cell of the polar row meets at the pole.
   - `transform`, `inverse`: compatibility spellings for the preceding two
     keywords. A legacy two-argument forward closure is adapted at construction.
   - `xperiod`, `ybounds`: native chart limits.
+  - `manifold = GeometryOpsCore.Spherical()`: the sphere the raster lies on,
+    returned by `best_manifold`. Its radius is the unit of length: `cell_area`
+    is in `radius²`. Pass another manifold, e.g.
+    `GeometryOpsCore.Spherical(; radius = 1.0)`, to work in other units. The two
+    sides of a regrid must share one manifold.
+    A raster handed to `regrid` as data or as bare dimensions, rather than as
+    a `RasterGrid`, takes the manifold of the grid it is regridded against.
   - `chunks`: `(xchunks, ychunks)` index ranges for the dimension-tuple form.
 
 # Chart resolution
@@ -264,6 +271,8 @@ struct RasterGrid{XD,YD,F,G,T} <: AbstractStructuredGrid
     xwraps::Bool
     "per lattice side 1:4, whether all its vertices are one point (a pole)"
     collapsed::NTuple{4,Bool}
+    "the sphere the raster lies on; its radius is the length unit of `cell_area` and `cellsize`"
+    manifold::GOCore.Spherical{Float64}
 end
 
 const _XNAMES = (:x, :lon, :long, :longitude)
@@ -295,7 +304,8 @@ function _rastergrid(xd, yd, chunks, xfast::Bool;
     transform = _UNSET_RASTER_KEYWORD,
     inverse = _UNSET_RASTER_KEYWORD,
     xperiod = _UNSET_RASTER_KEYWORD,
-    ybounds = _UNSET_RASTER_KEYWORD)
+    ybounds = _UNSET_RASTER_KEYWORD,
+    manifold::GOCore.Spherical = GOCore.Spherical())
 
     native_to_unit_sphere !== _UNSET_RASTER_KEYWORD &&
         transform !== _UNSET_RASTER_KEYWORD && throw(ArgumentError(
@@ -329,7 +339,9 @@ function _rastergrid(xd, yd, chunks, xfast::Bool;
     return RasterGrid(xd, yd, xe, ye, xc, yc, forward, backward, xperiod, xfast, ccw,
         _geographic_edge_tables(raw_forward, xe, ye),
         xasc, yasc, xasc ? xe : reverse(xe), yasc ? ye : reverse(ye), xwraps,
-        _collapsedsides(forward, xe, ye, ccw))
+        _collapsedsides(forward, xe, ye, ccw),
+        GOCore.Spherical(; radius = Float64(manifold.radius),
+            oriented = manifold.oriented))
 end
 
 # Whether each native end of the edge grid (xlo, xhi, ylo, yhi) is one point
@@ -535,7 +547,15 @@ end
 
 ncells(space::RasterGrid) = _nx(space) * _ny(space)
 
-GOCore.best_manifold(::RasterGrid) = GOCore.Spherical(; radius = 1.0)
+GOCore.best_manifold(space::RasterGrid) = space.manifold
+
+# The same raster on another sphere: the lattice, chart and chunks are shared.
+function _withmanifold(space::RasterGrid, m::GOCore.Spherical)
+    m == space.manifold && return space
+    fields = ntuple(i -> getfield(space, i), fieldcount(typeof(space)) - 1)
+    return RasterGrid(fields..., GOCore.Spherical(; radius = Float64(m.radius),
+        oriented = m.oriented))
+end
 
 # A raster's cells are single rings the engine clips with its convex clipper
 # (see `intersection_area.jl`): not `GeneralCells`, whose general clipper is a
@@ -544,7 +564,7 @@ GridInterface.cellshape(::RasterGrid) = GridInterface.SimpleCells()
 
 # A raster locates a point through its inverse chart (`cellat`) and names its
 # neighbours by lattice arithmetic, so an `AnalyticLocator` can walk it.
-GridInterface.location_is_analytic(space::RasterGrid) = space.unit_sphere_to_native !== nothing
+GridInterface.has_analytic_location(space::RasterGrid) = space.unit_sphere_to_native !== nothing
 
 # Seams: the lattice wraps across a periodic axis and stops at a collapsed
 # side. The lattice is counter-clockwise, so `Structured`'s derivations (ordered
@@ -657,7 +677,7 @@ end
 
 # A raster cell is four chart evaluations off two coordinate axes, which costs
 # about as much as reading a stored polygon back and allocates no more.
-GridInterface.cell_geometry_is_expensive(::RasterGrid) = false
+GridInterface.has_expensive_cell_geometry(::RasterGrid) = false
 
 """
     _latticecorners(space::RasterGrid, i, j[, native_to_unit_sphere]) -> NTuple{4,UnitSphericalPoint}
@@ -1162,7 +1182,7 @@ _lattice(space::RasterGrid, (a0, a1, b0, b1)) =
 # The face axes are the cell edges ascending, in lattice order; the chart
 # coordinates are the native ones on the branch nearest the raster's span
 # (`_rastercoords`), so `Structured`'s axis floor locates a point's cell.
-hasfaceaxes(space::RasterGrid, f) = space.unit_sphere_to_native !== nothing
+has_faceaxes(space::RasterGrid, f) = space.unit_sphere_to_native !== nothing
 faceaxes(space::RasterGrid, f) = _latticeorder(space, space.xaxis, space.yaxis)
 function facecoords(space::RasterGrid, f, p)
     xy = _rastercoords(space, p)

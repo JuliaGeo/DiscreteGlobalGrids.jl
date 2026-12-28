@@ -28,12 +28,37 @@ Obligations (all on typed ids `c`; the ids subtype `GridInterface.AbstractCellID
 | `descendant_extent(sys, c)` | covering law: contains the geometry of every descendant |
 | `Extents.union(e1, e2)` | defined on the `descendant_extent` type |
 | `has_congruent_refinement(sys)` | children tile their parent exactly |
+| `GeometryOpsCore.best_manifold(sys)` | the manifold the system lies on; **required, there is no default** |
 
-Radius rule: every level grid's `best_manifold` carries the same radius, which
-is the unit `cell_area` is measured in.
+Manifold rule: the system defines `best_manifold(sys)`, and every level grid
+and every grid derived from one reports that same manifold. Its radius is the
+unit of length: `cell_area` is in the square of it. A system usually stores
+the manifold in a field its constructor defaults to `GeometryOpsCore.Spherical()`:
+
+```julia
+struct MySystem <: AbstractHierarchicalGridSystem
+    manifold::GeometryOpsCore.Spherical{Float64}
+end
+MySystem(; manifold = GeometryOpsCore.Spherical()) = MySystem(manifold)
+GeometryOpsCore.best_manifold(sys::MySystem) = sys.manifold
+```
 """
 abstract type AbstractHierarchicalGridSystem end
 Base.broadcastable(s::AbstractHierarchicalGridSystem) = Ref(s)
+
+# The manifold is a required method of a system: there is no default to fall
+# back on, so a system without one is told what to define.
+GOC.best_manifold(sys::AbstractHierarchicalGridSystem) = _throw_nomanifold(sys)
+
+@noinline function _throw_nomanifold(x)
+    T = nameof(typeof(x))
+    throw(ArgumentError(
+        "$(typeof(x)) defines no manifold, and there is no default. Define " *
+        "`GeometryOpsCore.best_manifold(x::$T)`, usually by storing the manifold: " *
+        "give `$T` a `manifold` field that its constructor defaults to " *
+        "`GeometryOpsCore.Spherical()`, and define " *
+        "`GeometryOpsCore.best_manifold(x::$T) = x.manifold`."))
+end
 
 """
     issystem(x) -> Bool

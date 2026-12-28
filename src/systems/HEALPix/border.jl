@@ -21,10 +21,10 @@
 
 # Square-walk hooks. Morton orientation is `0x0` on every face, which is the
 # family default, so only the codec pair is written here.
-DGG.lattice_decode(sys::HEALPixSystem, c::DGG.LevelIndex) =
-    nested_to_xyf(c.index, DGG.nside(DGG.level(c)))
+DGG.lattice_decode(sys::HEALPixSystem, c::DGG.LevelCell) =
+    nested_to_xyf(c.cell_number, DGG.nside(DGG.level(c)))
 
 DGG.lattice_cell(sys::HEALPixSystem, l::Int, ix::Integer, iy::Integer,
-    face::Integer) = DGG.LevelIndex(l, xyf_to_nested(ix, iy, face, DGG.nside(l)))
+    face::Integer) = DGG.LevelCell(l, xyf_to_nested(ix, iy, face, DGG.nside(l)))
 
 DGG.face_orientation(sys::HEALPixSystem, face::Integer) = 0x0

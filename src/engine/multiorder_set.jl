@@ -1,5 +1,5 @@
 # The multi-order face of `Hierarchy.MultiLevelSet`: what a coverage result is
-# expanded to. The set itself — its collection surface, `iscontained`, its
+# expanded to. The set itself — its ids, `iscontained`, its
 # geometry and trees — is the hierarchy layer's (`src/hierarchy/multilevel.jl`).
 
 """
@@ -33,7 +33,7 @@ cell in the set.
     Not a covering. A cell is in the set because the *cell* is inside the
     target; under non-congruent refinement its descendants need not be, so the
     expansion can name leaves the target does not touch — most visibly inside a
-    hole. See [`MultiOrderCoverage`](@ref).
+    hole. See [`MultiLevelSet`](@ref).
 """
 function level_ranges(set::MultiLevelSet, l::Integer)
     has_sorted_subtrees(set.system) || throw(ArgumentError(
@@ -55,13 +55,13 @@ function level_ranges(set::MultiLevelSet, l::Integer)
 end
 
 """
-    cellindices(set::MultiLevelSet, l::Integer) -> Vector{<:AbstractCellID}
+    cell_ids(set::MultiLevelSet, l::Integer) -> Vector{<:AbstractCellID}
 
 The set expanded to level `l` as typed ids, ascending — [`level_ranges`](@ref)
 resolved through `cell_id`. O(cells at `l`), so reach for the ranges instead
 wherever the indices are what is wanted.
 """
-function cellindices(set::MultiLevelSet, l::Integer)
+function cell_ids(set::MultiLevelSet, l::Integer)
     grid = levelgrid(set.system, Int(l))
     out = first(cellidtypes(set.system))[]
     for r in level_ranges(set, l), i in r

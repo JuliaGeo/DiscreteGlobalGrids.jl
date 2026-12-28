@@ -13,7 +13,7 @@ Hilbert curve, levels `0:30` (`nside = 2^level`, `6 * 4^level` cells).
   - [`S2System`](@ref) — the system singleton.
   - `levelgrid(S2System(), l)` — one complete level, as the package's
     [`HierarchicalLevelGrid`](@ref). S2 ships no grid type of its own.
-  - `LevelIndex` — the canonical id: `LevelIndex(level, index)` with `index` the
+  - `LevelCell` — the canonical id: `LevelCell(level, cell_number)` with `cell_number` the
     **scaffold ordinal** `face * 4^level + hilbert_position`, **0-based**.
 
 S2 is not equal-area; its quadratic `ST → UV` projection gives an approximately

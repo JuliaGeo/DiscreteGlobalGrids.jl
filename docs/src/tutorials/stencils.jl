@@ -212,13 +212,17 @@ fig
 #
 # `needs` declares the fields a kernel reads for each neighbour. This example
 # requests values and centroids so it can measure a finite difference per unit
-# great-circle distance.
+# great-circle distance. The distance between two unit-sphere centroids is an
+# angle; the radius of the grid's manifold turns it into a length. The default
+# manifold's radius is in metres.
+
+const radius_km = DGG.GOCore.best_manifold(grid).radius / 1000
 
 function steepest((value, centre), (values, centres))
     isempty(values) && return 0.0
     maximum(eachindex(values)) do k
         arc = GO.UnitSpherical.spherical_distance(centres[k], centre)
-        abs(values[k] - value) / (6371.0 * arc)   # 6371 km: the Earth's radius
+        abs(values[k] - value) / (radius_km * arc)
     end
 end
 
@@ -244,7 +248,7 @@ valuerings[1]
 # A kernel that wants one record per neighbour can combine the parallel rings
 # with `zip(rings...)`. [Requesting neighbour fields](../api/neighbor-fields.md)
 # documents the other available requests, including `Cell()` and
-# `Index(Local())`.
+# `LocalIndex()`.
 #
 # ## Materialising the neighbour table with adjacency
 #

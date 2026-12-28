@@ -4,7 +4,7 @@ using Test
 import Distributed
 import DiscreteGlobalGrids as DGG
 import GlobalRegridding as GR
-import GridInterface as GrI
+import GridInterface
 import Metis
 import KaHyPar_jll
 import Scotch
@@ -19,11 +19,11 @@ const Fixtures = Main.PartitionWorkerFixtures
     system = DGG.CopernicusDEMSystem(90)
     tilegrid = DGG.levelgrid(system, 0)
     tile = DGG.cell_id(tilegrid, DGG.cellat(tilegrid, 0.5, 0.5))
-    source = GrI.mockchunks(DGG.subtree(system, tile, 1), DGG.Hierarchy.LevelChunks(0))
+    source = GridInterface.mockchunks(DGG.descendant_grid(system, tile, 1), DGG.Hierarchy.LevelChunks(0))
     targetsystem = DGG.IGeo7System()
     rootgrid = DGG.levelgrid(targetsystem, 4)
     root = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, 0.5, 0.5))
-    destination = GrI.mockchunks(DGG.subtree(targetsystem, root, 6), DGG.Hierarchy.LevelChunks(5))
+    destination = GridInterface.mockchunks(DGG.descendant_grid(targetsystem, root, 6), DGG.Hierarchy.LevelChunks(5))
     plan = GR.ChunkedPlan(GR.NearestCell(), GR.Weighted(1.0), destination, source;
         dependencies=true)
     relation = GR.dependencies(plan)

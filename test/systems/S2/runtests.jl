@@ -48,6 +48,10 @@ using DiscreteGlobalGrids.S2: FACE_U_AXIS, FACE_V_AXIS, FACE_NORMAL,
     S2System, MAX_LEVEL
 
 const SYS = S2System()
+# Closed-form solid angles are asserted on the unit sphere: a system built on
+# `Spherical(; radius = 1.0)` reports `cell_area` in steradians. The default
+# manifold's scaling by `radius²` is pinned in `test/interface/sizing.jl`.
+const SYS1 = S2System(; manifold = DGG.GOCore.Spherical(; radius = 1.0))
 
 # --------------------------------------------------------------------------
 # Helpers
@@ -532,8 +536,8 @@ end
 # =========================================================================
 
 @testset "system traits and level grids" begin
-    @test first(cellidtypes(SYS)) === LevelIndex
-    @test cellidtypes(SYS) == (LevelIndex,)          # no alternate scheme yet
+    @test first(cellidtypes(SYS)) === LevelCell
+    @test cellidtypes(SYS) == (LevelCell,)          # no alternate scheme yet
     @test levels(SYS) == 0:30
     @test last(levels(SYS)) == 30
     @test has_sorted_subtrees(SYS)
@@ -555,7 +559,7 @@ end
     @test_throws ArgumentError levelgrid(SYS, 31)
 
     roots = rootcells(SYS)
-    @test roots == [LevelIndex(0, i) for i in 0:5]
+    @test roots == [LevelCell(0, i) for i in 0:5]
     @test issorted(roots) && allunique(roots)
 end
 
@@ -565,17 +569,17 @@ end
         n = ncells(g)
         for i in (1, 2, n ÷ 2, n)
             c = cell_id(g, i)
-            @test c === LevelIndex(l, i - 1)
+            @test c === LevelCell(l, i - 1)
             @test globalindex(g, c) == i
             @test rawid(c) == i - 1
         end
         @test_throws BoundsError cell_id(g, 0)
         @test_throws BoundsError cell_id(g, n + 1)
         # Not in the grid: out of range, or the right ordinal at a wrong level.
-        @test globalindex(g, LevelIndex(l, -1)) === nothing
-        @test globalindex(g, LevelIndex(l, n)) === nothing
-        l < 30 && @test globalindex(g, LevelIndex(l + 1, 0)) === nothing
-        l > 0 && @test globalindex(g, LevelIndex(l - 1, 0)) === nothing
+        @test globalindex(g, LevelCell(l, -1)) === nothing
+        @test globalindex(g, LevelCell(l, n)) === nothing
+        l < 30 && @test globalindex(g, LevelCell(l + 1, 0)) === nothing
+        l > 0 && @test globalindex(g, LevelCell(l - 1, 0)) === nothing
     end
 end
 
@@ -585,7 +589,7 @@ end
         for i in 1:ncells(g)
             c = cell_id(g, i)
             kids = children(SYS, c)
-            @test kids == [LevelIndex(l + 1, 4 * rawid(c) + k) for k in 0:3]
+            @test kids == [LevelCell(l + 1, 4 * rawid(c) + k) for k in 0:3]
             @test issorted(kids) && allunique(kids)
             for k in kids
                 @test parent(SYS, k) == c
@@ -595,20 +599,20 @@ end
             @test descendants(SYS, c, l) == [c]
             @test descendants(SYS, c, l + 1) == kids
             @test descendants(SYS, c, l + 2) ==
-                  [LevelIndex(l + 2, j) for j in (16 * rawid(c)):(16 * rawid(c) + 15)]
+                  [LevelCell(l + 2, j) for j in (16 * rawid(c)):(16 * rawid(c) + 15)]
         end
     end
-    @test_throws ArgumentError parent(SYS, LevelIndex(0, 0))
-    @test_throws ArgumentError children(SYS, LevelIndex(30, 0))
-    @test_throws ArgumentError ancestor(SYS, LevelIndex(2, 0), 3)
-    @test_throws ArgumentError descendants(SYS, LevelIndex(2, 0), 1)
-    @test_throws ArgumentError descendant_range(SYS, LevelIndex(2, 0), 1)
-    @test_throws ArgumentError descendant_range(SYS, LevelIndex(2, 0), 31)
+    @test_throws ArgumentError parent(SYS, LevelCell(0, 0))
+    @test_throws ArgumentError children(SYS, LevelCell(30, 0))
+    @test_throws ArgumentError ancestor(SYS, LevelCell(2, 0), 3)
+    @test_throws ArgumentError descendants(SYS, LevelCell(2, 0), 1)
+    @test_throws ArgumentError descendant_range(SYS, LevelCell(2, 0), 1)
+    @test_throws ArgumentError descendant_range(SYS, LevelCell(2, 0), 31)
 
     # The ancestor shortcut at real depth: `>> 2Δ` must agree with `parent`
     # applied Δ times, which is where a closed form goes wrong at depth ≥ 2.
     for l in (8, 20, 30), h in cell_sample(min(l, 6), 24)
-        c = LevelIndex(l, h)
+        c = LevelCell(l, h)
         walked = c
         for j in (l - 1):-1:0
             walked = parent(SYS, walked)
@@ -677,10 +681,10 @@ end
     # The geometry entry points guard the id: a cell from another level is an
     # error, not the silent geometry of a cell that does not exist.
     g = levelgrid(SYS, 2)
-    @test_throws ArgumentError cell_boundary(g, LevelIndex(3, 0))
-    @test_throws ArgumentError cell_centroid(g, LevelIndex(1, 0))
-    @test_throws ArgumentError cell_boundary(g, LevelIndex(2, 96))
-    @test_throws ArgumentError cell_boundary(g, LevelIndex(2, -1))
+    @test_throws ArgumentError cell_boundary(g, LevelCell(3, 0))
+    @test_throws ArgumentError cell_centroid(g, LevelCell(1, 0))
+    @test_throws ArgumentError cell_boundary(g, LevelCell(2, 96))
+    @test_throws ArgumentError cell_boundary(g, LevelCell(2, -1))
 end
 
 @testset "cell_centroid is the S2 cell centre, and interior" begin
@@ -702,7 +706,7 @@ end
     # no densification error to absorb. (Contrast HEALPix, whose densified rings
     # sum to 4π only to ~3e-3.)
     for l in 0:3
-        g = levelgrid(SYS, l)
+        g = levelgrid(SYS1, l)
         areas = [cell_area(g, cell_id(g, i)) for i in 1:ncells(g)]
         @test all(>(0), areas)
         rel = abs(sum(areas) - 4π) / (4π)
@@ -785,7 +789,7 @@ end
     end
     record!("widest descendant_extent radius (rad)", biggest)
     # A level-0 face: acos(1/√3), the cube-corner half-angle.
-    @test descendant_extent(SYS, LevelIndex(0, 0)).radius ≈ acos(1 / sqrt(3)) atol = 1e-15
+    @test descendant_extent(SYS, LevelCell(0, 0)).radius ≈ acos(1 / sqrt(3)) atol = 1e-15
 
     # Strictly tighter than the generic `cap_inflation`-scaled default the
     # override replaces. `cap_inflation` itself is never consulted, and stays at
@@ -819,16 +823,16 @@ end
     g = levelgrid(SYS, level)
     n = ncells(g)
 
-    incidence = Dict{NTuple{3,Float64},Vector{LevelIndex}}()
+    incidence = Dict{NTuple{3,Float64},Vector{LevelCell}}()
     for i in 1:n, p in cell_boundary(g, cell_id(g, i))
-        push!(get!(() -> LevelIndex[], incidence, vkey(p)), cell_id(g, i))
+        push!(get!(() -> LevelCell[], incidence, vkey(p)), cell_id(g, i))
     end
 
     for i in 1:n
         c = cell_id(g, i)
         # The geometric answer: count how many boundary points each other cell
         # shares with `c`.
-        shared = Dict{LevelIndex,Int}()
+        shared = Dict{LevelCell,Int}()
         for p in cell_boundary(g, c), o in incidence[vkey(p)]
             o == c && continue
             shared[o] = get(shared, o, 0) + 1
@@ -901,7 +905,7 @@ end
                                      face, nside)
                 dst = xyf_to_hilbert(w[1], w[2], w[3], nside)
                 gg = levelgrid(SYS, level)
-                @test LevelIndex(level, src) in neighbors(gg, LevelIndex(level, dst), 1)
+                @test LevelCell(level, src) in neighbors(gg, LevelCell(level, dst), 1)
             end
         end
     end
@@ -985,8 +989,8 @@ end
     for level in (1, 2, 3), conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
         for h in cell_sample(level, 24)
-            c = LevelIndex(level, h)
-            acc = LevelIndex[]
+            c = LevelCell(level, h)
+            acc = LevelCell[]
             for k in 1:3
                 shell = collect(ring(g, c, k; connectivity = conn))
                 append!(acc, shell)
@@ -1008,8 +1012,8 @@ end
     for level in (2, 3), conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
         for h in cell_sample(level, 16)
-            c = LevelIndex(level, h)
-            seen = Set{LevelIndex}()
+            c = LevelCell(level, h)
+            seen = Set{LevelCell}()
             for k in 1:3
                 shell = ring(g, c, k; connectivity = conn)
                 @test isempty(intersect(Set(shell), seen))
@@ -1029,7 +1033,7 @@ end
     # breaks: an asymmetric entry names a cell that does not name you back.
     for level in 0:3, conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
-        adjacency = Dict{LevelIndex,Set{LevelIndex}}()
+        adjacency = Dict{LevelCell,Set{LevelCell}}()
         for i in 1:ncells(g)
             c = cell_id(g, i)
             adjacency[c] = Set(neighbors(g, c, 1; connectivity = conn))
@@ -1059,7 +1063,7 @@ end
     for level in (10, 20, MAX_LEVEL)
         g = levelgrid(SYS, level)
         for h in cell_sample(min(level, 5), 48)
-            c = LevelIndex(level, h)
+            c = LevelCell(level, h)
             @test cellat(g, cell_centroid(g, c)) == localindex(g, c)
         end
     end

@@ -186,8 +186,8 @@ end
         @test ancestor(SYS, c, 1) == ancestor(BASE, c, 1)
         @test collect(descendants(SYS, c, 5)) == collect(descendants(BASE, c, 5))
         @test descendant_range(SYS, c, 5) == descendant_range(BASE, c, 5)
-        @test collect(border(subtree(SYS, c, 5); cells = true)) ==
-              collect(border(subtree(BASE, c, 5); cells = true))
+        @test collect(border(descendant_grid(SYS, c, 5); cells = true)) ==
+              collect(border(descendant_grid(BASE, c, 5); cells = true))
         @test collect(neighbors(g, c)) == collect(neighbors(levelgrid(BASE, 3), c))
         @test collect(ring(g, c, 2)) == collect(ring(levelgrid(BASE, 3), c, 2))
 
@@ -330,7 +330,7 @@ end
     # The warp is a homeomorphism of the sphere and adjacent cells share their
     # corners, so the warped cells still tile the sphere exactly.
     g = levelgrid(SYS, 3)
-    @test sum(cell_area(g, cell_id(g, i)) for i in 1:ncells(g)) ≈ 4pi rtol = 1e-12
+    @test sum(cell_area(g, cell_id(g, i)) for i in 1:ncells(g)) ≈ 4pi * GOCore.best_manifold(g).radius^2 rtol = 1e-12
     # ... but they are no longer equal-area: that is what the warp costs, and
     # what makes the base grid the one to read areas off.
     areas = [cell_area(g, cell_id(g, i)) for i in 1:ncells(g)]
@@ -437,7 +437,7 @@ end
     # widest is 0.907 rad — so the branch is pinned here on a stub rather than
     # left to a system that might one day grow into it.
     threshold = (pi / 2) / stretch
-    c0 = DGG.LevelIndex(0, 0)
+    c0 = DGG.LevelCell(0, 0)
     narrow = descendant_extent(AuthalicSystem(WideExtentStub(0.999 * threshold)), c0)
     @test narrow.radius <= pi / 2
     @test narrow.radius < FB.full_sphere_cap().radius
@@ -511,7 +511,7 @@ end
 
     # The subtree form, which is where `descendant_range` has to survive the wrap.
     root = cell_id(levelgrid(SYS, 1), 5)
-    sub = subtree(SYS, root, 4)
+    sub = descendant_grid(SYS, root, 4)
     @test ncells(sub) == length(descendants(SYS, root, 4))
     @test system(sub) === SYS
     subtree_tree = treeify(sub)
@@ -534,7 +534,8 @@ end
 
     src = levelgrid(SYS, 6)
     base_src = levelgrid(BASE, 6)
-    @test GOCore.best_manifold(src) === manifold      # NOT the authalic sphere
+    # The wrapper changes latitude, not scale: its unit is the wrapped system's.
+    @test GOCore.best_manifold(src) === GOCore.best_manifold(base_src) === GOCore.Spherical()
     regridder = CR.Regridder(manifold, dst, src)
     base_regridder = CR.Regridder(manifold, dst, base_src)
 
@@ -713,15 +714,6 @@ const PROJ_AUTHALIC_TO_GEODETIC = (
         @test authalic_radius(t) === 6.371007180918474e6
         @test authalic_radius(t) === t.authalic_radius
         @test authalic_radius(6378137.0, t.eccentricity_squared) === authalic_radius(t)
-
-        # The repo's own constant, used for grid areas, is ONE ULP above the
-        # correctly rounded value (9.3e-10 m — 0.9 nm — high). Pinned here so
-        # the discrepancy is recorded rather than rediscovered; `R_AUTHALIC`
-        # is a documented contract constant and is deliberately not changed.
-        repo = DGG.ISEA.R_AUTHALIC
-        @test repo != authalic_radius(t)
-        @test reinterpret(Int64, repo) - reinterpret(Int64, authalic_radius(t)) == 1
-        @test isapprox(repo, authalic_radius(t); rtol=2eps(Float64))
 
         # Sphere: the authalic radius is the sphere's own radius, exactly.
         sphere = AuthalicTransform(; eccentricity_squared=0.0)

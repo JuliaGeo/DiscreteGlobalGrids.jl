@@ -1152,7 +1152,7 @@ end
         graph = GR.dependencies(plan)
         A = LazyRegridArray(T7Counting(field, (4, 2)), plan)
 
-        @test GR.hasextents(graph)
+        @test GR.has_extents(graph)
         @test GR.destinationextents(graph) == chunkextents(dstspace)
         @test GR.sourceextents(graph) == chunkextents(srcspace)
         @test GR.destinationextent(graph, 2) === GR.destinationextents(graph)[2]
@@ -1166,7 +1166,7 @@ end
         # is refused by the lazy array rather than silently degrading.
         bare = GR.ChunkDependencyGraph(GR.DependencyIdentity(), [1, 1], Int32[],
             [1, 1], Int32[])
-        @test !GR.hasextents(bare)
+        @test !GR.has_extents(bare)
         @test_throws ArgumentError GR.sourceextents(bare)
         @test_throws ArgumentError GR.destinationextent(bare, 1)
     end

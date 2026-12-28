@@ -212,7 +212,7 @@ under it.
 
 ```julia
 sys = DGG.IGeo7System()
-cells = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(extent); level = 13))
+cells = DGG.CellVector(DGG.MultiLevelSet(sys, extent; level = 13))
 dggresample(cells; color = elevation)   # draws a few thousand, not sixteen million
 ```
 

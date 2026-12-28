@@ -34,6 +34,7 @@ struct GeometricGrid{G} <: AbstractGrid
     trees::Base.RefValue{Int}
 end
 DGG.ncells(g::GeometricGrid) = ncells(g.base)
+DGG.GOCore.best_manifold(g::GeometricGrid) = DGG.GOCore.best_manifold(g.base)
 DGG.cell_id(g::GeometricGrid, i::Int) = cell_id(g.base, i)
 DGG.cell_centroid(g::GeometricGrid, c::AbstractCellID) = cell_centroid(g.base, c)
 DGG.cell_boundary(g::GeometricGrid, c::AbstractCellID) = cell_boundary(g.base, c)
@@ -56,7 +57,7 @@ end
         @test grid.calls[] > 0
         @test grid.boundaries[] == 0
         @test neighbors(grid, c, 3; connectivity = conn) ==
-              reduce(vcat, [ring(grid, c, k; connectivity = conn) for k in 1:3]; init = LevelIndex[])
+              reduce(vcat, [ring(grid, c, k; connectivity = conn) for k in 1:3]; init = LevelCell[])
         @test DGG.shell_ring(grid, c, Val(3), conn) == ring(base, c, 3; connectivity = conn)
         @test DGG.shell_disc(grid, c, Val(3), conn) == neighbors(base, c, 3; connectivity = conn)
         @test DGG.Fallbacks.adjacency_shells(grid, c, 3, conn) ==
@@ -76,7 +77,7 @@ end
     for verb in (neighbors, ring)
         ids = verb(grid, c, 1)
         indices = verb(grid, 1, 1)
-        @test ids isa SmallVector{8,LevelIndex}
+        @test ids isa SmallVector{8,LevelCell}
         @test indices isa SmallVector{8,Int}
         @test cell_id.(grid, indices) == ids
         @test one_ring_bytes(verb, grid, c) <= one_ring_bytes(verb, baseline, c)

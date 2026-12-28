@@ -1,8 +1,8 @@
 "The families a hierarchy report holds: GridInterfaceConformance's, then the hierarchy's own two."
-const FAMILIES = (GIC.FAMILIES..., :hierarchy, :multilevel)
+const FAMILIES = (GridInterfaceConformance.FAMILIES..., :hierarchy, :multilevel)
 
 # A system is a subject of `has_nonfallback_method`, as a grid is.
-GIC.issubject(::H.AbstractHierarchicalGridSystem) = true
+GridInterfaceConformance.issubject(::H.AbstractHierarchicalGridSystem) = true
 
 """
     check_hierarchical_grid(grid; kw...) -> ConformanceReport
@@ -17,12 +17,12 @@ function check_hierarchical_grid(grid; nsamples::Int=64, seed::Integer=DEFAULT_S
         rng::Union{Nothing,Random.AbstractRNG}=nothing, kw...)
     sys = H.system(grid)
     sys === nothing && return check_grid(grid; nsamples, seed, rng, kw...)
-    rel = GrI.gridrelation(grid)
+    rel = GridInterface.gridrelation(grid)
     l = H.level(grid)
     # an id of another level names no cell of a level grid (a subset's parent
     # supplies its own non-members)
     nonmember = nothing
-    if !(rel isa GrI.ParentGrid) && l !== nothing
+    if !(rel isa GridInterface.ParentGrid) && l !== nothing
         for l2 in H.levels(sys)
             l2 == l && continue
             nonmember = cell_id(H.levelgrid(sys, l2), 1)
@@ -32,16 +32,16 @@ function check_hierarchical_grid(grid; nsamples::Int=64, seed::Integer=DEFAULT_S
     rep = check_grid(grid; nsamples, seed, rng, nonmember, kw...)
     n = ncells(grid)
     n == 0 && return rep
-    S = sample_indices(something(rng, GIC._default_rng(seed)), n, nsamples)
+    S = sample_indices(something(rng, GridInterfaceConformance._default_rng(seed)), n, nsamples)
     guarded!(rep, :identity, "level(c) on every sampled id") do
         all(i -> H.level(cell_id(grid, i)) isa Integer, S)
     end
     rel isa H.ParentSystem && law!(rep, :subsets, "a multi-level set answers system", H.system(grid) !== nothing)
     # the generic hierarchy cursors honour the capacity (GridInterface's suite
     # holds only its own R-tree to it)
-    ts = treeify(grid; leaf_capacity=GrI.ForSweeps())
+    ts = treeify(grid; leaf_capacity=GridInterface.ForSweeps())
     if ts isa Union{H.HierarchyCursor,H.SelectionCursor}
-        cap = GrI.leaf_capacity(grid, GrI.ForSweeps())
+        cap = GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
         worst = _max_leaf(ts, 2000)
         law!(rep, :tree, "ForSweeps leaves of the hierarchy cursor hold at most leaf_capacity(grid, ForSweeps()) = $cap cells",
             worst <= cap, "a leaf holds $worst")
@@ -81,9 +81,29 @@ function check_system(sys; name::AbstractString=string(nameof(typeof(sys))), lev
     guarded!(rep, F, "level grids answer system and level") do
         all(l -> (g = H.levelgrid(sys, l); H.system(g) == sys && H.level(g) == l), Ls[1:min(end, levels_checked + 1)])
     end
+    guarded!(rep, F, "best_manifold(sys) is defined and is a GeometryOpsCore manifold") do
+        m = best_manifold(sys)
+        m isa GridInterface.GOC.Manifold, "best_manifold(sys) returned a $(typeof(m))"
+    end
+    guarded!(rep, F, "every level grid and derived grid reports best_manifold(sys)") do
+        m = best_manifold(sys)
+        ok = true; detail = ""
+        for l in Ls[1:min(end, levels_checked + 1)]
+            g = H.levelgrid(sys, l)
+            n = ncells(g)
+            derived = (g, GridInterface.Subset(g, 1:min(n, 4)),
+                       H.MultiLevelSet(sys, [cell_id(g, i) for i in 1:min(n, 4)]))
+            for d in derived
+                best_manifold(d) == m && continue
+                ok = false
+                detail = "$(nameof(typeof(d))) at level $l is on $(best_manifold(d)), the system on $m"
+            end
+        end
+        ok, detail
+    end
     guarded!(rep, F, "ids are AbstractCellID (or declared through iscellid)") do
         c = cell_id(H.levelgrid(sys, l0), 1)
-        GrI.iscellid(c), "$(typeof(c)) is neither an AbstractCellID nor declared with iscellid"
+        GridInterface.iscellid(c), "$(typeof(c)) is neither an AbstractCellID nor declared with iscellid"
     end
     guarded!(rep, F, "Extents.union of node extents is defined and covers both") do
         rc = collect(H.rootcells(sys))
@@ -99,8 +119,8 @@ function check_system(sys; name::AbstractString=string(nameof(typeof(sys))), lev
         ch = H.hierarchy_chunks(lg, l0)
         ok = length(ch) == ncells(H.levelgrid(sys, l0))
         for i in sample_indices(rng, ncells(lg), 32)
-            j = GrI.chunkat(ch, i)
-            ok &= i in GrI.parentindices(ch[j])
+            j = GridInterface.chunkat(ch, i)
+            ok &= i in GridInterface.parentindices(ch[j])
         end
         ok
     end
@@ -315,7 +335,7 @@ function check_multilevel(s; name::AbstractString="multi-level set", nsamples::I
         (tessellation(s) isa Tessellating) == H.has_congruent_refinement(sys)
     end
     guarded!(rep, F, "dual refused (hanging vertices)") do
-        e = try GrI.dual(s); nothing catch e; e end
+        e = try GridInterface.dual(s); nothing catch e; e end
         e isa ArgumentError
     end
     guarded!(rep, F, "levelgrid infers to one concrete type (forwarding is type stable)") do

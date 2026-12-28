@@ -1,7 +1,6 @@
 # Tiny hand-written hierarchical systems for the tests of the generic hierarchy
 # layer (`DiscreteGlobalGrids.Hierarchy`), independent of any real DGGS. Moved
 # here with the hierarchy from GridInterface's own test grids.
-import GridInterface as GrI
 using GridInterface
 using GridInterface.Indices, GridInterface.Geometry, GridInterface.Trees, GridInterface.Location,
     GridInterface.Neighbors, GridInterface.Vertices, GridInterface.Subsets
@@ -24,15 +23,15 @@ Base.IndexStyle(::Type{<:SRing}) = IndexLinear()
 Base.@propagate_inbounds Base.getindex(r::SRing, i::Int) = r.pts[i]
 
 # The minimal planar grid (no hierarchy): nx × ny unit squares, column-major.
-struct TinyPlanar <: GrI.AbstractGrid
+struct TinyPlanar <: GridInterface.AbstractGrid
     nx::Int
     ny::Int
 end
-GrI.ncells(g::TinyPlanar) = g.nx * g.ny
+GridInterface.ncells(g::TinyPlanar) = g.nx * g.ny
 GOC.best_manifold(::TinyPlanar) = GOC.Planar()
-GrI.cellshape(::TinyPlanar) = GrI.ConvexCells()
-function GrI.cell_boundary(g::TinyPlanar, i::Integer)
-    1 <= i <= GrI.ncells(g) || throw(BoundsError(g, i))
+GridInterface.cellshape(::TinyPlanar) = GridInterface.ConvexCells()
+function GridInterface.cell_boundary(g::TinyPlanar, i::Integer)
+    1 <= i <= GridInterface.ncells(g) || throw(BoundsError(g, i))
     x = Float64((i - 1) % g.nx); y = Float64((i - 1) ÷ g.nx)
     return SRing(((x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)))
 end
@@ -42,7 +41,7 @@ end
 # 4^l cells in Morton order; index = code + 1. Sorted subtrees, congruent
 # refinement, analytic location and neighbours.
 # ---------------------------------------------------------------------------
-struct QuadCell <: GrI.AbstractCellID
+struct QuadCell <: GridInterface.AbstractCellID
     level::Int32
     code::Int64
 end
@@ -52,11 +51,12 @@ H.level(c::QuadCell) = Int(c.level)
 struct QuadSystem <: H.AbstractHierarchicalGridSystem
     maxlevel::Int
 end
-struct QuadLevelGrid <: GrI.AbstractGrid
+struct QuadLevelGrid <: GridInterface.AbstractGrid
     sys::QuadSystem
     level::Int
 end
 
+GOC.best_manifold(::QuadSystem) = GOC.Planar()
 H.levels(s::QuadSystem) = 0:s.maxlevel
 H.rootcells(::QuadSystem) = (QuadCell(0, 0),)
 Base.parent(::QuadSystem, c::QuadCell) =
@@ -106,43 +106,45 @@ H.level(g::QuadLevelGrid) = g.level
 # The provider's wiring of GridInterface's verbs to the generic hierarchy
 # machinery: the hierarchy cursor is its tree, chunks by level its second
 # chunking, and a subset of it is covered through the hierarchy.
-GrI.treeify(g::QuadLevelGrid, n::Integer) = H.hierarchy_tree(g; bucket=Int(n))
-GrI.chunks(g::QuadLevelGrid, l::Integer) = H.hierarchy_chunks(g, l)
-GrI.subset_extent(::QuadLevelGrid, s::GrI.Subset) = H.hierarchy_extent(s)
-GrI.ncells(g::QuadLevelGrid) = 1 << (2 * g.level)
+GridInterface.treeify(g::QuadLevelGrid, n::Integer) = H.hierarchy_tree(g; bucket=Int(n))
+GridInterface.chunks(g::QuadLevelGrid, l::Integer) = H.hierarchy_chunks(g, l)
+GridInterface.subset_extent(::QuadLevelGrid, s::GridInterface.Subset) = H.hierarchy_extent(s)
+GridInterface.ncells(g::QuadLevelGrid) = 1 << (2 * g.level)
 GOC.best_manifold(::QuadLevelGrid) = GOC.Planar()
-GrI.cellshape(::QuadLevelGrid) = GrI.ConvexCells()
-function GrI.cell_id(g::QuadLevelGrid, i::Integer)
-    1 <= i <= GrI.ncells(g) || throw(BoundsError(g, i))
+GridInterface.cellshape(::QuadLevelGrid) = GridInterface.ConvexCells()
+function GridInterface.cell_id(g::QuadLevelGrid, i::Integer)
+    1 <= i <= GridInterface.ncells(g) || throw(BoundsError(g, i))
     return QuadCell(g.level, i - 1)
 end
-GrI.localindex(g::QuadLevelGrid, c::QuadCell) =
-    (c.level == g.level && 0 <= c.code < GrI.ncells(g)) ? Int(c.code) + 1 : nothing
-function GrI.cell_boundary(g::QuadLevelGrid, i::Integer)
-    e = GrI.cell_extent(g, i)
+GridInterface.localindex(g::QuadLevelGrid, c::QuadCell) =
+    (c.level == g.level && 0 <= c.code < GridInterface.ncells(g)) ? Int(c.code) + 1 : nothing
+function GridInterface.cell_boundary(g::QuadLevelGrid, i::Integer)
+    e = GridInterface.cell_extent(g, i)
     return SRing(((e.X[1], e.Y[1]), (e.X[2], e.Y[1]), (e.X[2], e.Y[2]), (e.X[1], e.Y[2])))
 end
-GrI.cell_extent(g::QuadLevelGrid, i::Integer) = _quadbox(GrI.cell_id(g, i))
-GrI.cell_centroid(g::QuadLevelGrid, i::Integer) = (e = GrI.cell_extent(g, i); ((e.X[1] + e.X[2]) / 2, (e.Y[1] + e.Y[2]) / 2))
-GrI.cell_area(g::QuadLevelGrid, i::Integer) = 1.0 / GrI.ncells(g)
-GrI.location_is_analytic(::QuadLevelGrid) = true
-function GrI.cellat(g::QuadLevelGrid, p)
+GridInterface.cell_extent(g::QuadLevelGrid, i::Integer) = _quadbox(GridInterface.cell_id(g, i))
+GridInterface.cell_centroid(g::QuadLevelGrid, i::Integer) =
+    (e = GridInterface.cell_extent(g, i); ((e.X[1] + e.X[2]) / 2, (e.Y[1] + e.Y[2]) / 2))
+GridInterface.cell_area(g::QuadLevelGrid, i::Integer) = 1.0 / GridInterface.ncells(g)
+GridInterface.has_analytic_location(::QuadLevelGrid) = true
+function GridInterface.cellat(g::QuadLevelGrid, p)
     x, y = Float64(GI.x(p)), Float64(GI.y(p))
     (0 <= x <= 1 && 0 <= y <= 1) || return nothing
     k = 1 << g.level
     ix = min(floor(Int, x * k), k - 1); iy = min(floor(Int, y * k), k - 1)
     return Int(_morton(ix, iy)) + 1
 end
-GrI.neighbors_are_analytic(::QuadLevelGrid) = true
-GrI.maxneighbors(::QuadLevelGrid, ::GrI.Vertex) = 8
-GrI.maxneighbors(::QuadLevelGrid, ::GrI.Edge) = 4
-GrI.winding(::QuadLevelGrid, ::GrI.Connectivity) = GrI.CounterClockwise()
+GridInterface.has_analytic_neighbors(::QuadLevelGrid) = true
+GridInterface.maxneighbors(::QuadLevelGrid, ::GridInterface.Vertex) = 8
+GridInterface.maxneighbors(::QuadLevelGrid, ::GridInterface.Edge) = 4
+GridInterface.winding(::QuadLevelGrid, ::GridInterface.Connectivity) = GridInterface.CounterClockwise()
 # counter-clockwise from the neighbour across edge 1 (the bottom edge), aligned with the corners
 const _VOFF = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))
 const _EOFF = ((0, -1), (1, 0), (0, 1), (-1, 0))
-function GrI.neighbors(g::QuadLevelGrid, i::Integer; connectivity::GrI.Connectivity=GrI.Vertex())
+function GridInterface.neighbors(g::QuadLevelGrid, i::Integer;
+        connectivity::GridInterface.Connectivity=GridInterface.Vertex())
     ix, iy = _demorton(Int64(i - 1)); k = 1 << g.level
-    offs = connectivity isa GrI.Edge ? _EOFF : _VOFF
+    offs = connectivity isa GridInterface.Edge ? _EOFF : _VOFF
     out = Int[]
     for (dx, dy) in offs
         jx, jy = ix + dx, iy + dy
@@ -150,7 +152,7 @@ function GrI.neighbors(g::QuadLevelGrid, i::Integer; connectivity::GrI.Connectiv
     end
     return out
 end
-GrI.chunks(g::QuadLevelGrid) = g.level >= 1 ? H.hierarchy_chunks(g, 1) : nothing
+GridInterface.chunks(g::QuadLevelGrid) = g.level >= 1 ? H.hierarchy_chunks(g, 1) : nothing
 
 # The quadtree seen from level 2: 16 roots behind a fanout-4 root index, so the
 # generic cursor has group nodes between its synthetic root and the roots.
@@ -158,8 +160,9 @@ struct RootedQuad{RI} <: H.AbstractHierarchicalGridSystem
     q::QuadSystem
     ri::RI
 end
-RootedQuad(q::QuadSystem; fanout=4) = RootedQuad(q, H.RootIndex(RootedQuad(q, nothing); fanout))
-H.root_index(s::RootedQuad) = s.ri
+RootedQuad(q::QuadSystem; fanout=4) = RootedQuad(q, H.RootTree(RootedQuad(q, nothing); fanout))
+H.root_tree(s::RootedQuad) = s.ri
+GOC.best_manifold(s::RootedQuad) = GOC.best_manifold(s.q)
 H.levels(s::RootedQuad) = 2:s.q.maxlevel
 H.rootcells(::RootedQuad) = Tuple(QuadCell(2, k) for k in 0:15)
 H.children(s::RootedQuad, c::QuadCell) = H.children(s.q, c)

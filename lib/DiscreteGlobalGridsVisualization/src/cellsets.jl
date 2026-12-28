@@ -88,7 +88,7 @@ Read `x` as a set of cells to draw.
 
 Accepts a `CellSet`, an `AbstractGrid`, any `AbstractCellVector` or
 `AbstractCellLookup` — so a cube axis read from a store as readily as one built
-in memory — a `MultiLevelSet` or `MultiOrderCoverage`, one of the subtree
+in memory — a `MultiLevelSet`, one of the subtree
 iterators, or a system together with a vector of ids.  Supporting a new
 container is a method here.
 """
@@ -96,8 +96,7 @@ function cellset end
 
 cellset(cs::CellSet) = cs
 cellset(grid::DGG.AbstractGrid) = CellSet(grid, GridCells(grid))
-cellset(set::DGG.MultiLevelSet) = CellSet(set, set.cells)
-cellset(coverage::DGG.MultiOrderCoverage) = cellset(parent(coverage))
+cellset(set::DGG.MultiLevelSet) = CellSet(set, DGG.cell_ids(set))
 
 # A cell vector knows its system and its level but is not itself a geometry
 # source, so pair it with the level grid it indexes into.
@@ -201,4 +200,4 @@ What it leaves out is the two-argument form, `cellset(system, ids)`, where the
 cells are named by a pair rather than by one object.
 """
 const CellContainer = Union{CellSet, CellRegion, DGG.AbstractGrid, DGG.AbstractCellVector,
-    DGG.AbstractCellLookup, DGG.MultiLevelSet, DGG.MultiOrderCoverage, SubtreeIterator}
+    DGG.AbstractCellLookup, DGG.MultiLevelSet, SubtreeIterator}

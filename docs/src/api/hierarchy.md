@@ -37,11 +37,17 @@ On the system type (a subtype of
 | `Base.parent(sys, id)` | Required | |
 | [`levelgrid`](@ref)`(sys, l)` | Required (one concrete type for every level; answers `system` and `level`) | |
 | [`descendant_extent`](@ref)`(sys, id)` | Required (contains every descendant's geometry) | |
+| `GeometryOpsCore.best_manifold(sys)` | Required (the manifold the system lies on; every level grid and derived grid reports the same one) | throws an `ArgumentError` naming the method: there is no default manifold |
 | [`has_sorted_subtrees`](@ref)`(sys)` with [`descendant_range`](@ref)`(sys, id, l)` | Declares | `false`: the hierarchy tree is O(n · depth) to build and [`hierarchy_chunks`](@ref) is refused |
 | [`has_congruent_refinement`](@ref)`(sys)` | Declares | `false`: a multi-level set is treated as overlapping |
 | [`ancestor`](@ref)`(sys, id, l)` | Accelerates | walks `parent` up one level at a time |
-| [`root_index`](@ref)`(sys)` | Accelerates | `nothing`: the tree fans out to every root directly, fine for 12 or 122 roots, a flat fan-out for tens of thousands |
+| [`root_tree`](@ref)`(sys)` | Accelerates | `nothing`: the tree fans out to every root directly, fine for 12 or 122 roots, a flat fan-out for tens of thousands |
 | [`level`](@ref)`(id)` | Required | throws |
+
+A system usually stores its manifold in a field whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it, and returns the field from
+`best_manifold`; the shipped systems all do. The manifold's radius is the unit
+of length: `cellsize` is in that unit and `cell_area` in its square.
 
 `localindex` on a level grid must be analytic (no search). The system verbs
 are documented with the rest of the [grid interface](grid-interface.md).
@@ -81,8 +87,8 @@ written against the hierarchy primitives.
 hierarchy_tree
 HierarchyCursor
 SelectionCursor
-RootIndex
-root_index
+RootTree
+root_tree
 Hierarchy.LevelFrontier
 Hierarchy.SubsetFrontier
 Hierarchy.GlobalKeys

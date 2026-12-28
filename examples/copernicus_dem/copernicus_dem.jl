@@ -28,9 +28,10 @@ function check(name, ok; detail="")
 end
 note(text) = println("      ", text)
 
-# All package grids use the unit sphere.
-const MANIFOLD = GO.Spherical(; radius=1.0)
-const R_EARTH = 6_371_008.0                # for printing areas in m^2
+# The manifold every system below is built on: the default.
+const MANIFOLD = GO.Spherical()
+# Squared radius of a grid's manifold: `cell_area` is in this unit.
+radius2(grid) = DGG.GOCore.best_manifold(grid).radius^2
 
 const STARTED = time()
 
@@ -90,7 +91,7 @@ note("origin ($(gt[1]), $(gt[4]))  dlon $(gt[2])  dlat $(gt[6])")
 # The chunk and its `CellLookup` axis are lazy windows over level-1 ids.
 # --------------------------------------------------------------------------
 
-src = DGG.subtree(sys, tile, 1)
+src = DGG.descendant_grid(sys, tile, 1)
 
 # `vec` of the `(ncols, nrows)` raster already matches chunk index order.
 values = vec(A)
@@ -136,7 +137,9 @@ note("axis memory: Base.summarysize(lk) = $(Base.summarysize(lk)) B, against " *
 # Choose the destination level with closest mean cell area on a log scale.
 # --------------------------------------------------------------------------
 
-pixel_area = DGG.cell_area(g1, DGG.cell_id(src, 1))
+# `cell_area` is in the square of the manifold's radius unit; the level match
+# below compares solid angles.
+pixel_area = DGG.cell_area(g1, DGG.cell_id(src, 1)) / radius2(g1)
 matched(dstsys) = argmin(l -> abs(log(4π / DGG.ncells(dstsys, l) / pixel_area)),
     DGG.levels(dstsys))
 
@@ -144,14 +147,14 @@ const DESTINATIONS = (("IGEO7", DGG.IGeo7System()), ("HEALPix", DGG.HEALPixSyste
 const LEVELS = Dict(name => matched(dstsys) for (name, dstsys) in DESTINATIONS)
 
 println()
-println("  destination   level        cells      mean cell m2      pixel m2    ratio")
+println("  destination   level        cells        mean cell area    pixel area   ratio")
 for (name, dstsys) in DESTINATIONS
     l = LEVELS[name]
     mean_area = 4π / DGG.ncells(dstsys, l)
     ratio = mean_area / pixel_area
     println("  ", rpad(name, 13), lpad(l, 5), lpad(DGG.ncells(dstsys, l), 13),
-        lpad(round(mean_area * R_EARTH^2; digits=1), 18),
-        lpad(round(pixel_area * R_EARTH^2; digits=1), 14),
+        lpad(round(mean_area * radius2(g1); digits=1), 18),
+        lpad(round(pixel_area * radius2(g1); digits=1), 14),
         lpad(round(ratio; digits=4), 9))
     # No neighbouring level may be closer.
     k = DGG.ncells(dstsys, l + 1) / DGG.ncells(dstsys, l)
@@ -175,8 +178,8 @@ end
 "The chunk of the tile's northernmost `rows` raster rows, and its values."
 function row_band(rows)
     rows == NROWS && return (src, values)
-    base = DGG.cell_id(src, 1).index
-    ids = [DGG.LevelIndex(1, k) for k in base:(base+rows*NCOLS-1)]
+    base = DGG.cell_id(src, 1).cell_number
+    ids = [DGG.LevelCell(1, k) for k in base:(base+rows*NCOLS-1)]
     return (DGG.PartialGrid(sys, 1, ids), values[1:(rows*NCOLS)])
 end
 
@@ -247,7 +250,7 @@ function regrid_onto(label, dstsys, L, chunk, chunkvalues)
     w, e, s, n = chunk_box(chunk)
     footprint = box_polygon(w, e, s, n;
         pad_lon=(e - w) / NCOLS, pad_lat=(TILE_N - TILE_S) / NROWS)
-    set = DGG.query(dstsys, DGG.MultiOrderCoverage(footprint); level=L)
+    set = DGG.MultiLevelSet(dstsys, footprint; level=L)
     dst = DGG.PartialGrid(DGG.CellVector(set; level=L))
     build = @elapsed r = CR.Regridder(MANIFOLD, dst, chunk)
     n_src, n_dst = DGG.ncells(chunk), DGG.ncells(dst)
@@ -406,14 +409,14 @@ note("dlon: GLO-90 $(coarse_box[2] - coarse_box[1]) deg, " *
 
 # A 256x256 GLO-30 sub-window as an ascending `PartialGrid`.
 const WIN = 256
-base30 = CD.pixelcell(sys30, tile30, 0, 0).index
+base30 = CD.pixelcell(sys30, tile30, 0, 0).cell_number
 nc30 = Int(CD.ncols_at(sys30, TILE_LAT))
 src30 = DGG.PartialGrid(sys30, 1,
-    [DGG.LevelIndex(1, base30 + Int64(j) * nc30 + i)
+    [DGG.LevelCell(1, base30 + Int64(j) * nc30 + i)
      for j in 0:(WIN-1) for i in 0:(WIN-1)])
 g1_30 = DGG.levelgrid(sys30, 1)
 igeo7 = DGG.IGeo7System()
-pixel_area30 = DGG.cell_area(g1_30, DGG.cell_id(src30, 1))
+pixel_area30 = DGG.cell_area(g1_30, DGG.cell_id(src30, 1)) / radius2(g1_30)
 L30 = argmin(l -> abs(log(4π / DGG.ncells(igeo7, l) / pixel_area30)), DGG.levels(igeo7))
 
 nw30 = CD.cell_box(sys30, DGG.cell_id(src30, 1))
@@ -421,7 +424,7 @@ se30 = CD.cell_box(sys30, DGG.cell_id(src30, DGG.ncells(src30)))
 box30 = box_polygon(min(nw30[1], se30[1]), max(nw30[2], se30[2]),
     min(nw30[3], se30[3]), max(nw30[4], se30[4]);
     pad_lon=1 / nc30, pad_lat=1 / 3600)
-set30 = DGG.query(igeo7, DGG.MultiOrderCoverage(box30); level=L30)
+set30 = DGG.MultiLevelSet(igeo7, box30; level=L30)
 dst30 = DGG.PartialGrid(DGG.CellVector(set30; level=L30))
 build30 = @elapsed r30 = CR.Regridder(MANIFOLD, dst30, src30)
 ramp = [lat_of(DGG.cell_centroid(g1_30, DGG.cell_id(src30, i)))
@@ -447,8 +450,8 @@ check("GLO-30: the latitude ramp lands where it started",
 
 println()
 note("call site, verbatim:")
-note("  src = DGG.subtree(DGG.CopernicusDEMSystem(90), tile, 1)")
-note("  set = DGG.query(dstsys, DGG.MultiOrderCoverage(footprint); level = L)")
+note("  src = DGG.descendant_grid(DGG.CopernicusDEMSystem(90), tile, 1)")
+note("  set = DGG.MultiLevelSet(dstsys, footprint; level = L)")
 note("  dst = DGG.PartialGrid(DGG.CellVector(set; level = L))")
 note("  r   = CR.Regridder(GO.Spherical(; radius = 1.0), dst, src)")
 note("  CR.regrid!(field, r, vec(dem))")

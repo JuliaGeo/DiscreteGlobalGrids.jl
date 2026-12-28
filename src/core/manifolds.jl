@@ -85,3 +85,19 @@ authalic_sphere(m::GOCore.Manifold) = throw(ArgumentError(lazy"""
     A DGGS declares its ellipsoid as part of its reference system. Use \
     `Geodesic(; semimajor_axis, inv_flattening)` for an ellipsoidal grid, or \
     `Spherical(; radius)` for a spherical one."""))
+
+# ---------------------------------------------------------------------------
+# The manifold a grid lies on
+# ---------------------------------------------------------------------------
+
+"The concrete manifold type a system stores."
+const Sphere = GOCore.Spherical{Float64}
+
+# A system stores one concrete manifold type, whatever element type it was given.
+sphere(m::GOCore.Spherical) = GOCore.Spherical(; radius=Float64(m.radius), oriented=m.oriented)
+
+# A system prints as the call that builds it; the default manifold, the
+# `Spherical()` GeometryOpsCore constructs, is not spelled.
+show_system(io::IO, name::AbstractString, m::Sphere) =
+    m == GOCore.Spherical() ? print(io, name, "()") :
+    print(io, name, "(; manifold = Spherical(; radius = ", m.radius, "))")

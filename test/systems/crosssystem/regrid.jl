@@ -15,7 +15,7 @@ import Extents
 import GeometryOps as GO
 using GeometryOps: SpatialTreeInterface as STI
 import ConservativeRegridding as CR
-import GridInterface as GrI
+import GridInterface
 import GeometryOpsCore as GOCore
 using SparseArrays: spzeros
 
@@ -52,11 +52,11 @@ const SRC = GR.RasterGrid(RASTER)
 
 # A grid chunked by the ancestor level `a`, or by the ancestor level holding
 # about `n` cells per chunk (the sizing the default `chunks(grid)` uses).
-bylevel(g, a) = GrI.mockchunks(g, DGG.Hierarchy.LevelChunks(a))
+bylevel(g, a) = GridInterface.mockchunks(g, DGG.Hierarchy.LevelChunks(a))
 bycells(g, n) = bylevel(g,
     DGG._chunklevel(DGG.system(g), DGG.level(g), DGG.ncells(g), n))
 # The DGG grid under a chunking wrapper.
-gridof(g) = g isa GrI.ChunkedGrid ? parent(g) : g
+gridof(g) = g isa GridInterface.ChunkedGrid ? parent(g) : g
 
 # The cells the grid assigns to each chunk, concatenated in chunk order.
 chunkcells(space) = reduce(vcat,
@@ -93,12 +93,12 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
         # A chunk of a grid is the grid's own cursor restricted to the chunk,
         # rooted at the chunk's node, with the sweep leaf size.
         chunktree = GR._subtree(space, GR._ownedindices(space, 2))
-        @test chunktree isa GrI.MaskedCursor{<:DGG.HierarchicalGridCursor}
-        @test chunktree.node.bucket_size == GrI.leaf_capacity(grid, GrI.ForSweeps())
+        @test chunktree isa GridInterface.MaskedCursor{<:DGG.HierarchicalGridCursor}
+        @test chunktree.node.bucket_size == GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
         @test chunktree.cells === GR._ownedindices(space, 2)
         @test GOCore.best_manifold(space) == GOCore.best_manifold(SRC)
         i = DGG.ncells(space) ÷ 2
-        @test GrI.cellat(space, GrI.cell_centroid(space, i)) == i
+        @test GridInterface.cellat(space, GridInterface.cell_centroid(space, i)) == i
         # The grid's local answer is its own membership read as an index, and
         # it resolves that membership once. What it has to agree with is the
         # two-step form — locate, then look the located cell up — at points
@@ -110,21 +110,21 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
                 return j === nothing ? nothing : DGG.localindex(grid, DGG.cell_id(complete, j))
             end,
             probes = vcat(
-                [GrI.cell_centroid(space, j) for j in (1, i, DGG.ncells(space))],
+                [GridInterface.cell_centroid(space, j) for j in (1, i, DGG.ncells(space))],
                 collect(DGG.cell_boundary(grid, DGG.cell_id(grid, i))),
                 collect(DGG.cell_boundary(grid, DGG.cell_id(grid, 1))),
                 [DGG.Fallbacks.unit_point(lon, lat)
                  for (lon, lat) in ((170.0, -85.0), (0.0, 0.0), (-179.0, 12.0))])
 
-            @test all(GrI.cellat(space, p) == twostep(p) for p in probes)
+            @test all(GridInterface.cellat(space, p) == twostep(p) for p in probes)
             @test all(DGG.cellat(grid, p) == twostep(p) for p in probes)
-            @test (@inferred Union{Nothing,Int} GrI.cellat(space, first(probes))) ==
+            @test (@inferred Union{Nothing,Int} GridInterface.cellat(space, first(probes))) ==
                   twostep(first(probes))
             # A subset does not cover the sphere, so some of those points are
             # off it and the agreement above is an agreement about `nothing`
             # as well as about indices.
             if grid isa DGG.PartialGrid
-                @test any(GrI.cellat(space, p) === nothing for p in probes)
+                @test any(GridInterface.cellat(space, p) === nothing for p in probes)
             end
         end
         # The sites a point method interpolates between are the grid's own
@@ -133,7 +133,7 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
         sites = GR.samplesites(space)
         @test sites isa GR.CentroidSites
         @test Base.summarysize(sites) - Base.summarysize(space) < 64
-        @test all(sites[j] == GrI.cell_centroid(space, j)
+        @test all(sites[j] == GridInterface.cell_centroid(space, j)
                   for j in (1, i, DGG.ncells(space)))
         # `_chunkat` inverts `_ownedindices`: every cell is placed back in the
         # chunk it came from. A subset's windows are the ones that can
@@ -152,13 +152,13 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
                   for c in 1:GR._nchunks(space))
         # The point form is `cellat` composed with it, and answers nothing
         # outside the grid's coverage exactly as `cellat` does.
-        @test GR._chunkat(space, GrI.cell_centroid(space, i)) == GR._chunkat(space, i)
+        @test GR._chunkat(space, GridInterface.cell_centroid(space, i)) == GR._chunkat(space, i)
         @test_throws BoundsError GR._chunkat(space, DGG.ncells(space) + 1)
     end
     # No sorted subtrees, so no ancestor level to chunk by, and one chunk holds
     # everything rather than the grid refusing to be a regrid side.
     a5 = DGG.levelgrid(DGG.A5System(), 2)
-    @test GrI.chunks(a5) === nothing
+    @test GridInterface.chunks(a5) === nothing
     @test GR._nchunks(a5) == 1
     @test GR._ownedindices(a5, 1) == 1:DGG.ncells(a5)
 
@@ -190,12 +190,12 @@ end
     # owning its descendant indices, in frontier order.
     for grid in (DGG.levelgrid(DGG.IGeo7System(), 3), DGG.PartialGrid(REGION))
         space = bylevel(grid, 2)
-        ch = GrI.chunks(space)
+        ch = GridInterface.chunks(space)
         ids = typeof(first(ch).root)[]
         ranges = AbstractVector{Int}[]
         frontier!(ids, ranges, DGG.HierarchicalGridCursor(grid; bucket_size = 0), 2)
         @test ids == [c.root for c in ch]
-        @test ranges == [GrI.parentindices(c) for c in ch]
+        @test ranges == [GridInterface.parentindices(c) for c in ch]
         @test GR._nchunks(space) == length(ids)
     end
 
@@ -204,7 +204,7 @@ end
     # cell-tree optimization.
     cop = DGG.CopernicusDEM.CopernicusDEMSystem{30}()
     root = first(DGG.rootcells(cop))
-    copgrid = DGG.subtree(cop, root, 1)
+    copgrid = DGG.descendant_grid(cop, root, 1)
     copspace = bylevel(copgrid, 1)
     @test !(DGG.treeify(copgrid) isa DGG.HierarchicalGridCursor)
     @test GR.candidatechunks!(Int[], GR.chunkindex(copspace),
@@ -284,7 +284,7 @@ end
         chunks = ([lo:min(lo + 6, 36) for lo in 1:7:36],
             [lo:min(lo + 4, 18) for lo in 1:5:18]))
     rooted = bylevel(
-        DGG.subtree(sys7, DGG.cell_id(DGG.levelgrid(sys7, 1), 20), 4), 2)
+        DGG.descendant_grid(sys7, DGG.cell_id(DGG.levelgrid(sys7, 1), 20), 4), 2)
     sparse = bylevel(DGG.PartialGrid(REGION), 2)
 
     cases = (
@@ -338,22 +338,22 @@ end
     # range for range.
     sys = DGG.IGeo7System()
     root = DGG.cell_id(DGG.levelgrid(sys, 2), 40)
-    grid = DGG.subtree(sys, root, 5)
+    grid = DGG.descendant_grid(sys, root, 5)
     unrooted = DGG.PartialGrid(sys, 5, collect(DGG.CellVector(grid)))
     for a in 2:5
-        narrow = GrI.chunks(bylevel(grid, a))
-        wide = GrI.chunks(bylevel(unrooted, a))
+        narrow = GridInterface.chunks(bylevel(grid, a))
+        wide = GridInterface.chunks(bylevel(unrooted, a))
         @test [c.root for c in narrow] == [c.root for c in wide]
-        @test [GrI.parentindices(c) for c in narrow] ==
-              [GrI.parentindices(c) for c in wide]
+        @test [GridInterface.parentindices(c) for c in narrow] ==
+              [GridInterface.parentindices(c) for c in wide]
         @test GR._nchunks(bylevel(grid, a)) == 7^(a - 2)
     end
     # A root DEEPER than the chunk level: the whole grid sits under one
     # ancestor, which is the one chunk.
-    deep = bylevel(DGG.subtree(sys, root, 4), 1)
+    deep = bylevel(DGG.descendant_grid(sys, root, 4), 1)
     @test GR._nchunks(deep) == 1
-    @test only(GrI.chunks(deep)).root == DGG.ancestor(sys, root, 1)
-    @test GrI.parentindices(only(GrI.chunks(deep))) == 1:(7^2)
+    @test only(GridInterface.chunks(deep)).root == DGG.ancestor(sys, root, 1)
+    @test GridInterface.parentindices(only(GridInterface.chunks(deep))) == 1:(7^2)
     # An UNROOTED subset still partitions its cells.
     scattered = bylevel(DGG.PartialGrid(REGION), 2)
     @test GR._nchunks(scattered) > 1
@@ -361,7 +361,7 @@ end
 end
 
 @testset "every spelling of `to` names the same cells" begin
-    set = DGG.query(SYS, DGG.MultiOrderCoverage(GLOBE); level = LEVEL)
+    set = DGG.MultiLevelSet(SYS, GLOBE; level = LEVEL)
     reference = DGG.regrid(RASTER; to = GRID)
     for target in (SYS, DGG.CellLookup(GRID), DGG.CellVector(GRID), set,
                    bylevel(GRID, 1))
@@ -411,10 +411,10 @@ end
 
 @testset "a bare system takes the size-matched level" begin
     # The rule, restated independently: the level whose cell size is closest in
-    # ratio to the median source cell. `radius = 1` measures both in steradians.
+    # ratio to the median source cell. Both are in the units of one manifold.
     areas = sort!([GR.cellarea(SRC, i) for i in 1:GR.ncells(SRC)])
     median = (areas[length(areas) ÷ 2] + areas[length(areas) ÷ 2 + 1]) / 2
-    closest = argmin(l -> abs(2 * log(DGG.cellsize(SYS, l; radius = 1.0)) -
+    closest = argmin(l -> abs(2 * log(DGG.cellsize(SYS, l)) -
                               log(median)), 0:8)
     @test DGG.levelfor(SYS, SRC) == closest == LEVEL
     # Ratio, not difference: a source four times as coarse drops a level.
@@ -501,8 +501,8 @@ end
     sys = DGG.IGeo7System()
     root = DGG.cell_id(DGG.levelgrid(sys, 2), 100)
     grids = (
-        DGG.subtree(sys, root, 6),
-        DGG.subtree(DGG.AuthalicSystem(sys), root, 6),
+        DGG.descendant_grid(sys, root, 6),
+        DGG.descendant_grid(DGG.AuthalicSystem(sys), root, 6),
     )
 
     function firstleaf(tree)
@@ -519,7 +519,7 @@ end
         tree = GR._subtree(space, 1:DGG.ncells(grid))
         @test tree isa DGG.HierarchicalGridCursor
         @test tree.grid === grid
-        @test tree.bucket_size == GrI.leaf_capacity(grid, GrI.ForSweeps())
+        @test tree.bucket_size == GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
 
         leaf = firstleaf(tree)
         entries = STI.child_indices_extents(leaf)
@@ -544,7 +544,7 @@ end
 end
 
 @testset "chunk trees give the whole grid's weights" begin
-    leafindices(t) = sort!(GrI.subtree_indices(t))
+    leafindices(t) = sort!(GridInterface.subtree_indices(t))
 
     m = GOCore.best_manifold(GRID)
     op = CR.DefaultIntersectionOperator(m)
@@ -559,7 +559,7 @@ end
         # O(1); the one-cell cursor is the finest tree. Neither keeps a cap.
         sweep = GR._subtree(space, 1:n)
         @test sweep isa DGG.HierarchicalGridCursor
-        @test sweep.bucket_size == GrI.leaf_capacity(space, GrI.ForSweeps())
+        @test sweep.bucket_size == GridInterface.leaf_capacity(space, GridInterface.ForSweeps())
         @test GR._celltree(space) == sweep
         bare = DGG.treeify(space, 1)
         @test bare.bucket_size == 1
@@ -582,14 +582,14 @@ end
 end
 
 @testset "the sweep leaf size changes no candidate pair" begin
-    @test GrI.leaf_capacity(GRID, GrI.ForSweeps()) > 1
+    @test GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps()) > 1
 
     leaves(n) = STI.isleaf(n) ? [collect(STI.child_indices_extents(n))] :
                 reduce(vcat, (leaves(c) for c in STI.getchild(n)); init = Vector{Any}())
 
     n = DGG.ncells(GRID)
     sweep = GR._subtree(GRID, 1:n)
-    @test sweep.bucket_size == GrI.leaf_capacity(GRID, GrI.ForSweeps())
+    @test sweep.bucket_size == GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps())
     # The leaves really did grow, and they still name every cell exactly once.
     ls = leaves(sweep)
     @test maximum(length, ls) > 1
@@ -606,15 +606,15 @@ end
     a5 = DGG.levelgrid(DGG.A5System(), 1)
     a5inds = 1:(DGG.ncells(a5) ÷ 2)
     a5tree = GR._subtree(a5, a5inds)
-    @test a5tree isa GrI.MaskedCursor{<:DGG.Engine.SelectionCursor}
-    @test sort!(GrI.subtree_indices(a5tree)) == collect(a5inds)
+    @test a5tree isa GridInterface.MaskedCursor{<:DGG.Engine.SelectionCursor}
+    @test sort!(GridInterface.subtree_indices(a5tree)) == collect(a5inds)
 
     # A rooted chunk of a level grid is the grid's own cursor restricted to the
     # chunk and rooted at the chunk's node, with the sweep leaf size.
     space = bycells(GRID, 32)
     chunk = GR._subtree(space, GR._ownedindices(space, 2))
-    @test chunk isa GrI.MaskedCursor{<:DGG.HierarchicalGridCursor}
-    @test chunk.node.bucket_size == GrI.leaf_capacity(GRID, GrI.ForSweeps())
+    @test chunk isa GridInterface.MaskedCursor{<:DGG.HierarchicalGridCursor}
+    @test chunk.node.bucket_size == GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps())
     @test DGG.Engine.node_indices(chunk.node) == GR._ownedindices(space, 2)
 
     # The candidate pairs a dual search collects are the same set either way —
@@ -694,11 +694,11 @@ end
     level, ancestor = 4, 2
     covering = bylevel(DGG.levelgrid(sys, level), ancestor)
     graph = GR.chunk_dependency_graph(covering, SRC)
-    @test GR.hasextents(graph)
+    @test GR.has_extents(graph)
 
     a2 = DGG.levelgrid(sys, ancestor)
     for d in (1, 23, GR._nchunks(covering))
-        column = bylevel(DGG.subtree(sys, DGG.cell_id(a2, d), level), ancestor)
+        column = bylevel(DGG.descendant_grid(sys, DGG.cell_id(a2, d), level), ancestor)
         @test GR._nchunks(column) == 1
 
         # The column's chunk cap IS the covering's cap for that chunk, which is

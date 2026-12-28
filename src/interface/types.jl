@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------------------
 # Core grid, system, and cell-id types. `rawid` is declared here for
-# `LevelIndex`; its contract is documented in `interface/grid.jl`. `level` is
+# `LevelCell`; its contract is documented in `interface/grid.jl`. `level` is
 # `Hierarchy`'s function, imported by the module.
 # ---------------------------------------------------------------------------
 
@@ -140,7 +140,7 @@ alias:
     const MySystemLevelGrid = DGG.HierarchicalLevelGrid{MySystem}
 
     DGG.cellat(g::MySystemLevelGrid, p::DGG.UnitSphericalPoint) = ...   # an index
-    DGG.location_is_analytic(::MySystemLevelGrid) = true
+    DGG.has_analytic_location(::MySystemLevelGrid) = true
 
 Every fast path is optional, and must return what the generic implementation
 would have returned.
@@ -212,41 +212,43 @@ same method whichever package the caller imported the verb from.
 AbstractCellID
 
 """
-    LevelIndex(level, index) <: AbstractCellID
+    LevelCell(level, cell_number) <: AbstractCellID
 
-An id consisting of an explicit `level` and a system-defined linear `index`.
+An id consisting of an explicit `level` and a system-defined `cell_number`
+within that level.
 
-The system documents whether `index` is zero- or one-based. It must increase in
-canonical cell order; `LevelIndex` orders lexicographically by `(level, index)`.
+The system documents whether `cell_number` is zero- or one-based. It must
+increase in canonical cell order; `LevelCell` orders lexicographically by
+`(level, cell_number)`.
 
-Here `index` is an identity component, not an offset into a collection. Use
+`cell_number` is part of the id, not an index into a collection. Use
 [`globalindex`](@ref DiscreteGlobalGrids.globalindex) for the index in the complete grid and
 [`localindex`](@ref DiscreteGlobalGrids.localindex) for the index in a subset's own storage.
 
-Construction does not validate level or index ranges. Validation occurs when an
+Construction does not validate the level or the cell number. Validation occurs when an
 id is used with a system or grid.
 
 ```jldoctest
-julia> c = LevelIndex(3, 17); (level(c), rawid(c))
+julia> c = LevelCell(3, 17); (level(c), rawid(c))
 (3, 17)
 ```
 """
-struct LevelIndex <: AbstractCellID
+struct LevelCell <: AbstractCellID
     # `Int32` rather than `Int8`: a level is compared and incremented against
     # `Int`s everywhere, and an 8-bit field would silently wrap at 127 for a
     # system with no last level. The struct is 8-byte aligned either way, so
     # the two narrower choices cost exactly the same 16 bytes.
     level::Int32
-    index::Int64
+    cell_number::Int64
 end
 
-level(c::LevelIndex) = Int(c.level)
-rawid(c::LevelIndex) = c.index
+level(c::LevelCell) = Int(c.level)
+rawid(c::LevelCell) = c.cell_number
 
-Base.isless(a::LevelIndex, b::LevelIndex) =
-    isless((a.level, a.index), (b.level, b.index))
+Base.isless(a::LevelCell, b::LevelCell) =
+    isless((a.level, a.cell_number), (b.level, b.cell_number))
 
-Base.show(io::IO, c::LevelIndex) = print(io, "LevelIndex(", c.level, ", ", c.index, ")")
+Base.show(io::IO, c::LevelCell) = print(io, "LevelCell(", c.level, ", ", c.cell_number, ")")
 
 """
     abstract type AbstractCellVector{ID} <: AbstractVector{ID}

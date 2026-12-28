@@ -2,19 +2,28 @@
 # omitted. Per-resolution prefix tables locate the base cell.
 
 """
-    H3System() <: AbstractHierarchicalGridSystem
+    H3System(; manifold = Spherical()) <: AbstractHierarchicalGridSystem
+
+`manifold` is the sphere the system's grids lie on, and so their unit of length:
+areas are in the square of its radius and cell sizes in its radius. The default
+is `GeometryOpsCore.Spherical()`; see `best_manifold`.
 
 H3's aperture-7 hexagonal hierarchy with twelve pentagons at resolutions
 `0:15`. Libh3 supplies geometry, location, and adjacency. Boundaries are
 implicitly closed counter-clockwise rings of the six (five) true vertices only, without libh3's distortion vertices.
 Canonical ordering makes `has_sorted_subtrees` true.
 """
-struct H3System <: AbstractHierarchicalGridSystem end
+struct H3System <: AbstractHierarchicalGridSystem
+    manifold::DGG.Sphere
+    H3System(; manifold::DGG.GOCore.Spherical=DGG.GOCore.Spherical()) = new(DGG.sphere(manifold))
+end
+
+DGG.GOCore.best_manifold(sys::H3System) = sys.manifold
+Base.show(io::IO, sys::H3System) = DGG.show_system(io, "H3System", sys.manifold)
 
 # Grid descriptor for all cells at one H3 resolution.
 const H3LevelGrid = HierarchicalLevelGrid{H3System}
 
-Base.show(io::IO, ::H3System) = print(io, "H3System()")
 
 # ===========================================================================
 # The base tessellation, and the per-resolution prefix sums
@@ -24,6 +33,10 @@ Base.show(io::IO, ::H3System) = print(io, "H3System()")
 
 # The twelve pentagon base cells in H3's icosahedron orientation.
 const PENTAGON_BASE_CELLS = (4, 14, 24, 38, 49, 58, 63, 72, 83, 97, 107, 117)
+
+# The same twelve as a bit set: bit `b` is set when base cell `b` is a pentagon.
+const _PENTAGON_BASE_MASK = reduce(|, (UInt128(1) << b for b in PENTAGON_BASE_CELLS))
+_is_pentagon_base(b::Integer) = (_PENTAGON_BASE_MASK >> b) & 1 == 1
 
 # A res-0 index: mode 1, resolution 0, base cell `b`, all fifteen digits 7.
 _res0_index(b::Integer) = (UInt64(1) << 59) | (UInt64(b) << 45) | UInt64(0x1FFFFFFFFFFF)
@@ -100,7 +113,7 @@ end
 has_sorted_subtrees(::H3System) = true
 
 # `latLngToCell` is libh3's own inverse, so location reads the point.
-GridInterface.location_is_analytic(::H3LevelGrid) = true
+GridInterface.has_analytic_location(::H3LevelGrid) = true
 
 """
     cap_inflation(::H3System) -> Float64
@@ -151,7 +164,9 @@ end
     cell_id(::H3System, l::Integer, i::Int) -> H3Cell
 
 The id at index `i` of resolution `l`, computed from the base-cell prefix
-sums and libh3's `childPosToCell`. The grid must bounds-check `i` first.
+sums and the child position within the base cell: digit arithmetic under a
+hexagon base cell, libh3's `childPosToCell` under a pentagon. The grid must
+bounds-check `i` first.
 """
 function cell_id(::H3System, l::Integer, i::Int)
     r = Int(l)
@@ -162,7 +177,17 @@ function cell_id(::H3System, l::Integer, i::Int)
     b = searchsortedfirst(ends, i)
     previous = b == 1 ? 0 : @inbounds ends[b-1]
     root = @inbounds _H3_ROOT_IDS[b]
-    return H3Cell(H3Native.child_pos_to_cell(i - previous - 1, root, r))
+    position = i - previous - 1
+    _is_pentagon_base(b - 1) && return H3Cell(H3Native.child_pos_to_cell(position, root, r))
+    # Under a hexagon base cell no digit is deleted, so the child position is
+    # the digit path read in base 7.
+    id = _h3_with_resolution(root, r)
+    for k in r:-1:1
+        position, digit = divrem(position, 7)
+        shift = _h3_digit_shift(k)
+        id = (id & ~(UInt64(7) << shift)) | (UInt64(digit) << shift)
+    end
+    return H3Cell(id)
 end
 
 """
@@ -176,10 +201,22 @@ validity check.
 """
 function globalindex(::H3System, c::H3Cell)
     H3Native.is_valid_cell(c.id) || return nothing
-    b = H3Native.get_base_cell(c.id)
-    ends = @inbounds _H3_ROOT_ENDS[level(c)+1]
+    return _dense_index(c)
+end
+
+# The index of a cell known to be valid, as libh3's own answers are.
+function _dense_index(c::H3Cell)
+    r = level(c)
+    b = Int((c.id >> 45) & 0x7f)
+    ends = @inbounds _H3_ROOT_ENDS[r+1]
     previous = b == 0 ? 0 : @inbounds ends[b]
-    return Int(previous + H3Native.cell_to_child_pos(c.id, 0) + 1)
+    _is_pentagon_base(b) && return Int(previous + H3Native.cell_to_child_pos(c.id, 0) + 1)
+    # Under a hexagon base cell the child position is the digit path in base 7.
+    position = 0
+    for k in 1:r
+        position = 7 * position + Int((c.id >> _h3_digit_shift(k)) & 0x07)
+    end
+    return previous + position + 1
 end
 
 # ===========================================================================

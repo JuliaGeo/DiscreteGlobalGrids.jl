@@ -30,7 +30,7 @@ import ..DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID, AbstractCellVector,
     AbstractHierarchicalGridSystem, ncells, cell_id, localindex, globalindex, cellat,
     level, system, cellidtypes, rawid, query, descendants,
-    has_sorted_subtrees, level_ranges, MultiOrderCoverage, CellVector,
+    has_sorted_subtrees, level_ranges, MultiLevelSet, CellVector,
     CellLookup, Covering, covering_indices, predicate_indices, DE9IMPredicate, QueryPredicate,
     PartialGrid, cellset, covering, maxneighbors,
     neighbors, ring, neighborcount, halo, border, interior, adjacency,
@@ -775,7 +775,7 @@ covering(axis::ChunkedCellVector, target) = covering(region(axis), target)
 """
     covering_indices(axis::ChunkedCellVector, target) -> Vector{Int}
 
-The indices in `axis` of the cells a [`MultiOrderCoverage`](@ref) of `target`
+The indices in `axis` of the cells the multi-order coverage ([`MultiLevelSet`](@ref)) of `target`
 names, ascending — the index-space form of the [`Covering`](@ref) selector.
 
 The coverage is walked in ascending index order, so a chunk-backed axis
@@ -787,7 +787,7 @@ a computed one.
 function covering_indices(axis::ChunkedCellVector, target)
     sys = system(axis.grid)
     l = level(axis.grid)
-    set = query(sys, MultiOrderCoverage(target); level=l)
+    set = MultiLevelSet(sys, target; level=l)
     out = Int[]
     _each_leaf(sys, set, axis.grid, l) do p
         k = axisindex(axis, convert(idtype(axis.grid), rawid(cell_id(axis.grid, p))))
@@ -803,12 +803,12 @@ The indices in `axis` of the cells that satisfy `pred` at the axis's level,
 ascending — the index-space form of a predicate used as a [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells)
 selector, on a stored axis instead of a computed one.
 
-`query` answers in ascending id order, so a chunk-backed axis touches each
+`cell_ids` answers in ascending id order, so a chunk-backed axis touches each
 chunk the matching cells fall in once.
 """
 function predicate_indices(axis::ChunkedCellVector, pred::QueryPredicate)
     out = Int[]
-    for c in DGG.Engine._query_ids(axis.grid, pred)
+    for c in DGG.cell_ids(axis.grid, pred)
         k = DGG.localindex(axis, c)
         k === nothing || push!(out, k)
     end
@@ -824,7 +824,7 @@ function _each_leaf(f, sys::AbstractHierarchicalGridSystem, set, grid, l::Int)
         end
     else
         indices = Int[]
-        for c in set, d in descendants(sys, c, l)
+        for c in DGG.cell_ids(set), d in descendants(sys, c, l)
             p = globalindex(grid, d)
             p === nothing || push!(indices, p)
         end

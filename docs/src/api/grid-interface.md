@@ -18,7 +18,8 @@ The [architecture guide](../architecture.md) explains the design.
 ## What a grid answers
 
 Locate a cell with longitude and latitude in degrees. Geometry methods return
-unit-sphere points, and `cell_area` returns steradians. Convert a point to
+unit-sphere points. `cell_area` is in the square of the radius unit of the
+grid's manifold (see [The manifold is the unit of length](@ref)). Convert a point to
 geographic coordinates when the next consumer expects longitude and latitude:
 
 ```@example grid-basics
@@ -54,7 +55,8 @@ level
 
 ## Cell size, and choosing a level
 
-`cellsize` measures a typical cell width in metres; `levelfor` finds the
+`cellsize` measures a typical cell width, in the radius unit of the
+grid's manifold; `levelfor` finds the
 closest level for a requested width or another dataset's resolution. Both take
 an `over` area of interest, within which `levelfor` measures both sides.
 
@@ -73,13 +75,13 @@ Larger level numbers mean finer cells. Choose the output needed by your task:
 | `ancestor(sys, cell, l)` | One ancestor at `l <= level(cell)` |
 | `descendants(sys, cell, l)` | All descendants at `l >= level(cell)` |
 | `descendant_range(sys, cell, l)` | Their complete-level indices, only with sorted subtrees |
-| `subtree(sys, cell, l)` | A regional grid holding those descendants |
+| `descendant_grid(sys, cell, l)` | A regional grid holding those descendants |
 
 ```@example grid-basics
 coarse = parent(sys, cell)
 leaves = DGG.descendants(sys, coarse, 3)
 indices = DGG.descendant_range(sys, coarse, 3)
-regional = DGG.subtree(sys, coarse, 3)
+regional = DGG.descendant_grid(sys, coarse, 3)
 @assert length(leaves) == length(indices) == DGG.ncells(regional)
 (; parent_level=DGG.level(coarse), fine_cells=length(leaves))
 ```
@@ -119,7 +121,7 @@ treeify
 cell_id
 localindex
 globalindex
-LevelIndex
+LevelCell
 rawid
 convertid
 cellidtypes
@@ -151,6 +153,32 @@ AbstractCellID
 
 Implementation traits and traversal helpers are in the
 [Grid extension reference](../internals/grid-contracts.md).
+
+## The manifold is the unit of length
+
+Every system holds a manifold, and every grid of it — a level grid, a subset, a
+multi-level set, a dual — reports that manifold from `best_manifold`. Its
+radius is the unit every measure is in: `cell_area` in `radius²`, `cellsize`
+and the widths `levelfor` takes in `radius`. Each shipped system
+stores its manifold in a `manifold` field, whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it (so its radius is GeometryOpsCore's
+default, the Earth's mean radius in metres); pass a different manifold to work
+in other units.
+
+`GeometryOpsCore.best_manifold(sys)` is a required method of a system. There is
+no fallback: a system that does not define it, or a standalone grid with no
+system that does not define `best_manifold(grid)`, throws an `ArgumentError`
+that names the method to write.
+
+```@example grid-basics
+import GeometryOpsCore
+unit = DGG.HEALPixSystem(; manifold = GeometryOpsCore.Spherical(; radius = 1.0))
+DGG.cell_area(grid, cell), DGG.cell_area(DGG.levelgrid(unit, 2), cell)
+```
+
+Points, boundaries and extents do not carry the radius: they are unit-sphere
+points and angular caps on every manifold. Two grids regrid only when they lie
+on the same manifold.
 
 ## Index
 

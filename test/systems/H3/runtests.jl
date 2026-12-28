@@ -25,9 +25,9 @@ const S = H3.H3System()
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(DGG.border(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.border(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(DGG.interior(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.interior(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 
 # A deterministic sample of cells at `res`: every pentagon, plus an evenly
 # spaced sweep of the level's indices. Deterministic by construction rather
@@ -349,7 +349,8 @@ end
                 # reproduces libh3's own: the sharpest statement that no
                 # vertex was moved. At odd levels the straight edge differs
                 # from libh3's bent one by the distortion sliver.
-                err = abs(DGG.cell_area(grid, c) - H3N.cell_area(id))
+                err = abs(DGG.cell_area(grid, c) / DGG.Fallbacks.area_scale(grid) -
+                          H3N.cell_area(id))
                 iseven(res) && (worst_even = max(worst_even, err))
 
                 # The centroid is libh3's cell centre and is strictly interior.

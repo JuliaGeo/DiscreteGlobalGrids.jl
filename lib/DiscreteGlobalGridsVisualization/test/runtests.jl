@@ -17,7 +17,7 @@ include("adapters.jl")
 const SYS = DGG.IGeo7System()
 const ALPS = DGG.Extents.Extent(X = (10.0, 11.0), Y = (46.0, 47.0))
 
-patch(level) = DGG.CellVector(DGG.query(SYS, DGG.MultiOrderCoverage(ALPS); level))
+patch(level) = DGG.CellVector(DGG.MultiLevelSet(SYS, ALPS; level))
 planar(cut = 180.0) = DGGV.PlanarTarget(identity, cut)
 
 lons(mesh) = [p[1] for p in mesh.positions]
@@ -386,7 +386,7 @@ end
         @test length(DGGV.cellregion(grid)) == DGG.ncells(grid)
 
         # A surface needs topology, and these two do not carry it.
-        multiorder = DGG.query(SYS, DGG.MultiOrderCoverage(ALPS); level = 7)
+        multiorder = DGG.MultiLevelSet(SYS, ALPS; level = 7)
         @test_throws ArgumentError DGGV.cellregion(multiorder)
         @test_throws ArgumentError DGGV.cellregion([DGG.cell_id(grid, 1)])
     end
@@ -396,8 +396,8 @@ end
         # Two sets built separately over the same cells: different objects,
         # equal contents.  `===` says no, which is Julia's default for a struct
         # over an array, and is why the guards ask with `==`.
-        a, b = DGGV.cellset(cells), DGGV.cellset(DGG.CellVector(DGG.query(SYS,
-            DGG.MultiOrderCoverage(ALPS); level = 7)))
+        a, b = DGGV.cellset(cells), DGGV.cellset(DGG.CellVector(DGG.MultiLevelSet(SYS,
+            ALPS; level = 7)))
         @test !(a === b)
         @test a == b
         @test hash(a) == hash(b)
@@ -829,7 +829,7 @@ end
         @test_throws ArgumentError GeometryBasics.mesh(DGGV.cellset(cells), values)
 
         # A set spanning levels has no surface, but it does have patches.
-        spanning = DGG.query(SYS, DGG.MultiOrderCoverage(ALPS); level = 7)
+        spanning = DGG.MultiLevelSet(SYS, ALPS; level = 7)
         @test GeometryBasics.mesh(DGGV.cellset(spanning)) isa GeometryBasics.Mesh
     end
 
@@ -1191,7 +1191,7 @@ end
         # A5 scatters a subtree through its level, which is the same refusal
         # for the other of the two reasons.
         a5 = DGG.A5System()
-        a5cells = DGG.CellVector(DGG.query(a5, DGG.MultiOrderCoverage(ALPS); level = 5))
+        a5cells = DGG.CellVector(DGG.MultiLevelSet(a5, ALPS; level = 5))
         a5values = Float64.(1:length(a5cells))
         other = Figure(size = (400, 300))
         @test_throws ArgumentError dggresample!(Axis(other[1, 1]), a5cells;

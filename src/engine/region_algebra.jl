@@ -72,7 +72,7 @@ the mixed-level side.
 
 Descendants of a member need not lie inside the member's own footprint under
 non-congruent refinement, so an expanded coverage over-covers exactly where the
-refinement does; [`MultiOrderCoverage`](@ref) sizes that margin per system.
+refinement does; [`MultiLevelSet`](@ref) sizes that margin per system.
 """
 function expand(cv::CellVector, l::Integer)
     target = Int(l)

@@ -22,10 +22,10 @@ module DiscreteGlobalGridsConformanceTesting
 
 using Test
 import Random
-import GridInterface as GrI
+import GridInterface
 using GridInterface: ncells, cell_id, localindex, cell_centroid, best_manifold, tessellation, Tessellating, treeify
 import DiscreteGlobalGrids.Hierarchy as H
-import GridInterfaceConformance as GIC
+import GridInterfaceConformance
 using GridInterfaceConformance: ConformanceReport, LawResult, check_grid, check_laziness, print_report, emit_tests,
     law!, guarded!, metric!, info!, skip!, sample_indices, sampling_rng, extent_contains_extent,
     extent_contains_point, _cellpts, _merge!, _max_leaf, _inferred_ok, DEFAULT_SEED

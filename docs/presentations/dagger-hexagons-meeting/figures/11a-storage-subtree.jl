@@ -25,7 +25,7 @@ function tangent_polygon(system, cell, frame; scale = 1.0)
 end
 
 function ordered_border_points(system, root, leaf, frame)
-    cells = collect(border(subtree(system, root, leaf); cells = true))
+    cells = collect(border(descendant_grid(system, root, leaf); cells = true))
     points = tangent_point.(cell_centroid.(Ref(levelgrid(system, leaf)), cells),
         Ref(frame))
     sort!(points; by = p -> atan(p[2], p[1]))

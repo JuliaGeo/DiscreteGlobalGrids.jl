@@ -87,9 +87,11 @@ ellipsoid, or `Spherical(; radius)` for the identity). `Planar` and
 
 # Areas
 
-[`cell_area`](@ref) returns the warped ring's unit-sphere area, not true
-ellipsoidal area. For true ellipsoidal area, multiply the base grid's area by
-`Helpers.authalic_radius(ellipsoid)^2`.
+[`cell_area`](@ref) returns the warped ring's spherical area on the wrapped
+grid's manifold, not true ellipsoidal area. The true ellipsoidal area is the
+base grid's own `cell_area` when the base system is built on
+`authalic_sphere(ellipsoid)`, on which an equal-area system's areas are the
+ellipsoid's.
 
 Wrapping an `AuthalicGrid` throws; use `parent(grid)` before changing ellipsoid.
 
@@ -263,12 +265,12 @@ ring(grid::AuthalicGrid, c::AbstractCellID, ::Val{K};
 """
     GeometryOpsCore.best_manifold(grid::AuthalicGrid) -> GO.Spherical
 
-Return the unit sphere: the wrapper changes latitude, not coordinate scale.
-Using the authalic radius here would apply `R_A²` twice to computed areas.
+Return the wrapped grid's manifold: the wrapper changes latitude, not
+coordinate scale, so the unit of length is the one the wrapped system was built
+with. For areas on the ellipsoid's authalic sphere, build the wrapped system on
+`authalic_sphere(ellipsoid)`.
 """
-# Dispatch-redundant with the `AbstractGrid` fallback, and kept anyway to pin
-# these semantics against a future change to it. Not dead code.
-GOCore.best_manifold(::AuthalicGrid) = GO.Spherical(; radius=1.0)
+GOCore.best_manifold(grid::AuthalicGrid) = GOCore.best_manifold(grid.grid)
 
 function Base.show(io::IO, grid::AuthalicGrid)
     print(io, "AuthalicGrid(", grid.grid, ", e² = ",
@@ -323,6 +325,9 @@ publishes_geodetic_geometry(::AuthalicSystem) = true
 publishes_geodetic_geometry(::AuthalicGrid) = true
 
 Base.parent(sys::AuthalicSystem) = sys.system
+
+# The wrapper changes latitude, not scale: the unit of length is the wrapped system's.
+GOCore.best_manifold(sys::AuthalicSystem) = GOCore.best_manifold(sys.system)
 
 # --- forwarded, because ids are not geometry -------------------------------
 

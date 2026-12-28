@@ -82,22 +82,22 @@ Base.getindex(k::GlobalKeys, i::Int) = globalindex(k.grid, cell_id(k.grid, i))::
 # --- the root index: a coarse frontier above a system's roots -----------------
 
 """
-    RootIndex(sys; fanout = 16)
+    RootTree(sys; fanout = 16)
 
 A packed `fanout`-ary index over a system's root cells, in a spatial (STR)
 order, with precomputed union extents per group. The generic cursor descends it
 between the synthetic root and the roots, so a system with tens of thousands of
 roots (CopernicusDEM: 64,800) is not a flat fan-out. Built once, O(R) node
-extents; a system returns it from [`root_index`](@ref) (caching it).
+extents; a system returns it from [`root_tree`](@ref) (caching it).
 """
-struct RootIndex{ID,E}
+struct RootTree{ID,E}
     ids::Vector{ID}               # root ids in index order
     fanout::Int
     exts::Vector{Vector{E}}       # exts[L][k]: extent of group k at index level L (L = 1 groups roots)
     top::E                        # extent of everything
 end
 
-function RootIndex(sys; fanout::Integer=16)
+function RootTree(sys; fanout::Integer=16)
     f = Int(fanout)
     f >= 2 || throw(ArgumentError("fanout must be at least 2"))
     rc = rootcells(sys)
@@ -112,9 +112,9 @@ function RootIndex(sys; fanout::Integer=16)
         push!(exts, nxt)
         cur = nxt
     end
-    return RootIndex{eltype(ids),E}(ids, f, exts, reduce(Extents.union, cur))
+    return RootTree{eltype(ids),E}(ids, f, exts, reduce(Extents.union, cur))
 end
-_ngroups(ri::RootIndex, L) = L == 0 ? length(ri.ids) : length(ri.exts[L])
+_ngroups(ri::RootTree, L) = L == 0 ? length(ri.ids) : length(ri.exts[L])
 
 # sort-tile-recursive order on extent centres (longitude/z on the sphere)
 _centre2(e::SphericalCap) = (atan(Float64(e.point[2]), Float64(e.point[1])), Float64(e.point[3]))
@@ -133,13 +133,13 @@ function _str_order(exts, f)
 end
 
 """
-    root_index(sys) -> Union{Nothing, RootIndex}
+    root_tree(sys) -> Union{Nothing, RootTree}
 
 Root-index hook of the generic cursor. `nothing` (default): the synthetic root
 fans out to `rootcells(sys)` directly (fine for 12 or 122 roots). A system with
-many roots returns a cached [`RootIndex`](@ref) (or a provider-built one).
+many roots returns a cached [`RootTree`](@ref) (or a provider-built one).
 """
-root_index(sys) = nothing
+root_tree(sys) = nothing
 
 # --- the window-mode cursor ------------------------------------------------
 
@@ -147,7 +147,7 @@ root_index(sys) = nothing
     HierarchyCursor(frontier; root = nothing, bucket = 1)
 
 STI tree descending a system's own hierarchy from `rootcells` (through the
-system's [`root_index`](@ref) when it has one), or from `root`. A node is a
+system's [`root_tree`](@ref) when it has one), or from `root`. A node is a
 system cell with the contiguous window `lo:hi` of members beneath it, found by
 two binary searches over `descendant_range`. It stops at a cell when its window
 holds `<= bucket` members or exactly that cell. Requires `has_sorted_subtrees`.
@@ -166,7 +166,7 @@ struct HierarchyCursor{F,ID,E,RI,S}
     lo::Int
     hi::Int
     bucket::Int
-    ri::RI          # nothing, or the system's RootIndex
+    ri::RI          # nothing, or the system's RootTree
     gl::Int         # group level in `ri` (0: a cell node or a flat synthetic root)
     gk::Int         # group number at that level
 end
@@ -176,7 +176,7 @@ function HierarchyCursor(fr::F; root=nothing, bucket::Integer=1) where {F}
     top = first(levels(sys))
     E = Base.promote_op(fr_extent, F, Int)
     if root === nothing
-        ri = root_index(sys)
+        ri = root_tree(sys)
         id = first(rootcells(sys))
         gl = ri === nothing ? 0 : length(ri.exts) + 1
         return HierarchyCursor{F,typeof(id),E,typeof(ri),true}(fr, top, top - 1, id, 1, fr_n(fr), Int(bucket), ri, gl, 1)
@@ -234,7 +234,7 @@ end
 # the system's children at a cell. One method per case, so that each infers
 # its own container.
 _child_ids(n::HierarchyCursor{F,ID,E,Nothing,true}) where {F,ID,E} = rootcells(fr_system(n.fr))
-_child_ids(n::HierarchyCursor{F,ID,E,<:RootIndex,true}) where {F,ID,E} = n.ri.ids
+_child_ids(n::HierarchyCursor{F,ID,E,<:RootTree,true}) where {F,ID,E} = n.ri.ids
 _child_ids(n::HierarchyCursor{F,ID,E,RI,false}) where {F,ID,E,RI} = children(fr_system(n.fr), n.id)
 function _child_range(n::HierarchyCursor, ids)
     _isgroup(n) || return 1:length(ids)
@@ -427,7 +427,7 @@ _subset_root(s::Subset) = s.root
 The generic hierarchy cursor over a complete level grid or a subset of one,
 with up to `bucket` members per leaf: what a level grid's
 `GridInterface.treeify(grid, n)` returns once wired to it, O(1) to build when
-the system has sorted subtrees, with the system's [`root_index`](@ref) above
+the system has sorted subtrees, with the system's [`root_tree`](@ref) above
 its roots. Leaf entries are stored per visit only when `bucket > 1`: the
 one-cell tree is lazy throughout.
 """

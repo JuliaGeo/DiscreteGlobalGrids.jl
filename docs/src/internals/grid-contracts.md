@@ -32,7 +32,7 @@ ordering and point-location methods efficiently.
 ```@docs
 has_sorted_subtrees
 has_congruent_refinement
-location_is_analytic
+has_analytic_location
 descendant_extent
 ```
 

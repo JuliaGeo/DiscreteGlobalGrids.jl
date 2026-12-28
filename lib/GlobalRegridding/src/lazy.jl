@@ -382,7 +382,7 @@ function _lazygraph(plan::ChunkedPlan)
         "plan's dependency relation, but this plan owns none. It was built with " *
         "`dependencies = false`; drop that keyword to have the plan build one, " *
         "or pass a `ChunkDependencyGraph` for it to adopt."))
-    hasextents(g) || throw(ArgumentError(
+    has_extents(g) || throw(ArgumentError(
         "$g carries no chunk extents, so a lazy read cannot weigh a wave's " *
         "blocks. Build the relation from the spaces — `dependencies = true`, or " *
         "`chunk_dependency_graph(dst, src; radius)` — rather than assembling it " *

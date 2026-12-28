@@ -446,8 +446,8 @@ whose [`cell_centroid`](@ref) lies on or inside the closed `region` (the raster
 
 `region` is any target `query` accepts (geometry, `Extents.Extent` in lon/lat
 degrees, or `SphericalCap`), read back as `pred.region`. It works through
-GridInterface's `query`, which answers ascending **indices**, through the
-system form `query(sys, pred; level)`, which answers sorted ids, and as a
+GridInterface's `query`, which answers ascending **indices**, through
+[`cell_ids`](@ref), which answers sorted ids, and as a
 [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) selector:
 
 ```julia
@@ -457,7 +457,7 @@ A[Cells(CentroidIn(cap))]               # cells centred in a SphericalCap
 """
 CentroidIn
 
-const QueryPredicate = Union{DE9IM.DE9IMPredicate,CentroidIn}
+# `QueryPredicate` is GridInterface's: any DE9IM.jl predicate, or `CentroidIn`.
 
 # On a point, `pred_intersects` is `covers`, so a centroid on the boundary
 # counts; `pred_contains` would drop it.
@@ -585,16 +585,26 @@ _matches(pred::DE9IM.DE9IMPredicate, ::CapTarget, grid, c) = throw(ArgumentError
 # ===========================================================================
 
 """
-    query(grid, pred) -> Vector{<:AbstractCellID}
-    query(sys, pred; level) -> Vector{<:AbstractCellID}
+    cell_ids(grid) -> AbstractVector{<:AbstractCellID}
+    cell_ids(grid, pred) -> Vector{<:AbstractCellID}
+    cell_ids(sys, pred; level) -> Vector{<:AbstractCellID}
 
-Return every cell matching the predicate as a sorted vector of typed ids.
+The typed ids of cells.
+
+`cell_ids(grid)` is every cell's id in index order, `cell_ids(grid)[i] ==
+cell_id(grid, i)`: the stored vector where the grid has one (a
+[`PartialGrid`](@ref), a [`MultiLevelSet`](@ref)), a lazy read-only vector
+otherwise. Do not mutate it.
+
+With a predicate it is the id form of [`query`](@ref): every cell matching
+`pred`, as a vector of typed ids **sorted by id**, where `query(grid, pred)`
+answers the same cells as ascending indices. The system form answers at
+`levelgrid(sys, level)`.
 
 Predicates: `Intersects`, `Disjoint`, `Contains`, `Within`, `Covers`,
-`CoveredBy`, `Touches`, `Overlaps`, and `Equals` (DE9IM.jl's types);
-`Crosses` throws, since the descent has no converse of it to name. The system
-form also takes GridInterface's [`CentroidIn`](@ref); on a grid,
-`query(grid, CentroidIn(r))` is GridInterface's and answers indices.
+`CoveredBy`, `Touches`, `Overlaps`, and `Equals` (DE9IM.jl's types), and
+GridInterface's [`CentroidIn`](@ref); `Crosses` throws,
+since the descent has no converse of it to name.
 
 Targets:
 
@@ -615,13 +625,43 @@ Traversal and cap targets:
   the complement past a hemisphere, and `Intersects` accepts undecidable
   cap-centre containment.
 """
-function query(grid::AbstractGrid, pred::DE9IM.DE9IMPredicate)
-    # Validate the grid, predicate, and target before the empty-grid shortcut.
-    n = ncells(grid)
-    _check_predicate(pred)
-    target = _query_target(Base.parent(pred))
-    n == 0 && return _empty_ids(grid)
-    return _run_query(grid, pred, target)
+function cell_ids(grid::AbstractGrid, pred)
+    indices = query(grid, pred)
+    # After `query`, which validates the predicate and target first.
+    ncells(grid) == 0 && return _empty_ids(grid)
+    out = Vector{_id_type(grid)}(undef, length(indices))
+    for (k, i) in enumerate(indices)
+        out[k] = cell_id(grid, i)
+    end
+    # Indices ascend in canonical id order for every grid a system produces,
+    # but a standalone grid's own order need not, and the contract is sorted
+    # BY ID.
+    return issorted(out) ? out : sort!(out)
+end
+
+# `level` the keyword shadows `level` the function throughout this body.
+cell_ids(sys::AbstractHierarchicalGridSystem, pred; level::Integer) =
+    cell_ids(levelgrid(sys, level), pred)
+
+cell_ids(grid::PartialGrid) = grid.ids
+cell_ids(grid::AbstractGrid) = GridCellIDs(grid)
+
+"""
+    GridCellIDs(grid) <: AbstractVector
+
+The ids of `grid`'s cells in index order, computed on access: what
+[`cell_ids`](@ref)`(grid)` returns for a grid that stores no id vector.
+"""
+struct GridCellIDs{G<:AbstractGrid,T} <: AbstractVector{T}
+    grid::G
+end
+GridCellIDs(grid::AbstractGrid) = GridCellIDs{typeof(grid),
+    ncells(grid) == 0 ? eltype(_empty_ids(grid)) : _id_type(grid)}(grid)
+Base.size(v::GridCellIDs) = (ncells(v.grid),)
+Base.IndexStyle(::Type{<:GridCellIDs}) = Base.IndexLinear()
+Base.@propagate_inbounds function Base.getindex(v::GridCellIDs, i::Int)
+    @boundscheck checkbounds(v, i)
+    return cell_id(v.grid, i)
 end
 
 # The id type of a grid's cells, without asking for a cell.
@@ -632,53 +672,40 @@ sys === nothing ? typeof(cell_id(grid, 1)) : first(cellidtypes(sys)))
 _empty_ids(grid::AbstractGrid) = (sys = system(grid);
 sys === nothing ? AbstractCellID[] : first(cellidtypes(sys))[])
 
-function query(sys::AbstractHierarchicalGridSystem, pred::QueryPredicate;
-        level::Integer)
-    # `level` the keyword shadows `level` the function throughout this body.
-    return _query_ids(levelgrid(sys, level), pred)
+# GridInterface's `query` on one of this package's grids, for every predicate
+# it has (DE9IM.jl's types and `CentroidIn`): ascending indices.
+function query(grid::AbstractGrid, pred::QueryPredicate)
+    # Validate the grid, predicate, and target before the empty-grid shortcut.
+    n = ncells(grid)
+    _check_predicate(pred)
+    target = _query_target(Base.parent(pred))
+    n == 0 && return Int[]
+    return _matching_indices(grid, pred, target)
 end
 
-# The sorted ids of the cells satisfying `pred`: `query` itself for a DE9IM
-# predicate; for `CentroidIn`, whose grid form is GridInterface's and answers
-# indices, the same descent answered in ids.
-_query_ids(grid::AbstractGrid, pred::DE9IM.DE9IMPredicate) = query(grid, pred)
-function _query_ids(grid::AbstractGrid, pred::CentroidIn)
-    n = ncells(grid)
-    target = _query_target(_checked_region(pred))
-    n == 0 && return _empty_ids(grid)
-    return _run_query(grid, pred, target)
-end
+_check_predicate(pred::CentroidIn) = (_checked_region(pred); nothing)
 
 _checked_region(pred::CentroidIn) = pred.region === nothing ? throw(ArgumentError(
     "CentroidIn needs a region; write e.g. `CentroidIn(geometry)`")) : pred.region
 
-function _run_query(grid::AbstractGrid, pred::QueryPredicate, target::QueryTarget)
-    indices = _query_indices(grid, pred, target)
-    out = Vector{_id_type(grid)}(undef, length(indices))
-    for (k, i) in enumerate(indices)
-        out[k] = cell_id(grid, i)
-    end
-    # Indices ascend in canonical id order for every grid a system produces,
-    # but a standalone grid's own order need not, and the contract is sorted
-    # BY ID.
-    return sort!(out)
-end
+_matching_indices(grid::AbstractGrid, pred::QueryPredicate, target::QueryTarget) =
+    _query_indices(grid, pred, target)
 
 # The complement, over every cell of the grid. Sound by construction and the
 # only honest way to answer it: a cell that no tree node's extent reaches is
 # still disjoint from the target, so there is nothing to prune away.
-function _run_query(grid::AbstractGrid, ::DE9IM.Disjoint, target::QueryTarget)
+function _matching_indices(grid::AbstractGrid, ::DE9IM.Disjoint, target::QueryTarget)
     hits = _query_indices(grid, DE9IM.Intersects(nothing), target)
-    out = Vector{_id_type(grid)}()
+    out = Int[]
     j = 1
     for i in 1:ncells(grid)
         if j <= length(hits) && hits[j] == i
             j += 1
             continue
         end
-        push!(out, cell_id(grid, i))
+        push!(out, i)
     end
-    return sort!(out)
+    return out
 end
 
 function _query_indices(grid::AbstractGrid, pred::QueryPredicate, target::QueryTarget)

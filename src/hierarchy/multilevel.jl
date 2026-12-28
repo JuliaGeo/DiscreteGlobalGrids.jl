@@ -34,8 +34,9 @@ from.
 the member was proven to lie inside the target of the coverage that built the
 set ([`iscontained`](@ref)). Default: no member is flagged.
 
-As a collection, the set iterates its members' typed ids in stored order:
-`length`, `set[i]` (which is `cell_id(set, i)`), `collect`, `eltype`.
+The set is a grid and is addressed by index: `1:ncells(set)`, with
+`cell_id(set, i)` the `i`th member's id. It is not a container of ids;
+[`cell_ids`](@ref)`(set)` is the members' ids as a vector, in index order.
 
 Two regrid behaviours, both available:
 
@@ -96,18 +97,17 @@ function MultiLevelSet(sys, cells::AbstractVector; check::Bool=true,
     return s
 end
 
-# --- the collection surface: the members' typed ids, in stored order --------
+# --- the members' ids --------------------------------------------------------
 
-Base.length(s::MultiLevelSet) = length(s.cells)
-Base.eltype(::Type{MultiLevelSet{S,ID}}) where {S,ID} = ID
-Base.isempty(s::MultiLevelSet) = isempty(s.cells)
-Base.iterate(s::MultiLevelSet, state...) = iterate(s.cells, state...)
-Base.getindex(s::MultiLevelSet, i::Int) = cell_id(s, i)
-Base.firstindex(::MultiLevelSet) = 1
-Base.lastindex(s::MultiLevelSet) = length(s.cells)
-Base.eachindex(s::MultiLevelSet) = Base.OneTo(length(s.cells))
-Base.keys(s::MultiLevelSet) = Base.OneTo(length(s.cells))
-Base.collect(s::MultiLevelSet) = copy(s.cells)
+"""
+    cell_ids(set::MultiLevelSet) -> Vector
+
+The members' typed ids in index order: `cell_ids(set)[i] == cell_id(set, i)`.
+The set is a grid, not a container of ids, so this is the one way to the ids
+as a collection. It is the stored vector, not a copy: do not mutate it.
+"""
+function cell_ids end
+cell_ids(s::MultiLevelSet) = s.cells
 
 function Base.show(io::IO, s::MultiLevelSet)
     print(io, "MultiLevelSet(", nameof(typeof(s.system)), ", ", length(s.cells), " cells")
@@ -138,7 +138,7 @@ The asymmetry is the contract: `Within` allocates ~48 KB per call against
 exactly changes no member of the set. `true` implies inside; code needing
 exact containment asks `Within` of the few cells it cares about.
 
-`argmin(level, set)` is therefore not "the coarsest cell inside the target":
+`argmin(level, cell_ids(set))` is therefore not "the coarsest cell inside the target":
 every emission can be unproven. [`coarsest_contained`](@ref) reads this flag.
 """
 iscontained(s::MultiLevelSet, i::Integer) = s.contained[i]
@@ -154,7 +154,7 @@ nothing has been refined far enough to fit inside the target; the answer
 appears as the budget grows.
 
 ```julia
-set = query(sys, MultiOrderCoverage(tile); level = 12)
+set = MultiLevelSet(sys, tile; level = 12)
 cell = coarsest_contained(set)          # `nothing`, or a cell that fits in `tile`
 ```
 
@@ -206,15 +206,15 @@ _refgrid(s::MultiLevelSet) = levelgrid(s.system, s.reference_level)
 GOC.best_manifold(s::MultiLevelSet) = best_manifold(_refgrid(s))
 cellshape(s::MultiLevelSet) = cellshape(_refgrid(s))
 edgekind(s::MultiLevelSet) = edgekind(_refgrid(s))
-cell_geometry_is_expensive(s::MultiLevelSet) = cell_geometry_is_expensive(_refgrid(s))
+has_expensive_cell_geometry(s::MultiLevelSet) = has_expensive_cell_geometry(_refgrid(s))
 tessellation(s::MultiLevelSet) = has_congruent_refinement(s.system) ? Tessellating() : Overlapping()
 conformity(s::MultiLevelSet) = NonConforming()
 # Members of different levels have no neighbour arithmetic in common.
-neighbors_are_analytic(::MultiLevelSet) = false
+has_analytic_neighbors(::MultiLevelSet) = false
 # Analytic through the reference level. Under non-congruent refinement members
 # overlap and this is the hierarchy's answer (one containing member, not
 # necessarily the lowest index); the PRD lets an analytic answer win there.
-location_is_analytic(s::MultiLevelSet) = s.sorted && location_is_analytic(_refgrid(s))
+has_analytic_location(s::MultiLevelSet) = s.sorted && has_analytic_location(_refgrid(s))
 
 # Geometry: one forwarding step, type stable iff `levelgrid(sys, ::Int)` has one
 # concrete return type for every level.
@@ -268,7 +268,7 @@ end
 # under congruent refinement; elsewhere it is the hierarchy's answer, which
 # wins over the geometric tie rule (PRD).
 function cellat(s::MultiLevelSet, p)
-    if location_is_analytic(s)
+    if has_analytic_location(s)
         q = cellat(_refgrid(s), p)
         q === nothing && return nothing
         return member_at_reference(s, q)

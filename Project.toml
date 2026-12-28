@@ -8,7 +8,6 @@ projects = ["test", "docs", "benchmark", "lib/DiscreteGlobalGridsConformanceTest
 
 [deps]
 ConservativeRegridding = "8e50ac2c-eb48-49bc-a402-07c87b949343"
-DE9IM = "5483dedb-0874-478e-8d7a-8c665bf87f01"
 DimensionalData = "0703355e-b756-11e9-17c0-8b28908087d0"
 DiskArrays = "3c3547ce-8d99-4f5e-a174-61eb10b00ae3"
 Extents = "411431e0-e8b7-467b-b5e0-f676ba4f2910"
@@ -59,7 +58,6 @@ Rasters = "0.14, 0.15"
 Statistics = "1"
 Tables = "1"
 ConservativeRegridding = "0.2.18"
-DE9IM = "0.1"
 DiskArrays = "0.4"
 Extents = "0.1"
 GeoInterface = "1"

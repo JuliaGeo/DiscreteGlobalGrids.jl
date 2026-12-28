@@ -3,8 +3,8 @@
 import DimensionalData as DD
 import DiskArrays
 import ConservativeRegridding as CR
-import GridInterface as GrI
-import GridInterfaceConformance as GIC
+import GridInterface
+import GridInterfaceConformance
 import GeometryOps: SpatialTreeInterface as STI
 
 const GEOGRAPHIC_TO_UNIT_SPHERE = GO.UnitSpherical.UnitSphereFromGeographic()
@@ -201,7 +201,7 @@ end
         @test !hascellchart(no_inverse)
         # Without an inverse chart a point is located by the structured
         # grid's lattice walk rather than refused.
-        @test !GrI.location_is_analytic(no_inverse)
+        @test !GridInterface.has_analytic_location(no_inverse)
         @test all(cellat(no_inverse, cellcentroid(no_inverse, i)) == i
                   for i in 1:ncells(no_inverse))
 
@@ -215,7 +215,7 @@ end
 
         # The cells tile the sphere: edges are shared exactly, so no gap or
         # overlap survives the sum.
-        @test sum(GO.area(sphere, getcell(space, i)) for i in 1:ncells(space)) ≈ 4pi
+        @test sum(GO.area(sphere, getcell(space, i)) for i in 1:ncells(space)) ≈ 4pi * sphere.radius^2
 
         # Rings are counter-clockwise from outside.
         @test all(GO.area(oriented, getcell(space, i)) < 2pi for i in 1:ncells(space))
@@ -259,7 +259,7 @@ end
             other = RasterGrid(DD.DimArray(zeros(8, 4), ds))
             @test same_cells(forward, other)
             @test all(GO.area(oriented, getcell(other, i)) < 2pi for i in 1:ncells(other))
-            @test sum(GO.area(sphere, getcell(other, i)) for i in 1:ncells(other)) ≈ 4pi
+            @test sum(GO.area(sphere, getcell(other, i)) for i in 1:ncells(other)) ≈ 4pi * sphere.radius^2
             @test all(cellat(other, cellcentroid(other, i)) == i for i in 1:ncells(other))
         end
 
@@ -399,18 +399,18 @@ end
         @test tree.grid === space
 
         # Split weights are the node's own window: children partition the parent.
-        @test GrI.split_weight(tree) == ncells(space)
-        @test sum(GrI.split_weight, STI.getchild(tree)) == GrI.split_weight(tree)
-        @test all(c -> GrI.split_weight(c) < GrI.split_weight(tree), STI.getchild(tree))
-        @test GrI.split_weight(celltree(space, [1, 9, 17, 25])) == 4
+        @test GridInterface.split_weight(tree) == ncells(space)
+        @test sum(GridInterface.split_weight, STI.getchild(tree)) == GridInterface.split_weight(tree)
+        @test all(c -> GridInterface.split_weight(c) < GridInterface.split_weight(tree), STI.getchild(tree))
+        @test GridInterface.split_weight(celltree(space, [1, 9, 17, 25])) == 4
 
         # Tree intersections account for every fine cell exactly once.
         coarse = RasterGrid(DD.DimArray(zeros(4, 2), (DD.X(-135.0:90.0:135.0), DD.Y(-45.0:90.0:45.0))))
         areas = CR.intersection_areas(manifold(space), GOCore.False(), coarse, space;
             dst_tree = celltree(coarse), src_tree = celltree(space), progress = false)
         @test size(areas) == (ncells(coarse), ncells(space))
-        @test sum(areas) ≈ 4pi
-        @test all(≈(4pi / ncells(coarse)), sum(areas; dims = 2))
+        @test sum(areas) ≈ 4pi * GOCore.Spherical().radius^2
+        @test all(≈(4pi * GOCore.Spherical().radius^2 / ncells(coarse)), sum(areas; dims = 2))
         @test vec(sum(areas; dims = 1)) ≈
               [GO.area(manifold(space), getcell(space, i)) for i in 1:ncells(space)]
 
@@ -419,8 +419,8 @@ end
             (DD.X(raster_lon()), DD.Y(reverse(raster_lat())))))
         flipped_areas = CR.intersection_areas(manifold(space), GOCore.False(), coarse, flipped;
             dst_tree = celltree(coarse), src_tree = celltree(flipped), progress = false)
-        @test sum(flipped_areas) ≈ 4pi
-        @test all(≈(4pi / ncells(coarse)), sum(flipped_areas; dims = 2))
+        @test sum(flipped_areas) ≈ 4pi * GOCore.Spherical().radius^2
+        @test all(≈(4pi * GOCore.Spherical().radius^2 / ncells(coarse)), sum(flipped_areas; dims = 2))
     end
 
     @testset "restricted CR cursors keep the raster's local numbering" begin
@@ -442,21 +442,21 @@ end
 
         for space in (xfast, yfast)
             whole = subtree(space, 1:ncells(space))
-            @test whole isa GrS.TopDownQuadtreeCursor
+            @test whole isa GridInterface.Structured.TopDownQuadtreeCursor
             @test whole.grid === space
             @test whole.leafsize == (4, 4)
-            @test (length(whole.irange), length(whole.jrange)) == GrS.facesize(space, 1)
-            @test GrI.split_weight(whole) == ncells(space)
+            @test (length(whole.irange), length(whole.jrange)) == GridInterface.Structured.facesize(space, 1)
+            @test GridInterface.split_weight(whole) == ncells(space)
             @test sort!(leafindices!(Int[], whole)) == collect(1:ncells(space))
 
             # One rectangular DiskArrays chunk keeps the raster's local leaf IDs even
             # though `ncells(cursor)` and split weight describe only its range.
             inds = ownedindices(space, 2)
             chunk = subtree(space, inds)
-            @test chunk isa GrS.TopDownQuadtreeCursor
+            @test chunk isa GridInterface.Structured.TopDownQuadtreeCursor
             @test chunk.grid === space
             @test chunk.leafsize == (4, 4)
-            @test GrI.split_weight(chunk) == length(inds)
+            @test GridInterface.split_weight(chunk) == length(inds)
             @test sort!(leafindices!(Int[], chunk)) == sort!(collect(inds))
         end
 
@@ -488,7 +488,7 @@ end
                 r, ref = cellring(space, i), reference_cell(space, i)
                 length(r) == length(ref) && all(bitequal(r[k], ref[k]) for k in eachindex(r))
             end
-            @test all(GR.US._contains(convert(GR.Cap, GrI.cell_extent(space, i)), p)
+            @test all(GR.US._contains(convert(GR.Cap, GridInterface.cell_extent(space, i)), p)
                 for i in 1:ncells(space) for p in ring_samples(space, i))
         end
 
@@ -510,12 +510,12 @@ end
         @test opaque.tables === nothing
         @test opaque.native_to_unit_sphere isa GR._TwoArgumentNativeToUnitSphere
         @test chartspacing(opaque) == (deg2rad(45.0), deg2rad(45.0))
-        delegated = GrS._blockextent(GOCore.best_manifold(opaque),
+        delegated = GridInterface.Structured._blockextent(GOCore.best_manifold(opaque),
             GR._RasterPerimeter(opaque), 1, 2:7, 2:3)
         routed = GR.blockextent(opaque, 1, 2:7, 2:3)
         @test routed.point == delegated.point
         @test routed.radius == delegated.radius
-        @test all(GR.US._contains(convert(GR.Cap, GrI.cell_extent(opaque, i)), p)
+        @test all(GR.US._contains(convert(GR.Cap, GridInterface.cell_extent(opaque, i)), p)
             for i in 1:ncells(opaque) for p in ring_samples(opaque, i))
     end
 
@@ -669,7 +669,7 @@ end
                 "Y-major" => ymajor,
                 "regional" => regional,
                 "coarse" => rg_forward())
-            rep = GIC.check_grid(space; name)
+            rep = GridInterfaceConformance.check_grid(space; name)
             @test failing(rep) == String[]
             @test isempty(intersect(rep.fallbacks, [:cellat, :neighbors, :cell_geometry, :cell_extent]))
         end
@@ -678,12 +678,12 @@ end
         # open fan of the whole polar row, counter-clockwise about the north
         # pole seen from outside: its cells' longitudes increase.
         polar = grid(-35.0:10.0:35.0, 55.0:10.0:85.0)
-        rep = GIC.check_grid(polar; name = "regional to the pole")
+        rep = GridInterfaceConformance.check_grid(polar; name = "regional to the pole")
         @test failing(rep) == String[]
-        V = GrI.GridAndVertices(polar)
-        pole = only(v for v in 1:GrI.nvertices(V) if length(GrI.vertex_cells(V, v)) > 4)
-        fan = collect(GrI.vertex_cells(V, pole))
-        @test GrI.vertex_isopen(V, pole)
+        V = GridInterface.GridAndVertices(polar)
+        pole = only(v for v in 1:GridInterface.nvertices(V) if length(GridInterface.vertex_cells(V, v)) > 4)
+        fan = collect(GridInterface.vertex_cells(V, pole))
+        @test GridInterface.vertex_isopen(V, pole)
         @test fan == [GR.localindex(polar, ix, 4) for ix in 1:8]
         @test issorted([lonlat(polar, c)[1] for c in fan])
 
@@ -696,16 +696,17 @@ end
             @test length(cellcorners(global10, c)) == 3
             @test length(cellring(global10, c)) == 4
             @test any(p -> p == pole, cellcorners(global10, c))
-            @test GrI.cell_contains(global10, c, pole)
-            @test length(GrI.neighbors(global10, c; connectivity = GrI.Edge())) == 3
-            vertex = collect(GrI.neighbors(global10, c))
+            @test GridInterface.cell_contains(global10, c, pole)
+            @test length(GridInterface.neighbors(global10, c; connectivity = GridInterface.Edge())) == 3
+            vertex = collect(GridInterface.neighbors(global10, c))
             @test length(vertex) == nx - 1 + 3
             @test allunique(vertex) && !(c in vertex)
         end
-        @test GrI.maxneighbors(global10, GrI.Vertex()) === nothing
-        @test GrI.maxneighbors(regional, GrI.Vertex()) == 8
-        @test GrI.isglobal(global10) && GrI.isglobal(descending) && GrI.isglobal(ymajor)
-        @test !GrI.isglobal(regional) && !GrI.isglobal(polar)
+        @test GridInterface.maxneighbors(global10, GridInterface.Vertex()) === nothing
+        @test GridInterface.maxneighbors(regional, GridInterface.Vertex()) == 8
+        @test GridInterface.isglobal(global10) && GridInterface.isglobal(descending) &&
+              GridInterface.isglobal(ymajor)
+        @test !GridInterface.isglobal(regional) && !GridInterface.isglobal(polar)
         @test polecentred.yedges[1] == -90.0 && polecentred.yedges[end] == 90.0
         @test length(cellcorners(polecentred, 1)) == 3
         # The pole itself belongs to a cell of the polar row.
@@ -717,19 +718,19 @@ end
         for space in (global10, east360, descending, ymajor)
             west = GR.localindex(space, 1, 9)
             east = GR.localindex(space, nx, 9)
-            @test east in GrI.neighbors(space, west; connectivity = GrI.Edge())
-            @test west in GrI.neighbors(space, east; connectivity = GrI.Edge())
-            @test length(GrI.neighbors(space, west)) == 8
+            @test east in GridInterface.neighbors(space, west; connectivity = GridInterface.Edge())
+            @test west in GridInterface.neighbors(space, east; connectivity = GridInterface.Edge())
+            @test length(GridInterface.neighbors(space, west)) == 8
         end
-        @test !(GR.localindex(regional, 8, 2) in GrI.neighbors(regional, GR.localindex(regional, 1, 2)))
-        @test length(GrI.neighbors(regional, GR.localindex(regional, 1, 2))) == 5
+        @test !(GR.localindex(regional, 8, 2) in GridInterface.neighbors(regional, GR.localindex(regional, 1, 2)))
+        @test length(GridInterface.neighbors(regional, GR.localindex(regional, 1, 2))) == 5
 
         # Edge neighbours are counter-clockwise from the one across the ring's
         # first edge, so a cell's neighbours come south, east, north, west in
         # every layout.
         for space in (global10, east360, descending, westward, ymajor)
             c = cellat(space, geographic_point(5.0, 5.0))
-            edges = collect(GrI.neighbors(space, c; connectivity = GrI.Edge()))
+            edges = collect(GridInterface.neighbors(space, c; connectivity = GridInterface.Edge()))
             @test [round.(lonlat(space, q); digits = 6) for q in edges] ==
                   [(5.0, -5.0), (15.0, 5.0), (5.0, 15.0), (-5.0, 5.0)]
         end
@@ -744,14 +745,14 @@ end
                       geographic_point(180.0, 90.0))
             c = cellat(space, p)
             @test c isa Int
-            @test GrI.cell_contains(space, c, p)
+            @test GridInterface.cell_contains(space, c, p)
         end
         # The outer edges, where the inverse chart lands an ulp outside the
         # axes, belong to the end cells.
         for (lon, column) in ((-40.0, 1), (40.0, 8)), lat in (0.0, 5.0, -20.0, 20.0)
             c = cellat(regional, geographic_point(lon, lat))
             @test c isa Int && GR.cellsubscript(regional, c)[1] == column
-            @test GrI.cell_contains(regional, c, geographic_point(lon, lat))
+            @test GridInterface.cell_contains(regional, c, geographic_point(lon, lat))
         end
         @test cellat(regional, geographic_point(5.0, 25.0)) === nothing
         @test cellat(regional, geographic_point(45.0, 5.0)) === nothing
@@ -762,23 +763,25 @@ end
         mid = LinearAlgebra.normalize(geographic_point(0.0, 20.0) + geographic_point(10.0, 20.0))
         bulged = LinearAlgebra.normalize(0.01 * cellcentroid(regional, top) + 0.99 * mid)
         @test UNIT_SPHERE_TO_GEOGRAPHIC(bulged)[2] > 20.0
-        @test GrI.cell_contains(regional, top, bulged)
+        @test GridInterface.cell_contains(regional, top, bulged)
         @test cellat(regional, bulged) == top
 
         # A descending or Y-major lookup keeps the cells, their neighbours and
         # their storage chunks; only the lattice is reordered to ascend.
         for space in (descending, westward, ymajor)
-            @test !GrS.facecolumnmajor(space, 1)
-            xs, ys = GrS.faceaxes(space, 1)
+            @test !GridInterface.Structured.facecolumnmajor(space, 1)
+            xs, ys = GridInterface.Structured.faceaxes(space, 1)
             @test issorted(xs) && issorted(ys)
             @test same_cells(global10, space)
             for c in (1, 100, ncells(space))
                 f = cellat(global10, cellcentroid(space, c))
-                @test Set(round.(Tuple(cellcentroid(space, q)); digits = 10) for q in GrI.neighbors(space, c)) ==
-                      Set(round.(Tuple(cellcentroid(global10, q)); digits = 10) for q in GrI.neighbors(global10, f))
+                @test Set(round.(Tuple(cellcentroid(space, q)); digits = 10)
+                          for q in GridInterface.neighbors(space, c)) ==
+                      Set(round.(Tuple(cellcentroid(global10, q)); digits = 10)
+                          for q in GridInterface.neighbors(global10, f))
             end
         end
-        @test GrS.facecolumnmajor(global10, 1)
+        @test GridInterface.Structured.facecolumnmajor(global10, 1)
         chunked = RasterGrid(DD.DimArray(CountingChunked(zeros(36, 18), (12, 6)),
             (DD.X(lon180(10.0)), DD.Y(reverse(lat(10.0))))))
         @test nchunks(chunked) == 9
@@ -787,8 +790,8 @@ end
             xr, yr = GR.chunkbox(chunked, c)
             @test collect(owned) == vec([GR.localindex(chunked, ix, iy) for ix in xr, iy in yr])
             tree = celltree(chunked, c)
-            @test tree isa GrS.TopDownQuadtreeCursor
-            @test sort!(collect(GrI.subtree_indices(tree))) == collect(owned)
+            @test tree isa GridInterface.Structured.TopDownQuadtreeCursor
+            @test sort!(collect(GridInterface.subtree_indices(tree))) == collect(owned)
             @test all(chunkat(chunked, i) == c for i in owned)
         end
         @test chunks_cover_dense(chunked)

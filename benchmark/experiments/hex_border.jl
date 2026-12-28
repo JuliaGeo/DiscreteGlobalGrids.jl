@@ -1,6 +1,6 @@
 # Benchmark the hexagonal subtree automata on H3 and IGeo7: border, interior, halo.
 #
-#   julia --project=test benchmark/hex_border.jl
+#   julia --project=benchmark benchmark/experiments/hex_border.jl
 #
 # Each cell reports the minimum wall time over nine runs and the bytes one run
 # allocates, both after a warmup. The engines are consumed by a counting loop,

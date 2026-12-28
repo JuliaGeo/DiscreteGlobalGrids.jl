@@ -245,7 +245,7 @@ A graph built from spaces also retains the two covering-cap vectors it was
 derived from — `grid_extent` of each chunk, each side — because they are its own
 inputs and it would otherwise throw them away for every consumer to rebuild.
 [`destinationextents`](@ref), [`sourceextents`](@ref) and their singular forms
-read them; [`hasextents`](@ref) says whether a graph carries them at all, which
+read them; [`has_extents`](@ref) says whether a graph carries them at all, which
 a graph assembled from bare CSR arrays does not.
 
 This is where per-chunk cap metadata *lives*. A consumer that needs a chunk's
@@ -309,7 +309,7 @@ arrays. `dstoff` and `srcoff` are offset vectors of length `ndst+1` and
 through [`chunk_dependency_graph`](@ref).
 
 `dstcaps`/`srccaps` are the two sides' covering chunk extents. Supply both or
-neither: a graph assembled without them answers `hasextents(g) === false` and
+neither: a graph assembled without them answers `has_extents(g) === false` and
 cannot serve a consumer that needs per-chunk geometry, such as the lazy
 executor's wave costing.
 """
@@ -371,7 +371,7 @@ dependency_identity(g::ChunkDependencyGraph) = g.id
 # --------------------------------------------------------------------------
 
 """
-    hasextents(g::ChunkDependencyGraph) -> Bool
+    has_extents(g::ChunkDependencyGraph) -> Bool
 
 Return whether `g` carries the covering chunk extents of both sides.
 
@@ -379,7 +379,7 @@ True for every graph built from spaces — [`chunk_dependency_graph`](@ref) and
 plan construction — because those are the relation's own inputs. False only for
 a graph assembled from bare CSR arrays, which never had them.
 """
-hasextents(g::ChunkDependencyGraph) = g.extents
+has_extents(g::ChunkDependencyGraph) = g.extents
 
 """
     destinationextents(g::ChunkDependencyGraph) -> Vector{Cap}
@@ -1030,7 +1030,7 @@ hands over an unrelated space with coincidentally equal caps gets a certified
 relation for a destination it did not mean. Passing a space that is genuinely a
 sub-space of the graph's destination is the caller's obligation.
 
-`g` must carry chunk extents ([`hasextents`](@ref)); a graph assembled from bare
+`g` must carry chunk extents ([`has_extents`](@ref)); a graph assembled from bare
 CSR arrays has nothing to compare against.
 
 # Cost

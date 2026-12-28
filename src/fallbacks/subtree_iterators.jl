@@ -13,7 +13,7 @@
 The border of `c`'s subtree at level `l`, lazily: every level-`l` descendant of `c`
 with a neighbour that is not one, in ascending canonical order.
 
-The walk `border(subtree(sys, c, l))` reads.
+The walk `border(descendant_grid(sys, c, l))` reads.
 `l == level(c)` yields exactly `c` — a cell is its own border. `l < level(c)` and
 `l > last(levels(sys))` throw an `ArgumentError`, as the eager verb does.
 
@@ -51,7 +51,7 @@ end
 The interior of `c`'s subtree at level `l`, lazily: the level-`l` descendants
 that are **not** on the border, in ascending canonical order.
 
-The walk `interior(subtree(sys, c, l))` reads, and
+The walk `interior(descendant_grid(sys, c, l))` reads, and
 together with [`EdgeCellIterator`](@ref) it partitions
 [`descendants`](@ref)`(sys, c, l)`. `l == level(c)` is empty.
 
@@ -341,7 +341,7 @@ The perimeter of the `side x side` block whose first cell has raw index `base`,
 in ascending id. `4·side - 4` cells for `side > 1`, `O(depth)` memory, `O(border)`
 time.
 
-Yields [`LevelIndex`](@ref) because the traversal constructs each dense id as
+Yields [`LevelCell`](@ref) because the traversal constructs each dense id as
 `base` plus its curve offset. Systems using another id type require a different
 engine or a cell-construction parameter.
 """
@@ -380,13 +380,13 @@ end
     return code - p * half * half
 end
 
-Base.eltype(::Type{<:SquareBorderEngine}) = LevelIndex
+Base.eltype(::Type{<:SquareBorderEngine}) = LevelCell
 Base.IteratorSize(::Type{<:SquareBorderEngine}) = Base.HasLength()
 Base.length(e::SquareBorderEngine) = e.side == 1 ? 1 : Int(4 * e.side - 4)
 
 function Base.iterate(e::SquareBorderEngine)
     e.side == 1 &&
-        return (LevelIndex(e.level, e.base), SquareWalk(_empty_square_stack(), Int64(0)))
+        return (LevelCell(e.level, e.base), SquareWalk(_empty_square_stack(), Int64(0)))
     return iterate(e, _root_walk(e))
 end
 
@@ -410,7 +410,7 @@ function Base.iterate(e::SquareBorderEngine, w::SquareWalk)
         child = code + p * half * half
         # A border leaf is emitted without descending, so `code` still describes the
         # frame on top and needs no restoring on the way back in.
-        half == 1 && return (LevelIndex(e.level, e.base + child), SquareWalk(st, code))
+        half == 1 && return (LevelCell(e.level, e.base + child), SquareWalk(st, code))
         st = Helpers.small_push(st, SquareFrame(m, o, 0x0))
         code = child
     end
@@ -440,7 +440,7 @@ struct SquareInteriorState
     stop::Int64
 end
 
-Base.eltype(::Type{<:SquareInteriorEngine}) = LevelIndex
+Base.eltype(::Type{<:SquareInteriorEngine}) = LevelCell
 Base.IteratorSize(::Type{<:SquareInteriorEngine}) = Base.HasLength()
 Base.length(e::SquareInteriorEngine) =
     e.side <= 2 ? 0 : Int((e.side - 2) * (e.side - 2))
@@ -457,7 +457,7 @@ function Base.iterate(e::SquareInteriorEngine, s::SquareInteriorState)
     stop = s.stop
     while true
         if nxt < stop
-            return (LevelIndex(e.level, e.base + nxt),
+            return (LevelCell(e.level, e.base + nxt),
                 SquareInteriorState(SquareWalk(st, code), nxt + Int64(1), stop))
         end
         isempty(st) && return nothing

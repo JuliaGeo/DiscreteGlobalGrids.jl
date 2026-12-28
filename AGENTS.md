@@ -14,6 +14,7 @@ Manifests are disposable. Every environment in this monorepo is fully described 
 - GlobalRegridding: `julia --project=lib/GlobalRegridding -e 'using Pkg; Pkg.test()'`, which is what CI runs.
 - Full suite: `julia --project=. -e 'using Pkg; Pkg.test()'`, about 18 minutes.
 - Strict docs build: `DGG_DOCS_FAST=true julia --project=docs docs/make.jl`.
+- Benchmarks: `julia --project=benchmark benchmark/run.jl [filter]` for the suite, `benchmark/ttfx.jl` for time to first execution, `benchmark/compare.jl` for two runs against each other. `benchmark/README.md` has the rest; CI runs them on pull requests without failing on a slowdown.
 
 ## Public names
 

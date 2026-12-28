@@ -6,10 +6,10 @@ module CrossSystemTests
 
 using Test
 import DiscreteGlobalGrids as DGG
-import GridInterface as GrI
+import GridInterface
 using DiscreteGlobalGrids: systems, levels, levelgrid, ncells, cell_id,
     cell_boundary, cell_centroid, cellat, neighbors, ring, level, children,
-    descendants, subtree, border, interior, Vertex, Edge, PartialGrid, localindex
+    descendants, descendant_grid, border, interior, Vertex, Edge, PartialGrid, localindex
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel
@@ -88,9 +88,9 @@ end
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(border(subtree(sys, c, l); cells = true, kw...))
+    collect(border(descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(interior(subtree(sys, c, l); cells = true, kw...))
+    collect(interior(descendant_grid(sys, c, l); cells = true, kw...))
 
 # ---------------------------------------------------------------------------
 
@@ -108,14 +108,14 @@ eager_interior(sys, c, l; kw...) =
             @test ncells(g) > 0
             @test DGG.system(g) == sys
 
-            # `location_is_analytic` is a declaration, and a declaration can
+            # `has_analytic_location` is a declaration, and a declaration can
             # drift from the methods it stands for. It must say `true` exactly
             # when `cellat` on the complete level grid reaches a method of this
             # system's own rather than the interface-wide search.
             p = cell_centroid(g, cell_id(g, 1))
             own = which(cellat, Base.typesof(g, p)).sig.parameters[2] !==
                   DGG.AbstractGrid
-            @test DGG.location_is_analytic(g) == own
+            @test DGG.has_analytic_location(g) == own
         end
     end
 
@@ -309,7 +309,7 @@ eager_interior(sys, c, l; kw...) =
                 # Asking for a level above the cell's own is an error, not an
                 # empty answer, and uniformly so across systems.
                 lc > first(levels(sys)) &&
-                    @test_throws ArgumentError subtree(sys, c, lc - 1)
+                    @test_throws ArgumentError descendant_grid(sys, c, lc - 1)
             end
         end
     end
@@ -317,11 +317,11 @@ eager_interior(sys, c, l; kw...) =
     # GridInterface's restriction over DGG's own trees, on a sorted, a
     # seven-fold, a selection (H3) and a partial grid, every kind of cell set.
     @testset "restriction laws over the hierarchy cursors" begin
-        STI = GrI.STI
+        STI = GridInterface.STI
         # A cell's vertices under a cap (each a unit vector).
         holds(cap, v) = cap.radius >= pi ||
             2 * asin(min(1.0, sqrt(sum(k -> (cap.point[k] - v[k])^2, 1:3)) / 2)) <= cap.radius + 1e-9
-        bounds(e, grid, p) = all(v -> holds(e, v), GrI.cell_boundary(grid, p))
+        bounds(e, grid, p) = all(v -> holds(e, v), GridInterface.cell_boundary(grid, p))
         # (a) the leaves emit exactly `want`, once each; (b) every node and leaf
         # cap bounds its members' cells; (c) `subtree_indices` is the members in
         # traversal order; (d) `split_weight` bounds them and never grows going
@@ -331,10 +331,10 @@ eager_interior(sys, c, l; kw...) =
             function visit(n, w0)
                 es = STI.isleaf(n) ? collect(STI.child_indices_extents(n)) : nothing
                 mem = es === nothing ?
-                    reduce(vcat, (visit(c, GrI.split_weight(n)) for c in STI.getchild(n)); init = Int[]) :
+                    reduce(vcat, (visit(c, GridInterface.split_weight(n)) for c in STI.getchild(n)); init = Int[]) :
                     Int[k for (k, _) in es]
-                w, ext = GrI.split_weight(n), STI.node_extent(n)
-                ok &= collect(GrI.subtree_indices(n)) == mem && length(mem) <= w <= w0
+                w, ext = GridInterface.split_weight(n), STI.node_extent(n)
+                ok &= collect(GridInterface.subtree_indices(n)) == mem && length(mem) <= w <= w0
                 ok &= all(k -> bounds(ext, grid, pos(k)), mem)
                 es === nothing || (ok &= all(((k, e),) -> bounds(e, grid, pos(k)), es))
                 return mem
@@ -346,21 +346,21 @@ eager_interior(sys, c, l; kw...) =
         function cellsets(grid)
             N = ncells(grid)
             scatter(m, k) = sort!(unique([mod(i * 7919 + k * 104729, N) + 1 for i in 1:m]))
-            ch = GrI.chunks(grid, 1)
+            ch = GridInterface.chunks(grid, 1)
             return Any[1:N, 2:(N ÷ 3), (N ÷ 2):N, scatter(5, 1), scatter(N ÷ 4, 2),
                 scatter(N ÷ 2, 3), [N ÷ 2], N:N, Int[], 1:0, ch[1], ch[length(ch)],
-                collect(GrI.parentindices(ch[(length(ch) + 1) ÷ 2]))]
+                collect(GridInterface.parentindices(ch[(length(ch) + 1) ÷ 2]))]
         end
         ig = levelgrid(DGG.IGeo7System(), 3)
         band = PartialGrid(DGG.IGeo7System(), 3, [cell_id(ig, i) for i in 1:ncells(ig) if 0.2 < cell_centroid(ig, cell_id(ig, i))[3] < 0.6])
         for g in (levelgrid(DGG.HEALPixSystem(), 3), ig, levelgrid(DGG.H3System(), 2), band),
-            cs in cellsets(g), hint in (GrI.Balanced(), GrI.ForSweeps())
-            cells = collect(Int, cs isa GrI.Subset ? GrI.parentindices(cs) : cs)
-            @test laws(GrI.subtree(g, cs; leaf_capacity = hint), cells, g, identity)
-            cs isa GrI.Subset && continue
+            cs in cellsets(g), hint in (GridInterface.Balanced(), GridInterface.ForSweeps())
+            cells = collect(Int, cs isa GridInterface.Subset ? GridInterface.parentindices(cs) : cs)
+            @test laws(GridInterface.subtree(g, cs; leaf_capacity = hint), cells, g, identity)
+            cs isa GridInterface.Subset && continue
             # (e) a subset's own tree emits its own indices, naming the parent's cells
-            s = GrI.subset(g, cells)
-            @test laws(GrI.treeify(s; leaf_capacity = hint), collect(1:length(cells)), g, k -> cells[k])
+            s = GridInterface.subset(g, cells)
+            @test laws(GridInterface.treeify(s; leaf_capacity = hint), collect(1:length(cells)), g, k -> cells[k])
         end
     end
 end

@@ -226,6 +226,8 @@ function plan_regrid(data; to, from = nothing,
     locator::CandidateLocator = TreeLocator())
     src_space = from === nothing ? _sourcespace(data) : _asgrid(from, "from")
     dst_space = _asgrid(to, "to", src_space)
+    src_space, dst_space = _onemanifold(from === nothing ? data : from, src_space,
+        to, dst_space)
     GOCore.best_manifold(dst_space) == GOCore.best_manifold(src_space) || throw(ArgumentError(
         "the two sides of a regrid must live on one manifold, but the source " *
         "is on $(GOCore.best_manifold(src_space)) and the destination on " *
@@ -342,6 +344,22 @@ function _asgrid(space, name)
 end
 
 _asgrid(space, name, src_space) = _asgrid(space, name)
+
+# A raster spelled as data or as bare dimensions carries no unit of length of
+# its own, so it lies on the manifold of the grid it is regridded against. A
+# `RasterGrid` written out by hand keeps the manifold it was given, and two
+# bare rasters both take the default.
+_bareraster(x) = x isa DD.AbstractDimArray || x isa Tuple{Vararg{DD.Dimension}}
+
+function _onemanifold(srcspec, src_space, dstspec, dst_space)
+    _bareraster(srcspec) == _bareraster(dstspec) && return src_space, dst_space
+    _bareraster(srcspec) &&
+        return _onmanifold(src_space, GOCore.best_manifold(dst_space)), dst_space
+    return src_space, _onmanifold(dst_space, GOCore.best_manifold(src_space))
+end
+
+_onmanifold(space, m) = space
+_onmanifold(space::RasterGrid, m::GOCore.Spherical) = _withmanifold(space, m)
 
 _checkchunks(::Nothing) = nothing
 _checkchunks(chunks::Tuple{Vararg{Integer}}) =

@@ -41,7 +41,7 @@ import DiscreteGlobalGrids as DGG
 
 sys = DGG.IGeo7System()
 root = first(DGG.CellVector(DGG.levelgrid(sys, 1)))
-region = DGG.subtree(sys, root, 3)
+region = DGG.descendant_grid(sys, root, 3)
 
 edge = collect(DGG.border(region; cells = true))
 inside = collect(DGG.interior(region; cells = true))
@@ -99,11 +99,11 @@ grow
 
 ## Construct a region from an ancestor
 
-[`subtree`](@ref) selects all descendants of one cell at a target level. It is
+[`descendant_grid`](@ref) selects all descendants of one cell at a target level. It is
 useful for regions aligned with the grid hierarchy, as in the example above.
 
 ```@docs
-subtree
+descendant_grid
 ```
 
 ## Index

@@ -43,7 +43,7 @@ Important cross-system traits:
     whose four children tile their parent exactly; false for IGeo7, H3 and A5.
     A `maxcells` [`MultiLevelSet`](@ref) descends through meeting cells
     alone where it holds, and through cells that miss as well where it does not.
-  - **[`location_is_analytic`](@ref)** (on the level grid). True for every
+  - **[`has_analytic_location`](@ref)** (on the level grid). True for every
     system here: each names the cell containing a point from the point's
     coordinates, so a
     [`PartialGrid`](@ref) over any of them locates through its complete level

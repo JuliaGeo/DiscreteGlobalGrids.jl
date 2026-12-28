@@ -57,7 +57,7 @@ dem = Raster(path; lazy = false)
 stage("read the DEM tile")
 
 sys = DGG.IGeo7System()
-region = DGG.query(sys, DGG.MultiOrderCoverage(Rasters.extent(dem)); level = LEVEL)
+region = DGG.MultiLevelSet(sys, Rasters.extent(dem); level = LEVEL)
 cells_in_region = length(DGG.CellVector(region))
 stage("cover the tile ($cells_in_region cells)")
 

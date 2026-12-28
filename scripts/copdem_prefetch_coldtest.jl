@@ -51,7 +51,7 @@ function coldtest_plan()
         for (d, c) in enumerate(COLDTEST_COLUMNS))
     sourceindices = sort!(unique!(Int[s for ss in values(percolumn) for s in ss]))
     ordinals = [tiles[s] for s in sourceindices]
-    stems = [tilestem(sys, DGG.LevelIndex(0, ordinal)) for ordinal in ordinals]
+    stems = [tilestem(sys, DGG.LevelCell(0, ordinal)) for ordinal in ordinals]
     return (; sys, sys7, tiles, dag, percolumn, sourceindices, ordinals, stems)
 end
 
@@ -76,7 +76,7 @@ function print_coldtest_plan(plan, headbytes)
     println("graph: ", plan.dag.edges, " edges, ", length(plan.stems),
         " unique listed tiles")
     for (d, column) in enumerate(COLDTEST_COLUMNS)
-        stems = [tilestem(plan.sys, DGG.LevelIndex(0, plan.tiles[s]))
+        stems = [tilestem(plan.sys, DGG.LevelCell(0, plan.tiles[s]))
             for s in plan.percolumn[column]]
         println("  column $column: $(length(stems)) tiles — ", join(stems, ", "))
     end

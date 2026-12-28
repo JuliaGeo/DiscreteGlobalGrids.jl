@@ -92,7 +92,7 @@ Conservative
 touch. The weights are the same whichever is used; only the discovery differs.
 `TreeLocator()` descends spatial trees and works for every grid.
 `AnalyticLocator()` locates points in closed form and walks cell
-neighbourhoods, and needs a side whose `GridInterface.location_is_analytic` is
+neighbourhoods, and needs a side whose `GridInterface.has_analytic_location` is
 `true`: every DGGS grid whose system locates points directly, and every
 `RasterGrid` with an inverse chart. When both sides do, the coarser side is
 walked and the finer side supplies the seeds.
@@ -194,7 +194,7 @@ Use the test that matches the meaning of your data.
 destination point. A source grid supplies it in one of three ways:
 
   - A one-face `GridInterface.Structured` grid with face axes
-    (`Structured.hasfaceaxes`, `faceaxes`, `facecoords`, `faceperiod`) has a
+    (`Structured.has_faceaxes`, `faceaxes`, `facecoords`, `faceperiod`) has a
     cell chart. Its dual cells are the rectangles between neighbouring sample
     sites, and it needs nothing more. A `RasterGrid` is one.
   - A conforming grid (`GridInterface.conformity(grid) isa Conforming`) has

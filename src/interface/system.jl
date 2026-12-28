@@ -300,7 +300,7 @@ and 492 at `N == 65` — a 56% step for one more slot, with no recovery above it
 (752 at `N == 96`). `STATIC_RING_BYTES` is not; a 16-byte id shows no such step,
 but costs roughly 3.6x as much emitted code per element everywhere, so the byte
 limit bounds the total rather than catching a jump — it stops `S2`'s 16-byte
-`LevelIndex` at 48 elements, its radius-3 disc. For a 4-byte id neither limit is tight: no cliff
+`LevelCell` at 48 elements, its radius-3 disc. For a 4-byte id neither limit is tight: no cliff
 appears through `N == 160`, and the element cap is simply conservative.
 
 `benchmark/maxneighbors.jl` part 4 reproduces the ladder.
@@ -427,27 +427,32 @@ The result is a vector of cell IDs; its storage and mutability depend on the
 system. Some systems materialize the IDs, while CopernicusDEM returns a lazy,
 read-only vector. Use `collect` when an owned mutable vector is required.
 Use [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) when available, or
-`border(subtree(sys, c, l))` when only the border is needed.
+`border(descendant_grid(sys, c, l))` when only the border is needed.
 """
 function descendants end
 
 """
-    subtree(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer; bucket_size = 0) -> PartialGrid
+    descendant_grid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer; bucket_size = 0) -> PartialGrid
 
 `c`'s subtree at level `l`, as a region: the [`PartialGrid`](@ref) holding every
-level-`l` descendant of `c`, rooted at `c`.
+level-`l` descendant of `c`, rooted at `c`. It is the grid of the cells
+[`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) numbers and
+[`descendant_extent`](@ref) bounds.
 
-This is the one spelling of a subtree. It is what gives the subtree family the
-same currency every other region has — `halo(subtree(sys, c, l))`,
-`border(subtree(sys, c, l))`, `adjacency(subtree(sys, c, l); halo = 1)` — rather
-than a parallel set of verbs taking `(sys, c, l)` argument tuples.
+This is the one spelling of a subtree as a grid. It is what gives the subtree
+family the same currency every other region has —
+`halo(descendant_grid(sys, c, l))`, `border(descendant_grid(sys, c, l))`,
+`adjacency(descendant_grid(sys, c, l); halo = 1)` — rather than a parallel set
+of verbs taking `(sys, c, l)` argument tuples. (GridInterface's
+`subtree(grid, cells)` is a different thing: a spatial tree restricted to some
+cells of one grid.)
 
 `l < level(c)` throws an `ArgumentError`. Construction is `O(1)` where
 [`has_sorted_subtrees`](@ref) holds, since the ids are then the level grid's own
 over a known index range; elsewhere it materialises
 [`descendants`](@ref). `bucket_size` is [`PartialGrid`](@ref)'s.
 """
-subtree
+function descendant_grid end
 
 """
     border_engine(sys, c, target::Int, connectivity)
@@ -498,7 +503,7 @@ The traversal derives seam rectangles by decoding neighbours of border cells.
 
 `SquareBandEngine` also requires these invariants:
 
- 1. `first(cellidtypes(sys)) === LevelIndex`. The engine emits `LevelIndex` and
+ 1. `first(cellidtypes(sys)) === LevelCell`. The engine emits `LevelCell` and
     declares it as its `eltype`, unconditionally.
  2. Ids follow `face * faceside^2 + curvecode`, with 0-based face and curve
     code. The emit step constructs ids with this arithmetic.

@@ -15,10 +15,10 @@
 #     extent of a subset. Their trees are this package's own cursors.
 # ===========================================================================
 
-import GridInterface: cellshape, edgekind, tessellation, location_is_analytic,
-    neighbors_are_analytic, cell_geometry_is_expensive,
+import GridInterface: cellshape, edgekind, tessellation, has_analytic_location,
+    has_analytic_neighbors, has_expensive_cell_geometry,
     isglobal, gridrelation, cell_geometry, cell_contains,
-    vertices_are_analytic, vertex_numbering_is_analytic, nvertices, vertex_key,
+    has_analytic_vertices, has_analytic_vertex_numbering, nvertices, vertex_key,
     vertex_index, vertex_cells, vertex_point, VertexKey,
     ConvexCells, SimpleCells, GeneralCells, GeodesicEdges, CurvedEdges,
     Tessellating, Overlapping
@@ -49,7 +49,7 @@ isglobal(::HierarchicalLevelGrid) = true
 isglobal(grid::AuthalicGrid) = isglobal(grid.grid)
 
 """
-    location_is_analytic(grid) -> Bool
+    has_analytic_location(grid) -> Bool
 
 Whether [`cellat`](@ref) on `grid` is answered from the query point's
 coordinates alone, rather than by the generic search over the grid's cells.
@@ -66,12 +66,12 @@ GridInterface's declaration; this package's level grids declare it per system
     searching the whole level and discarding everything outside the subset is
     strictly more work than searching the subset.
 """
-location_is_analytic(grid::PartialGrid) = location_is_analytic(grid.complete)
-location_is_analytic(grid::AuthalicGrid) = location_is_analytic(grid.grid)
-neighbors_are_analytic(grid::AbstractGrid) = system(grid) !== nothing
+has_analytic_location(grid::PartialGrid) = has_analytic_location(grid.complete)
+has_analytic_location(grid::AuthalicGrid) = has_analytic_location(grid.grid)
+has_analytic_neighbors(grid::AbstractGrid) = system(grid) !== nothing
 # Every boundary here is computed (a projection or a library call) except the
 # lon/lat lattice's.
-cell_geometry_is_expensive(grid::AbstractGrid) = !(system(grid) isa CopernicusDEMSystem)
+has_expensive_cell_geometry(grid::AbstractGrid) = !(system(grid) isa CopernicusDEMSystem)
 
 # The per-system shape declarations (`systems/*/system.jl`) name the level
 # grid; the subset grids and the authalic wrapper carry their parent's.
@@ -126,7 +126,7 @@ function _rooted_subtree(lg::HierarchicalLevelGrid, r::AbstractUnitRange{<:Integ
     for l in levels(sys)
         l > lg.level && break
         a = ancestor(sys, c, l)
-        descendant_range(sys, a, lg.level) == r && return subtree(sys, a, lg.level)
+        descendant_range(sys, a, lg.level) == r && return descendant_grid(sys, a, lg.level)
     end
     return nothing
 end
@@ -154,8 +154,8 @@ end
 # geometric table over the warped corners.
 const _AnalyticVertexParent = HierarchicalLevelGrid{<:HEALPixSystem}
 const _AuthalicAnalyticVertices = AuthalicGrid{<:_AnalyticVertexParent}
-vertices_are_analytic(grid::_AuthalicAnalyticVertices) = vertices_are_analytic(grid.grid)
-vertex_numbering_is_analytic(grid::_AuthalicAnalyticVertices) = vertex_numbering_is_analytic(grid.grid)
+has_analytic_vertices(grid::_AuthalicAnalyticVertices) = has_analytic_vertices(grid.grid)
+has_analytic_vertex_numbering(grid::_AuthalicAnalyticVertices) = has_analytic_vertex_numbering(grid.grid)
 nvertices(grid::_AuthalicAnalyticVertices) = nvertices(grid.grid)
 vertex_key(grid::_AuthalicAnalyticVertices, i::Integer, k::Integer) = vertex_key(grid.grid, i, k)
 vertex_key(grid::_AuthalicAnalyticVertices, v::Integer) = vertex_key(grid.grid, v)
@@ -200,18 +200,3 @@ end
 chunks(grid::AbstractGrid, l::Integer) = Hierarchy.hierarchy_chunks(grid, l)
 chunks(s::GridInterface.Subset{<:AbstractGrid}, l::Integer) = Hierarchy.hierarchy_chunks(s, l)
 GridInterface.subset_extent(::AbstractGrid, s::GridInterface.Subset) = Hierarchy.hierarchy_extent(s)
-
-# --- queries ------------------------------------------------------------------
-
-# GridInterface's four predicates are this package's DE-9IM ones, answered as
-# ascending indices.
-_dgg_predicate(p::GridInterface.Intersects) = DE9IM.Intersects(p.region)
-_dgg_predicate(p::GridInterface.Within) = DE9IM.Within(p.region)
-_dgg_predicate(p::GridInterface.Contains) = DE9IM.Contains(p.region)
-_dgg_predicate(p::GridInterface.CentroidIn) = p
-
-function query(grid::AbstractGrid, pred::GridInterface.QueryPredicate)
-    pred isa GridInterface.CentroidIn && Engine._checked_region(pred)
-    ncells(grid) == 0 && return Int[]
-    return Engine._query_indices(grid, _dgg_predicate(pred), Engine._query_target(pred.region))
-end

@@ -15,7 +15,7 @@ using Test
 import DiscreteGlobalGrids as DGG
 using DiscreteGlobalGrids: systems, levels, levelgrid, ncells,
     cell_id, neighbors, level, descendants, rootcells, cellidtypes,
-    subtree, border, interior, EdgeCellIterator, InnerCellIterator,
+    descendant_grid, border, interior, EdgeCellIterator, InnerCellIterator,
     AuthalicSystem, Vertex, Edge, Connectivity
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
@@ -23,9 +23,9 @@ using .DGGTestHelpers: syslabel, hassortedsubtrees, forsystems
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(border(subtree(sys, c, l); cells = true, kw...))
+    collect(border(descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(interior(subtree(sys, c, l); cells = true, kw...))
+    collect(interior(descendant_grid(sys, c, l); cells = true, kw...))
 
 # Brute-force subtree border: descendants with at least one outside neighbour.
 # This implementation does not share traversal code with the iterators.

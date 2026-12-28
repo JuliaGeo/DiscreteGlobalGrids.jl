@@ -24,12 +24,16 @@ import GeometryOps as GO
 const US = GO.UnitSpherical
 
 const S = I.IGeo7System()
+# Closed-form solid angles are asserted on the unit sphere: a system built on
+# `Spherical(; radius = 1.0)` reports `cell_area` in steradians. The default
+# manifold's scaling by `radius²` is pinned in `test/interface/sizing.jl`.
+const S1 = I.IGeo7System(; manifold = DGG.GOCore.Spherical(; radius = 1.0))
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(DGG.border(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.border(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(DGG.interior(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.interior(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 
 # Recorded DGGRID oracle vectors.
 const VECTORS = joinpath(@__DIR__, "vectors")
@@ -37,7 +41,7 @@ const VECTORS = joinpath(@__DIR__, "vectors")
 const Z7Cell = I.Z7Cell
 
 @testset "relative Z7 cells" begin
-    grid = DGG.subtree(S, Z7Cell("023"), 4)
+    grid = DGG.descendant_grid(S, Z7Cell("023"), 4)
     c = DGG.cell_id(grid, 10)
     ns = DGG.neighbors(DGG.levelgrid(S, 4), c)
     ds = ns .- Ref(c)
@@ -875,7 +879,7 @@ const CLEAN = (0, "")
         # share corners, so their great-circle edges coincide and the areas sum
         # to 4pi
         for r in 1:3
-            g = DGG.levelgrid(S, r)
+            g = DGG.levelgrid(S1, r)
             total = sum(DGG.cell_area(g, DGG.cell_id(g, i)) for i in 1:DGG.ncells(g))
             @test total ≈ 4pi rtol = 1e-12
         end
@@ -889,7 +893,7 @@ const CLEAN = (0, "")
                         for i in 1:DGG.ncells(g))
             @test total ≈ 4pi rtol = 1e-12
         end
-        g1 = DGG.levelgrid(S, 1)
+        g1 = DGG.levelgrid(S1, 1)
         hex = DGG.cell_id(g1, 5)
         @test !I.is_pentagon(hex)
         @test I.equal_area_steradians(hex) ≈ 4pi / 70
@@ -987,7 +991,7 @@ const CLEAN = (0, "")
         @test tree isa DGG.HierarchicalGridCursor
 
         cap = US.SphericalCap(GO.UnitSphericalPoint(0.0, 0.0, 1.0), 0.15)
-        hits = DGG.query(g, Intersects(cap))
+        hits = DGG.cell_ids(g, Intersects(cap))
         @test eltype(hits) === Z7Cell
         @test issorted(hits)
         @test !isempty(hits)

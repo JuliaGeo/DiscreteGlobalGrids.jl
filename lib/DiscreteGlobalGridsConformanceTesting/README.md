@@ -5,7 +5,7 @@ Check that a hierarchical grid system follows the `DiscreteGlobalGrids.Hierarchy
 This companion to [DiscreteGlobalGrids.jl](../../README.md) provides the
 executable laws of a system, its level grids and its multi-level sets, for
 anyone writing a system. A level grid is a GridInterface grid, so its laws are
-[GridInterfaceConformance](https://github.com/JuliaGeo/GridInterface.jl/tree/gridinterface/lib/GridInterfaceConformance)'s;
+[GridInterfaceConformance](https://github.com/JuliaGeo/GridInterface.jl/tree/main/lib/GridInterfaceConformance)'s;
 this package runs those and adds the hierarchy's own. Keeping the laws in a
 separate package keeps Julia's `Test` library out of the main package's
 dependencies.

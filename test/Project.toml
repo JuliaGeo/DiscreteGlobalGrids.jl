@@ -38,7 +38,7 @@ ConservativeRegridding = {url = "https://github.com/JuliaGeo/ConservativeRegridd
 GeometryOps = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main"}
 GeometryOpsCore = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main", subdir = "GeometryOpsCore"}
 GlobalRegridding = {path = "../lib/GlobalRegridding"}
-GridInterface = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "gridinterface"}
-GridInterfaceConformance = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "gridinterface", subdir = "lib/GridInterfaceConformance"}
+GridInterface = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "main"}
+GridInterfaceConformance = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "main", subdir = "lib/GridInterfaceConformance"}
 SpatialTreeInterface = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main", subdir = "SpatialTreeInterface"}
 UnitSphericalGeometryCore = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main", subdir = "UnitSphericalGeometryCore"}

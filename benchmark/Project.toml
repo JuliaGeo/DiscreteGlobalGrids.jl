@@ -31,5 +31,5 @@ Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 [sources]
 DiscreteGlobalGrids = {path = ".."}
 GlobalRegridding = {path = "../lib/GlobalRegridding"}
-GridInterface = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "gridinterface"}
+GridInterface = {url = "https://github.com/JuliaGeo/GridInterface.jl.git", rev = "main"}
 GeometryOps = {url = "https://github.com/JuliaGeo/GeometryOps.jl.git", rev = "main"}

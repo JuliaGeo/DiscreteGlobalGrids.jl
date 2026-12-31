@@ -7,10 +7,10 @@ module StencilTests
 
 using Test
 import DiscreteGlobalGrids as DGG
+import GridInterface
 import GeoInterface as GI
 import GeometryOps as GO
 
-const FB = DGG.Fallbacks
 const EN = DGG.Engine
 
 using DiscreteGlobalGrids: CellID, systems, levelgrid, ncells, cell_id, localindex,
@@ -517,14 +517,14 @@ end
         clipped = adjacency(sub; connectivity = conn)
         marked = adjacency(sub; halo = :mark, connectivity = conn)
         buffered = adjacency(sub; halo = 1, connectivity = conn)
-        hpos = haloindices(buffered)
+        halo_global_indices = haloindices(buffered)
         bad = Int[]
         for p in 1:n
             c = cell_id(sub, p)
             canonical = collect(neighbors(complete, c, 1; connectivity = conn))
             slots = [something(localindex(sub, nb), 0) for nb in canonical]
             buf = [q == 0 ?
-                   n + searchsortedfirst(hpos, globalindex(complete, canonical[j])) : q
+                   n + searchsortedfirst(halo_global_indices, globalindex(complete, canonical[j])) : q
                    for (j, q) in enumerate(slots)]
             (collect(marked[p]) == slots &&
              collect(buffered[p]) == buf &&
@@ -673,16 +673,20 @@ function azimuth_wraps(sys, c, members)
     return count(i -> az[mod1(i + 1, length(az))] < az[i] - 1e-9, eachindex(az))
 end
 
+# Adjacency read off the boundary rings alone, by GridInterface's fallback.
+geometric_neighbors(grid, d, connectivity) = (cell_id(grid, j) for j in
+    GridInterface.fallback_neighbors(GridInterface.best_manifold(grid), grid,
+        DGG.localindex(grid, d), connectivity))
+
 function oracle(set, c; connectivity = Vertex(), geometric = false)
     sys = system(set)
     L = set.reference_level
     grid = levelgrid(sys, L)
-    tree = geometric ? DGG.treeify(grid) : nothing
     owner = Dict{first(cellidtypes(sys)),first(cellidtypes(sys))}()
     for m in DGG.cell_ids(set), d in descendants(sys, m, L)
         owner[d] = m
     end
-    adjacent(d) = geometric ? FB.adjacent_cells(grid, d, connectivity, tree) :
+    adjacent(d) = geometric ? geometric_neighbors(grid, d, connectivity) :
                   neighbors(grid, d, 1; connectivity)
     out = Set{first(cellidtypes(sys))}()
     for d in descendants(sys, c, L), nb in adjacent(d)
@@ -777,8 +781,8 @@ const MOC_SWEEP = [
 
     if isquadface(sys)
         # The geometric law, and the reason the exclusions above are stated
-        # rather than silently taken: `adjacent_cells` reads the boundary RINGS
-        # and counts shared vertices, so this is "share a boundary" and "share
+        # rather than silently taken: `geometric_neighbors` reads the boundary
+        # RINGS and counts shared points, so this is "share a boundary" and "share
         # an edge" in the plain sense, on the systems where a member's footprint
         # is its descendants' union.
         @testset "geometric boundary sharing" begin

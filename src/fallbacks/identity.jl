@@ -10,25 +10,17 @@ standalone grid reports the one scheme it demonstrably uses.
 """
 function cellidtypes(grid::AbstractGrid)
     sys = system(grid)
-    sys === nothing || return cellidtypes(sys)
-    ncells(grid) == 0 && return ()
-    return (typeof(cell_id(grid, 1)),)
+    return sys === nothing ? invoke(cellidtypes, Tuple{Any}, grid) : cellidtypes(sys)
 end
 
 """
     cell_id(grid, i, T) -> T
 
 The id of the cell at local index `i` in the requested scheme. Generic:
-`convertid(T, system(grid), cell_id(grid, i))`.
+`convertid(T, grid, cell_id(grid, i))`.
 """
-function cell_id(grid::AbstractGrid, i::Int, ::Type{T}) where {T<:AbstractCellID}
-    sys = system(grid)
-    c = cell_id(grid, i)
-    sys === nothing || return convertid(T, sys, c)
-    c isa T && return c
-    throw(ArgumentError("$(typeof(grid)) has no system, so it can only name cells " *
-                        "as $(typeof(c)); requested $T"))
-end
+cell_id(grid::AbstractGrid, i::Int, ::Type{T}) where {T<:AbstractCellID} =
+    convertid(T, grid, cell_id(grid, i))
 
 """
     convertid(T, sys, c) -> T
@@ -48,21 +40,6 @@ function convertid(::Type{T}, sys::AbstractHierarchicalGridSystem,
     c isa T && return c
     throw(ArgumentError(
         "no conversion from $(typeof(c)) to $T is wired for $(typeof(sys))"))
-end
-
-"""
-    localindex(grid::AbstractGrid, c) -> Union{Int,Nothing}
-
-Return the local index of `c`, or `nothing` if absent. The generic fallback scans
-`1:ncells(grid)` linearly; searchable grids should override it.
-"""
-function localindex(grid::AbstractGrid, c::AbstractCellID)
-    target = _canonical(grid, c)
-    target === nothing && return nothing
-    for i in 1:ncells(grid)
-        cell_id(grid, i) == target && return i
-    end
-    return nothing
 end
 
 # `BoundsError` on a grid names the valid index range instead of the grid's

@@ -155,7 +155,7 @@ function _adjacency_rows(cv::CellVector, conn::Connectivity, shape, thr)
     offsets = Vector{Int}(undef, n + 1)
     @inbounds offsets[1] = 1
     n == 0 && return (offsets, Int[])
-    cap = _capacity(system(cv), conn)
+    cap = _capacity(cv.grid, conn)
     ranges = thr isa GOCore.True ? _chunk_ranges(n) : [1:n]
     parts = Vector{Vector{Int}}(undef, length(ranges))
     if thr isa GOCore.True
@@ -237,14 +237,14 @@ function adjacency(region::Region; halo::Union{Integer,Symbol} = 0,
         connectivity, threaded)
 end
 
-function adjacency(region::Region, hpos::AbstractVector{<:Integer};
+function adjacency(region::Region, halo_indices::AbstractVector{<:Integer};
         connectivity::Connectivity = Vertex(), threaded = true)
-    Helpers.strictly_increasing(hpos) || _adjacency_unsorted()
+    Helpers.strictly_increasing(halo_indices) || _adjacency_unsorted()
     cv = CellVector(region)
-    shape = BufferedRows(hpos, length(cv))
+    shape = BufferedRows(halo_indices, length(cv))
     offsets, indices = _adjacency_rows(cv, connectivity, shape,
         GOCore.booltype(threaded))
-    return AdjacencyTable(offsets, indices, length(cv), collect(Int, hpos),
+    return AdjacencyTable(offsets, indices, length(cv), collect(Int, halo_indices),
         cv.grid, :buffer)
 end
 

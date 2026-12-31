@@ -99,7 +99,7 @@ _raster_layerfill(fill) =
 
 const _RASTER_LEVEL_MESSAGE = "level is only valid with a system destination"
 
-_raster_grid(l::AbstractCellLookup) = PartialGrid(parent(l))
+_raster_grid(l::AbstractCellLookup) = GridInterface.gridify(parent(l))
 function _raster_grid(d::DD.Dimension)
     l = DD.lookup(d)
     l isa AbstractCellLookup || throw(ArgumentError("The spatial dimension must retain a DGGS cell lookup"))
@@ -115,7 +115,7 @@ end
 _raster_dimnum(A::DD.AbstractDimArray) = _raster_dimnum(DD.dims(A))
 _raster_celldim(g::AbstractGrid) = Cells(CellLookup(g))
 
-_raster_ispartial(grid) = ncells(grid) < ncells(levelgrid(system(grid), level(grid)))
+_raster_ispartial(grid) = ncells(grid) < ncells(region(CellVector(grid)).grid)
 
 """
     _raster_target(to; level=nothing) -> (grid, dims, template)

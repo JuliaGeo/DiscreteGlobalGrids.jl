@@ -24,18 +24,18 @@ here.
 module Hierarchy
 
 import GridInterface
-import GridInterface: AbstractGrid, AbstractWrappedGrid, Extents, GOC, RangeCat, STI, SphericalCap,
-    split_weight, subtree_indices, _throw_bounds, best_manifold, fallback_cellat, fallback_subtree, ncells
+import GridInterface: AbstractWrappedGrid, Extents, GOC, RangeCat, STI, SphericalCap,
+    split_weight, subtree_indices, best_manifold, fallback_cellat, fallback_subtree, ncells
 import GridInterface.Indices: AbstractCellID, GridRelation, NoParent, cell_id, cellidtypes, globalindex,
     gridrelation, localindex, parentindices
 import GridInterface.Geometry: Overlapping, Tessellating, cell_area, cell_boundary, cell_centroid, cell_contains,
     cell_corners, cell_extent, cell_geometry, has_expensive_cell_geometry, cellshape, edgekind, tessellation
-import GridInterface.Trees: Balanced, _capacity, _default_treeify, grid_extent, leaf_capacity, index_span,
+import GridInterface.Trees: Balanced, fallback_treeify, grid_extent, leaf_capacity, index_span,
     subtree, treeify
 import GridInterface.Location: cellat, has_analytic_location
 import GridInterface.Vertices: NonConforming, conformity
 import GridInterface.Neighbors: has_analytic_neighbors
-import GridInterface.Subsets: ChunkedGrid, Subset, _union_extent, chunkat, chunks, mockchunks, subset_extent
+import GridInterface.Subsets: ChunkedGrid, Subset, chunkat, chunks, mockchunks, subset_extent
 
 include("hierarchy/identity.jl")
 include("hierarchy/hierarchy.jl")

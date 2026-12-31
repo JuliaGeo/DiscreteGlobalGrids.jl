@@ -5,40 +5,32 @@
 # grids yet and the two output hooks.
 
 import GlobalRegridding as GR
-# The target-resolution hook, extended here for this package's spellings.
-import GlobalRegridding: _asgrid
 import DimensionalData as DD
 
 # Resolving `to` and `from`
 
 """
-    GlobalRegridding._asgrid(target, name)
-    GlobalRegridding._asgrid(target, name, src_grid)
+    GridInterface.gridify(cells::Union{AbstractCellLookup,AbstractCellVector}) -> grid
 
-Return the grid over the cells a regridding target names. A grid stands for
-itself; a [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup), a
-[`CellVector`](@ref) and a [`MultiLevelSet`](@ref) name the
-[`PartialGrid`](@ref) of their cells.
-
-A bare system names no cells until a level is chosen. As a destination it takes
-the level whose cells are closest in size to the source's, which is the only
-spelling that reads `src_grid`; as a source there is nothing to match against
-and it is an error.
+The grid of the cells a
+[`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup) or a
+[`CellVector`](@ref) names: a [`PartialGrid`](@ref), or for a grid with no
+system that grid itself or a `GridInterface.Subset` of it.
 """
-_asgrid(lk::AbstractCellLookup, name::AbstractString) = PartialGrid(lk)
+GridInterface.gridify(cells::Union{AbstractCellLookup,AbstractCellVector}) =
+    GridInterface.gridify(region(cells))
 
-_asgrid(cv::AbstractCellVector, name::AbstractString) = PartialGrid(cv)
+GridInterface.gridify(sys::AbstractHierarchicalGridSystem) = throw(ArgumentError(
+    "`$(typeof(sys).name.name)()` names no cells until a level is chosen; " *
+    "name it with `levelgrid(sys, l)`."))
 
-_asgrid(set::MultiLevelSet, name::AbstractString) = PartialGrid(CellVector(set))
+"""
+    GlobalRegridding.targetgrid(sys::AbstractHierarchicalGridSystem, source_grid)
 
-_asgrid(sys::AbstractHierarchicalGridSystem, name::AbstractString) =
-    throw(ArgumentError(
-        "`$name = $(typeof(sys).name.name)()` names no cells until a level is " *
-        "chosen. As a destination the level is matched to the source's cell " *
-        "areas, but as a source you must name it with `levelgrid(sys, l)`."))
-
-_asgrid(sys::AbstractHierarchicalGridSystem, name::AbstractString, src_grid) =
-    levelgrid(sys, levelfor(sys, src_grid))
+The level grid of `sys` whose cells are closest in size to those of `source_grid`.
+"""
+GR.targetgrid(sys::AbstractHierarchicalGridSystem, source_grid) =
+    levelgrid(sys, levelfor(sys, source_grid))
 
 # A `Cells` axis already names the cells a regrid would otherwise look for a
 # raster lattice in, so a source given no `from` can point at the grid itself.
@@ -57,7 +49,8 @@ same whichever `sampling` the method asks for. Being the grid's only axis, it
 is the whole of the destination's shape, and a regrid needs no reshape to put a
 result on it.
 """
-GR.destinationdims(grid::AbstractGrid, ::DD.Lookups.Sampling) = (Cells(CellLookup(grid)),)
+GR.destinationdims(grid::Union{AbstractGrid,GridInterface.Subset{<:AbstractGrid}},
+    ::DD.Lookups.Sampling) = (Cells(CellLookup(CellVector(grid))),)
 
 # `CR.Regridder(dst, src)` on a grid of this package reads it as the
 # GridInterface grid it is (`ncells`, `cell_geometry`, `cell_area`) and sweeps

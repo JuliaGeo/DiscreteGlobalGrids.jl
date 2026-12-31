@@ -289,7 +289,6 @@ The six cells sharing an edge with `z7`, or five for a pentagon,
 counterclockwise from the development frame's `+1` direction. Pure integer digit
 arithmetic, with no geometric projection or allocation. The frame rotation is
 provided by `_encode_lattice_rot`.
-[`_cell_neighbors`](@ref) sorts this list by identifier.
 
 Throws [`InvalidZ7Error`](@ref) for invalid ids and for resolution-20 ids (valid
 for prefix arithmetic, no geometry — hence no neighbours).

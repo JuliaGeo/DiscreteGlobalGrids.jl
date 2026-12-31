@@ -38,7 +38,8 @@ import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID, AbstractCellVector,
 # The window constructors the conversion below builds a `CellVector` out of.
 # They are `Engine`'s internals rather than package surface: nothing outside the
 # region machinery has a reason to name a window.
-import ..DiscreteGlobalGrids.Engine: _range_windows, _windows, windows
+import ..DiscreteGlobalGrids.Engine: _range_windows, _windows, windows, RangeWindows,
+    IndexWindows
 # `_subset` is `CellLookups`' function, not a new one: the generic `getindex`
 # on `AbstractCellLookup` calls it, so a lookup that defined its own would be
 # indexed straight past its own subsetting rule.
@@ -47,7 +48,7 @@ import ..DiscreteGlobalGrids.CellLookups: AbstractCellLookup, _subset,
 
 import ..Encodings
 using ..Encodings: CellEncoding, DenseEncoding, RangesEncoding, ImplicitEncoding,
-    cellaxis, idrank, idselect, idcount_between, idvalid, idcell, idtype, idlevel,
+    cellaxis, idrank, idselect, idcount_between, isvalidid, idcell, idtype, idlevel,
     rangeindex, checkcount, storedid
 # From `errors.jl`, which the including module reads before this file.
 import ..DGGSFormatError
@@ -196,22 +197,26 @@ intervals, over the whole level, or a cached chunk of a stored id array — and
 
 Build one with [`cellaxis`](@ref), never directly.
 """
-struct ChunkedCellVector{ID,G<:AbstractGrid,S} <: AbstractCellVector{ID}
+struct ChunkedCellVector{ID,G<:AbstractGrid,S,R<:CellVector} <: AbstractCellVector{ID}
     grid::G
     source::S
     length::Int
-    # The compressed twin, built on first demand by `region` and kept. Untyped
-    # because which window form it lands in is a property of the ids, not of
-    # the encoding: the same store is `RangeWindows` where its cells run and
-    # `IndexWindows` where they scatter.
-    region::Base.RefValue{Any}
+    # The compressed twin, built on first demand by `region` and kept.
+    # `R` is `_regiontype` of the source.
+    region::Base.RefValue{Union{Nothing,R}}
 end
 
 function ChunkedCellVector(grid::AbstractGrid, source, n::Integer)
     ID = first(cellidtypes(system(grid)))
-    return ChunkedCellVector{ID,typeof(grid),typeof(source)}(
-        grid, source, Int(n), Base.RefValue{Any}(nothing))
+    R = _regiontype(source, ID, typeof(grid))
+    return ChunkedCellVector{ID,typeof(grid),typeof(source),R}(
+        grid, source, Int(n), Base.RefValue{Union{Nothing,R}}(nothing))
 end
+
+# The type `_regionvector` returns for each source. Computed ids are runs by
+# construction; stored ids are runs or a scattered list, which only a read tells.
+_regiontype(::Any, ::Type{ID}, ::Type{G}) where {ID,G} =
+    CellVector{ID,RangeWindows,G,Nothing}
 
 Base.size(axis::ChunkedCellVector) = (axis.length,)
 Base.IndexStyle(::Type{<:ChunkedCellVector}) = Base.IndexLinear()
@@ -295,7 +300,7 @@ function _axisindex(s::RangesSource, axis::ChunkedCellVector, id::Integer)
     (i == 0 || x > s.stops[i]) && return nothing
     # An interval may span integers that name no cell, so membership of the
     # interval is not membership of the axis.
-    idvalid(axis.grid, x) || return nothing
+    isvalidid(axis.grid, x) || return nothing
     return s.offsets[i] + (idrank(axis.grid, x) - s.rstart[i]) + 1
 end
 
@@ -328,7 +333,7 @@ struct ImplicitSource end
 _rawcell(::ImplicitSource, axis::ChunkedCellVector, k::Int) = idselect(axis.grid, k - 1)
 
 function _axisindex(::ImplicitSource, axis::ChunkedCellVector, id::Integer)
-    idvalid(axis.grid, id) || return nothing
+    isvalidid(axis.grid, id) || return nothing
     r = idrank(axis.grid, convert(idtype(axis.grid), id))
     return r < length(axis) ? r + 1 : nothing
 end
@@ -407,6 +412,9 @@ end
                " to make the reader scan the ids instead, or read it once with " *
                "`validate = :scan`."))
 end
+
+_regiontype(::DenseSource, ::Type{ID}, ::Type{G}) where {ID,G} =
+    Union{CellVector{ID,RangeWindows,G,Nothing},CellVector{ID,IndexWindows,G,Nothing}}
 
 function _rawcell(s::DenseSource, axis::ChunkedCellVector, k::Int)
     c = chunkof(s.manifest, k)
@@ -495,7 +503,7 @@ function Encodings.cellaxis(::DenseEncoding, grid::AbstractGrid,
             previous = x
         end
         for j in _checkslots(length(block), samples)
-            idvalid(grid, block[j]) || throw(DGGSFormatError(
+            isvalidid(grid, block[j]) || throw(DGGSFormatError(
                 check=:id_names_no_cell, declared=level(grid), observed=block[j],
                 detail="the id $(block[j]) at index $(lo + j - 1) of the cell " *
                        "axis names no cell of level $(level(grid))." *
@@ -676,7 +684,7 @@ just saves the arithmetic.
 """
 function DGG.region(axis::ChunkedCellVector)
     cached = axis.region[]
-    cached === nothing || return cached::CellVector
+    cached === nothing || return cached
     cv = CellVector(axis)
     axis.region[] = cv
     return cv
@@ -684,7 +692,7 @@ end
 
 # Index `k` is rank `k - 1` of the level, so the whole axis is one window.
 _regionvector(::ImplicitSource, axis::ChunkedCellVector) =
-    CellVector(_range_windows((1:length(axis),)), axis.grid, nothing, level(axis))
+    CellVector(_range_windows((1:length(axis),)), axis.grid, nothing)
 
 # Each stored interval is a run of consecutive ranks, so it is an index window
 # outright. Runs that ABUT are merged: `RangeWindows` are maximal by invariant,
@@ -702,7 +710,7 @@ function _regionvector(s::RangesSource, axis::ChunkedCellVector)
             push!(runs, lo:hi)
         end
     end
-    return CellVector(_range_windows(runs), axis.grid, nothing, level(axis))
+    return CellVector(_range_windows(runs), axis.grid, nothing)
 end
 
 # The one encoding that has to be read. Ascending `k` is what makes it one pass:
@@ -714,7 +722,7 @@ function _regionvector(::DenseSource, axis::ChunkedCellVector)
     for k in 1:n
         @inbounds indices[k] = idrank(axis.grid, rawcell(axis, k)) + 1
     end
-    return CellVector(_windows(indices), axis.grid, nothing, level(axis))
+    return CellVector(_windows(indices), axis.grid, nothing)
 end
 
 # --- the region surface ----------------------------------------------------
@@ -754,8 +762,8 @@ DGG.halo(axis::ChunkedCellVector; kw...) = halo(region(axis); kw...)
 DGG.border(axis::ChunkedCellVector; kw...) = border(region(axis); kw...)
 DGG.interior(axis::ChunkedCellVector; kw...) = interior(region(axis); kw...)
 DGG.adjacency(axis::ChunkedCellVector; kw...) = adjacency(region(axis); kw...)
-DGG.adjacency(axis::ChunkedCellVector, hpos::AbstractVector{<:Integer}; kw...) =
-    adjacency(region(axis), hpos; kw...)
+DGG.adjacency(axis::ChunkedCellVector, halo_indices::AbstractVector{<:Integer}; kw...) =
+    adjacency(region(axis), halo_indices; kw...)
 
 mapneighbors(f::F, axis::ChunkedCellVector; kw...) where {F} =
     mapneighbors(f, region(axis); kw...)
@@ -866,7 +874,7 @@ attestation, and all that is verified per chunk, as chunks are decoded, is the
 first id, the last id and the length. `dggread(store; validate = :scan)` declines
 the attestation and scans.
 
-A SUBSET is no longer a stored axis — indexing or selecting materialises the
+A SUBSET is not a stored axis — indexing or selecting materialises the
 cells it names. A sorted, unique subset becomes the package's own compressed
 [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup), which every later operation then treats as any other cell
 axis; one that is neither becomes an `Unordered` `Categorical` lookup over the

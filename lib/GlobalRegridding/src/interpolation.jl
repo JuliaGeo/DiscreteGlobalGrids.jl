@@ -15,7 +15,7 @@ function buildweights!(coo::WeightCOO, ::NearestCell,
     for (j, i) in enumerate(dst_inds)
         source = GridInterface.cellat(src_space, GridInterface.cell_centroid(dst_space, Int(i)))
         source === nothing && continue
-        k = localindex(indexer, Int(source))
+        k = blocklocalindex(indexer, Int(source))
         k == 0 && continue
         addweight!(coo, j, k, 1.0)
     end
@@ -92,7 +92,7 @@ _chartgrid(grid) = grid
 _chartgrid(g::GridInterface.AbstractWrappedGrid) = _chartgrid(parent(g))
 
 _chartface(grid) = (g = _chartgrid(grid);
-    isstructured(g) && nfaces(g) == 1 && has_faceaxes(g, 1))
+    islattice(g) && nfaces(g) == 1 && has_faceaxes(g, 1))
 
 # Whether a grid has a cell chart a point method interpolates on.
 _hascellchart(grid) = _chartface(grid)

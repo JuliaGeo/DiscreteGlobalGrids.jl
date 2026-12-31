@@ -29,9 +29,10 @@ function DGG.one_ring(g::HookGrid, c::AbstractCellID, conn::Connectivity)
     return out
 end
 
+# A grid with no `one_ring`, which keeps its tree so that a walk does not rebuild it.
 struct GeometricGrid{G} <: AbstractGrid
     base::G
-    trees::Base.RefValue{Int}
+    trees::Vector{Any}
 end
 DGG.ncells(g::GeometricGrid) = ncells(g.base)
 DGG.GOCore.best_manifold(g::GeometricGrid) = DGG.GOCore.best_manifold(g.base)
@@ -39,8 +40,8 @@ DGG.cell_id(g::GeometricGrid, i::Int) = cell_id(g.base, i)
 DGG.cell_centroid(g::GeometricGrid, c::AbstractCellID) = cell_centroid(g.base, c)
 DGG.cell_boundary(g::GeometricGrid, c::AbstractCellID) = cell_boundary(g.base, c)
 function DGG.treeify(g::GeometricGrid)
-    g.trees[] += 1
-    return invoke(DGG.treeify, Tuple{AbstractGrid}, g)
+    isempty(g.trees) && push!(g.trees, invoke(DGG.treeify, Tuple{AbstractGrid}, g))
+    return only(g.trees)
 end
 
 @testset "one_ring supplies every generic neighborhood" begin
@@ -58,10 +59,6 @@ end
         @test grid.boundaries[] == 0
         @test neighbors(grid, c, 3; connectivity = conn) ==
               reduce(vcat, [ring(grid, c, k; connectivity = conn) for k in 1:3]; init = LevelCell[])
-        @test DGG.shell_ring(grid, c, Val(3), conn) == ring(base, c, 3; connectivity = conn)
-        @test DGG.shell_disc(grid, c, Val(3), conn) == neighbors(base, c, 3; connectivity = conn)
-        @test DGG.Fallbacks.adjacency_shells(grid, c, 3, conn) ==
-              [ring(base, c, k; connectivity = conn) for k in 1:3]
     end
 end
 
@@ -85,13 +82,12 @@ end
     end
 end
 
-@testset "geometric neighborhood walks share one tree" begin
-    grid = GeometricGrid(levelgrid(HEALPixSystem(), 1), Ref(0))
+@testset "geometric neighborhood walks read the grid's own tree" begin
+    grid = GeometricGrid(levelgrid(HEALPixSystem(), 1), [])
     c = cell_id(grid, 1)
-    for verb in (neighbors, ring)
-        grid.trees[] = 0
-        @test !isempty(verb(grid, c, 2))
-        @test grid.trees[] == 1
+    for verb in (neighbors, ring), k in 1:2
+        @test Set(verb(grid, c, k)) == Set(verb(grid.base, c, k))
+        @test length(grid.trees) == 1
     end
 end
 

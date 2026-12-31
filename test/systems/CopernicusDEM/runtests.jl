@@ -2418,9 +2418,9 @@ end
     below = CD.tilecell(TWIN, 49, 0)
     ring_a = DGG.cell_boundary(TWIN, tile)
     ring_b = DGG.cell_boundary(TWIN, below)
-    tol = DGG.Fallbacks._match_tolerance(ring_a)
+    tol = DGG.Engine._match_tolerance(ring_a)
     gap = minimum(sqrt(sum(abs2, p .- q)) for p in ring_a, q in ring_b)
-    @test DGG.Fallbacks._shared_vertices(ring_a, ring_b, tol) == 0
+    @test DGG.Engine._shared_vertices(ring_a, ring_b, tol) == 0
     @test gap > 8 * tol
     west_a, east_a = CD.cell_box(TWIN, tile)[1:2]
     west_b, east_b = CD.cell_box(TWIN, below)[1:2]
@@ -2432,7 +2432,7 @@ end
     @test length(DGG.neighbors(g0, tile)) == 7
     @test issubset(Set(fallback_neighbors(g0, tile)), Set(DGG.neighbors(g0, tile)))
     # Raising the vertex tolerance past the offset makes these rings match.
-    @test DGG.Fallbacks._shared_vertices(ring_a, ring_b, 1e-3) == 2
+    @test DGG.Engine._shared_vertices(ring_a, ring_b, 1e-3) == 2
 
     # Repeat at level 1 and at ±80, where some corners coincide.
     for (lat_s, j, i, walked, closed) in ((50, N - 1, 5, 5, 7), (49, 0, 5, 5, 7),

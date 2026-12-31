@@ -22,6 +22,7 @@ using DiscreteGlobalGrids
     # The generic hierarchy layer on toy systems, before any real one.
     include("hierarchy/runtests.jl")
     include("fallbacks/runtests.jl")
+    include("fallbacks/standalone_grid.jl")
     include("fallbacks/authalic.jl")
     include("systems/IGeo7/runtests.jl")
     include("systems/H3/runtests.jl")

@@ -14,11 +14,12 @@ import Random
 A one-cell graticule box whose parallel edges have `n` segments, producing a
 non-convex spherical ring for clipping tests.
 """
-struct DensifiedCellSpace <: GridInterface.AbstractGrid
+struct DensifiedCellSpace
     lon::Tuple{Float64,Float64}
     lat::Tuple{Float64,Float64}
     n::Int
 end
+GridInterface.isgrid(::DensifiedCellSpace) = true
 
 GridInterface.ncells(::DensifiedCellSpace) = 1
 GOCore.best_manifold(::DensifiedCellSpace) = GOCore.Spherical()
@@ -265,9 +266,9 @@ end
         as_source = conservative_block(tiling, tiling_inds, dense, 1:1)
         @test sum(as_source.weights) ≈ exact rtol = 1e-6
 
-        # GeometryOps currently requires the destination clip ring to be convex.
+        # So does a non-convex destination.
         as_destination = conservative_block(dense, 1:1, tiling, tiling_inds)
-        @test_broken isapprox(sum(as_destination.weights), exact; rtol = 1e-6)
+        @test sum(as_destination.weights) ≈ exact rtol = 1e-6
     end
 
     @testset "the block is the assembled matrix, entry for entry" begin
@@ -638,15 +639,15 @@ end
 
         cache = GR.DestinationCache(dst, inds)
         pairs = [(i1, i2) for i1 in sinds, i2 in inds]
-        CR.work_items(GR.BlockAreaOperator(GR._intersectionoperator(m), cache.map,
+        CR.work_items(GR.BlockAreaOperator(GR._intersectionoperator(m, src, dst), cache.map,
             GR.indexmap(sinds), nothing, cache), pairs)
         @test count(cache.filled) == length(inds)
 
         cachedop = CR.task_local_operator(
-            GR.BlockAreaOperator(GR._intersectionoperator(m), cache.map,
+            GR.BlockAreaOperator(GR._intersectionoperator(m, src, dst), cache.map,
                 GR.indexmap(sinds), GR._cellmemo(src, sinds), cache))
         memoop = CR.task_local_operator(
-            GR.BlockAreaOperator(GR._intersectionoperator(m), GR.indexmap(inds),
+            GR.BlockAreaOperator(GR._intersectionoperator(m, src, dst), GR.indexmap(inds),
                 GR.indexmap(sinds), GR._cellmemo(src, sinds),
                 GR._cellmemo(dst, inds)))
         rows, cols, vals = Int[], Int[], Float64[]
@@ -750,30 +751,6 @@ end
         # The memo-free operator spelling still assembles (covered above by the
         # threaded-vs-serial testset, whose reference uses it).
         @test GR.BlockAreaOperator(1, 2, 3).srcmemo === nothing
-    end
-
-    @testset "the area-only clip matches the default operator, bit for bit" begin
-        m = GOCore.Spherical(; radius = 1.0)
-        default = CR.task_local_operator(CR.DefaultIntersectionOperator(m))
-        areaonly = CR.task_local_operator(GR.IntersectionAreaOperator(m))
-        @test GR._intersectionoperator(m) isa GR.IntersectionAreaOperator
-        @test GR._intersectionoperator(GOCore.Planar()) isa CR.DefaultIntersectionOperator
-
-        coarse = ToyLonLatSpace(4, 2)
-        fine = ToyLonLatSpace(8, 4)
-        dense = DensifiedCellSpace((10.0, 30.0), (20.0, 40.0), 5)
-        cells = vcat([getcell(coarse, i) for i in 1:8],
-            [getcell(fine, i) for i in 1:32], [getcell(dense, 1)])
-        # Overlapping, contained, identical, and disjoint pairs, one value each:
-        # every branch of the area-only kernel against the materializing one.
-        checked = 0
-        for a in cells, b in cells
-            va = default(a, b)
-            vb = areaonly(a, b)
-            @test va === vb
-            checked += 1
-        end
-        @test checked == length(cells)^2
     end
 
     @testset "every conservative block adopts the assembled matrix unchanged" begin
@@ -1015,12 +992,17 @@ end
             analytic = plan_regrid(data; from = src, to = dst, lazy = false,
                 locator = AnalyticLocator())
             @test analytic.locator === AnalyticLocator()
+            @test plain.locator === nothing
+            @test GR._candidatelocator(dst, src) === TreeLocator()
+            @test typeof(analytic) === typeof(plain)
             identical(analytic.block, plain.block)
             @test occursin("AnalyticLocator", sprint(show, analytic))
             @test !occursin("Locator", sprint(show, plain))
             lazyplan = plan_regrid(data; from = src, to = dst, lazy = true,
                 locator = AnalyticLocator())
             @test lazyplan.locator === AnalyticLocator()
+            # The plan stores each grid with its chunk list.
+            @test parent(lazyplan.dst_space) === dst && parent(lazyplan.src_space) === src
             treeplan = plan_regrid(data; from = src, to = dst, lazy = true)
             @test nchunks(dst) > 2 && nchunks(src) > 2
             for key in ((1, 1), (nchunks(dst), 2), (2, nchunks(src)))
@@ -1075,7 +1057,7 @@ end
         @testset "a method that knows no locator keeps its own build" begin
             n = ncells(healpix)
             for (method, value) in ((T5PairOnly(), 2.0), (T5SeamOnly(), 3.0))
-                for locator in (TreeLocator(), AnalyticLocator())
+                for locator in (nothing, TreeLocator(), AnalyticLocator())
                     block = GR.weightblock(method, healpix, 1:4, igeo7, 1:3, locator)
                     @test Matrix(block.weights) == fill(value, 4, 3)
                     @test Matrix(GR.wholeblock(method, healpix, igeo7, locator).weights) ==

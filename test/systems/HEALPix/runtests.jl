@@ -771,6 +771,48 @@ end
     end
 end
 
+# The direct ring must be the walk's, cell for cell and in its order, or decline.
+function direct_ring_mismatches(grid, cells, k, conn)
+    walk(c) = DGG.Fallbacks._walk_ring!(LevelCell[], grid, c, k, conn, nothing)
+    direct = wrong = 0
+    for c in cells
+        out = LevelCell[c]
+        if DGG.shell!(out, grid, c, k, conn)
+            direct += 1
+            wrong += out != [c; walk(c)]       # appended, `c` kept
+        else
+            wrong += out != [c]                # declined, untouched
+        end
+        wrong += ring(grid, c, k; connectivity = conn) != walk(c)
+    end
+    return direct, wrong
+end
+
+@testset "the direct ring is the walk's ring" begin
+    for conn in (Vertex(), Edge())
+        for l in 0:4, k in 2:4
+            grid = levelgrid(SYS, l)
+            direct, wrong = direct_ring_mismatches(grid,
+                [cell_id(grid, i) for i in 1:ncells(grid)], k, conn)
+            @test wrong == 0
+            @test (direct > 0) == (2k <= 2^l)
+        end
+        # Deep: every face's corner pixels, a pixel off each, and random cells.
+        l = 12
+        grid = levelgrid(SYS, l)
+        n = 4^l
+        corners = [LevelCell(l, f * n + p) for f in 0:11
+                   for p in (0, 1, 3, (n - 1) ÷ 3, 2 * (n - 1) ÷ 3, n - 4, n - 1)]
+        rng = Xoshiro(20)
+        for k in (2, 5, 16)
+            cells = [corners; [cell_id(grid, rand(rng, 1:ncells(grid))) for _ in 1:200]]
+            direct, wrong = direct_ring_mismatches(grid, cells, k, conn)
+            @test wrong == 0
+            @test 200 <= direct < length(cells)
+        end
+    end
+end
+
 # =========================================================================
 # 7. Structural: the Morton border walk
 # =========================================================================

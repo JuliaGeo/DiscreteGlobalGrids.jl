@@ -385,27 +385,6 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    neighbors(g::IGeo7LevelGrid, c::Z7Cell, k = 1; connectivity = Vertex()) -> SmallVector{6,Z7Cell}
-
-Cells within `k` adjacency steps of `c`, excluding `c`. Vertex and edge
-connectivity coincide. Rings are concatenated outward and ordered
-counterclockwise; ring 1 starts at the development frame's `+1` direction and
-outer rings use the same azimuth reference. Exact azimuth ties use ascending
-identifier order.
-
-`k == 0` is empty and `k < 0` throws. For `k <= 1` the result is a
-`SmallVector{6,Z7Cell}`; larger discs return `Vector{Z7Cell}`.
-"""
-Base.@constprop :aggressive function DGG.neighbors(g::IGeo7LevelGrid, c::Z7Cell, k::Integer=1;
-    connectivity::Connectivity=Vertex())
-    steps = DGG.checked_steps(k)
-    _level_checked(g, c)
-    steps == 0 && return SmallVector{6,Z7Cell}()
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, steps, connectivity)
-end
-
-"""
     neighborcount(g::IGeo7LevelGrid, c::Z7Cell; connectivity = Vertex()) -> Int
 
 Return 5 for pentagons and 6 for other cells, for either connectivity, without
@@ -423,54 +402,13 @@ end
 The immediate neighbours of `c`, counter-clockwise from the development frame's
 `+1` direction. Five entries at a pentagon, six elsewhere.
 """
-function DGG.one_ring(::IGeo7LevelGrid, c::Z7Cell, ::Connectivity)
+function DGG.one_ring(g::IGeo7LevelGrid, c::Z7Cell, ::Connectivity)
+    _level_checked(g, c)
     out = SmallVector{6,Z7Cell}()
     for z in _cell_neighbors_ccw(c.id)
         out = SmallCollections.push(out, Z7Cell(z))
     end
     return out
-end
-
-"""
-    ring(g::IGeo7LevelGrid, c::Z7Cell, k; connectivity = Vertex())
-
-The cells at adjacency distance **exactly** `k`. `ring(g, c, 0)` is `[c]`, and
-`ring(g, c, 1)` is [`neighbors`](@ref) at `k == 1`.
-
-Shares [`neighbors`](@ref)' walk, so this is that function's trailing block:
-`neighbors(g, c, k)` is `vcat(ring(g, c, 1), ..., ring(g, c, k))`, and the
-order contract is the one stated there.
-"""
-Base.@constprop :aggressive function DGG.ring(g::IGeo7LevelGrid, c::Z7Cell, k::Integer;
-    connectivity::Connectivity=Vertex())
-    steps = DGG.checked_steps(k)
-    _level_checked(g, c)
-    steps == 0 && return Z7Cell[c]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    # Return an empty ring after the traversal exhausts the component.
-    return DGG.shell_ring(g, c, steps, connectivity)
-end
-
-# The `Val` form of the two above: same short-circuits, same walk, but `K` is a
-# type parameter so the declared ring bound folds to a fixed buffer capacity and
-# the shell is built and returned on the stack. See the interface `Val` methods
-# for why this is opt-in rather than generic.
-function DGG.neighbors(g::IGeo7LevelGrid, c::Z7Cell, ::Val{K};
-        connectivity::Connectivity=Vertex()) where {K}
-    _level_checked(g, c)
-    DGG.checked_steps(K)
-    K == 0 && return SmallVector{6,Z7Cell}()
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, Val(K), connectivity)
-end
-
-function DGG.ring(g::IGeo7LevelGrid, c::Z7Cell, ::Val{K};
-        connectivity::Connectivity=Vertex()) where {K}
-    _level_checked(g, c)
-    DGG.checked_steps(K)
-    K == 0 && return Z7Cell[c]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, Val(K), connectivity)
 end
 
 # A cell handed to a grid operation must belong to that grid's level; otherwise

@@ -254,18 +254,24 @@ end
 
 # One (bounding cap, target) pair per connected piece of the target — a
 # MultiPolygon's parts; any other target is one piece, itself. Parts prepare
-# on first use: most walks never test containment.
+# on first use: most walks never test containment. `prepared` has no single
+# concrete type: a `GeometryTarget`'s parameters depend on its geometry and on
+# whether it has enough arcs for a tree.
 mutable struct _PieceSlot{G}
     const geom::G
-    prepared::Any
-    points::Any
+    prepared::Union{Nothing,GeometryTarget}
+    points::Union{Nothing,Vector{USPoint}}
+end
+
+function _part_piece(g)
+    points = USPoint[query_point(p) for p in GI.getpoint(g)]
+    return (points_cap(points), _PieceSlot(g, nothing, points))
 end
 
 function _target_pieces(target_value, target)
     if GI.isgeometry(target_value) &&
        GI.trait(target_value) isa GI.MultiPolygonTrait
-        return [(points_cap([query_point(p) for p in GI.getpoint(g)]),
-                 _PieceSlot(g, nothing, nothing)) for g in GI.getpolygon(target_value)]
+        return [_part_piece(g) for g in GI.getpolygon(target_value)]
     end
     target isa GeometryTarget || return [(target.cap, target)]
     return [(target.cap, _PieceSlot(target_value, target, nothing))]
@@ -294,11 +300,13 @@ end
 _piece_in_cell(piece::GeometryTarget, grid, c, cellcap) =
     _matches(DE9IM.Contains(nothing), piece, grid, c)
 function _piece_in_cell(slot::_PieceSlot, grid, c, cellcap)
-    if slot.points === nothing
+    points = slot.points
+    if points === nothing
         g = GI.isgeometry(slot.geom) ? slot.geom : _extent_target(slot.geom)
-        slot.points = [query_point(p) for p in GI.getpoint(g)]
+        points = USPoint[query_point(p) for p in GI.getpoint(g)]
+        slot.points = points
     end
-    for p in slot.points
+    for p in points
         cap_contains(cellcap, p) || return false
     end
     slot.prepared === nothing && (slot.prepared = _query_target(slot.geom))

@@ -48,7 +48,7 @@ Two regrid behaviours, both available:
   reference level holding every member's descendants; bit-identical to today's
   expansion path. [`aggregation_pairs`](@ref) maps its columns back to members.
 """
-struct MultiLevelSet{S,ID} <: AbstractGrid
+struct MultiLevelSet{S,ID}
     system::S
     cells::Vector{ID}
     keys::Vector{Int}         # sorted layout; empty otherwise
@@ -57,6 +57,7 @@ struct MultiLevelSet{S,ID} <: AbstractGrid
     sorted::Bool
     contained::BitVector      # parallel to `cells`
 end
+GridInterface.isgrid(::MultiLevelSet) = true
 
 function MultiLevelSet(sys, cells::AbstractVector; check::Bool=true,
         reference_level::Union{Nothing,Integer}=nothing,
@@ -80,7 +81,7 @@ function MultiLevelSet(sys, cells::AbstractVector; check::Bool=true,
         perm = sortperm(keys)
         cs = Vector{ID}(cells[perm]); ks = keys[perm]
         s = MultiLevelSet{typeof(sys),ID}(sys, cs, ks, Int[], ref, true, BitVector(flags[perm]))
-        check && (check_antichain(s) || throw(ArgumentError("a member is an ancestor of another (or duplicated)")))
+        check && (isantichain(s) || throw(ArgumentError("a member is an ancestor of another (or duplicated)")))
         return s
     end
     l0 = first(levels(sys))
@@ -93,7 +94,7 @@ function MultiLevelSet(sys, cells::AbstractVector; check::Bool=true,
     offsets[1] = 1
     offsets = cumsum(offsets)
     s = MultiLevelSet{typeof(sys),ID}(sys, cs, Int[], offsets, ref, false, BitVector(flags[perm]))
-    check && (check_antichain(s) || throw(ArgumentError("a member is an ancestor of another (or duplicated)")))
+    check && (isantichain(s) || throw(ArgumentError("a member is an ancestor of another (or duplicated)")))
     return s
 end
 
@@ -170,12 +171,12 @@ function coarsest_contained(s::MultiLevelSet)
 end
 
 """
-    check_antichain(s::MultiLevelSet) -> Bool
+    isantichain(s::MultiLevelSet) -> Bool
 
 No member is an ancestor of another. O(n) from the keys on sorted systems,
 O(n · depth) with `ancestor` otherwise.
 """
-function check_antichain(s::MultiLevelSet)
+function isantichain(s::MultiLevelSet)
     if s.sorted
         for i in 2:length(s.cells)
             prev = descendant_range(s.system, s.cells[i-1], s.reference_level)
@@ -195,7 +196,7 @@ system(s::MultiLevelSet) = s.system
 gridrelation(::MultiLevelSet) = ParentSystem()
 ncells(s::MultiLevelSet) = length(s.cells)
 Base.@propagate_inbounds function cell_id(s::MultiLevelSet, i::Integer)
-    @boundscheck (1 <= i <= length(s.cells)) || _throw_bounds(s, i)
+    @boundscheck (1 <= i <= length(s.cells)) || throw(BoundsError(s, i))
     return @inbounds s.cells[i]
 end
 cellidtypes(s::MultiLevelSet{S,ID}) where {S,ID} = (ID,)
@@ -320,11 +321,12 @@ function _mls_cursor(m::MultiLevelSet, pos, emit::Bool; root=nothing, bucket=1)
 end
 
 treeify(s::Subset{<:MultiLevelSet}, n::Integer) =
-    s.parent.sorted ? _mls_cursor(s.parent, s.cells, false; root=s.root, bucket=n) : _default_treeify(s, Int(n))
+    s.parent.sorted ? _mls_cursor(s.parent, s.cells, false; root=s.root, bucket=n) :
+    fallback_treeify(best_manifold(s), s, Int(n))
 subtree(m::MultiLevelSet, cells::AbstractVector{<:Integer}; leaf_capacity=Balanced()) =
-    _mls_cursor(m, cells, true; bucket=_capacity(m, leaf_capacity))
+    _mls_cursor(m, cells, true; bucket=GridInterface.Trees.leaf_capacity(m, leaf_capacity))
 subtree(m::MultiLevelSet, s::Subset; leaf_capacity=Balanced()) = parent(s) === m ?
-    _mls_cursor(m, s.cells, true; root=s.root, bucket=_capacity(m, leaf_capacity)) :
+    _mls_cursor(m, s.cells, true; root=s.root, bucket=GridInterface.Trees.leaf_capacity(m, leaf_capacity)) :
     subtree(m, parentindices(s); leaf_capacity)
 
 """

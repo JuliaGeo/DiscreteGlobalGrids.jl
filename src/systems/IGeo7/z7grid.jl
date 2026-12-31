@@ -336,10 +336,9 @@ function _decode_candidate(base::Int, u::ComplexF64, res::Int,
         z = zbase
         m = 0
         dm = 0
-        # engine.jl's decode_step chain with the chirality branch and digit
-        # tables inlined (identical arithmetic: res_cbar/res_c residue,
-        # sigma subtraction, exact div_cbar/div_c — cbar at odd levels,
-        # c at even), streaming digits directly into the Z7 word
+        # Exact fine-to-coarse decode: read each digit from the residue modulo
+        # chi_k, subtract its sigma and divide by chi_k (cbar at odd levels, c
+        # at even), streaming digits directly into the Z7 word.
         for k in res:-1:1
             if isodd(k)
                 d = @inbounds RES_TO_DIGIT_CBAR[mod(ca + 2cb, 7)+1]
@@ -431,8 +430,8 @@ end
 
 [`lonlat_to_z7`](@ref)'s decode body on a *grid-frame* unit vector: the
 containing face, its corner bases nearest-first, the three result-neutral
-search passes. Factored out so grid-frame producers — the neighbor step in
-[`_cell_neighbors`](@ref) hands over `dev_to_xyz` output directly — skip the
+search passes. Callers that already hold a grid-frame point, such as
+[`_cell_neighbors_ccw_geometric`](@ref) with its `dev_to_xyz` output, skip the
 degrees round trip and the orientation rotation.
 """
 function _xyz_to_z7(p::NTuple{3,Float64}, r::Int)
@@ -467,20 +466,6 @@ lonlat_to_cell(lon::Real, lat::Real, res::Integer; kwargs...) =
 
 # Edge neighbors are the six Eisenstein-unit steps from the physical lattice
 # point. Cone wrapping uses the center branch; pentagon duplicates are removed.
-
-"""
-    _cell_neighbors(z7) -> SmallList{6,UInt64}
-
-Canonical ids of the cells sharing an edge with `z7`, ascending: 6 for a
-hexagon and 5 for a pentagon. `gbt.jl`'s digit step answers this; the sort is
-over [`_cell_neighbors_ccw`](@ref)'s rotational order.
-
-Throws [`InvalidZ7Error`](@ref) for invalid ids and for resolution-20 ids
-(valid for prefix arithmetic, no geometry — hence no neighbors).
-"""
-function _cell_neighbors(z7::UInt64)
-    return Helpers.small_sort(_cell_neighbors_ccw(z7))
-end
 
 """
     _cell_neighbors_ccw_geometric(z7) -> SmallList{6,UInt64}
@@ -661,16 +646,6 @@ function index_to_cell(index::Integer, res::Integer)
     end
     return z
 end
-
-"""
-    lonlat_to_index(lon, lat, res; orientation=ORIENT_IDENTITY) -> Int
-
-Dense full-world index of the res-`res` cell containing `(lon, lat)`
-(degrees) — [`lonlat_to_z7`](@ref) composed with [`cell_to_index`](@ref),
-allocation-free **[contract]**.
-"""
-lonlat_to_index(lon::Real, lat::Real, res::Integer; kwargs...) =
-    cell_to_index(lonlat_to_z7(lon, lat, res; kwargs...))
 
 # --- hierarchy wrappers (geometry-side names) ------------------------------
 

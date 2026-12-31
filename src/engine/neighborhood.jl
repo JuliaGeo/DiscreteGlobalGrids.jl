@@ -208,19 +208,19 @@ _checkneighborhood(nb) = throw(ArgumentError(
 # was.
 # ===========================================================================
 
-_capacity(sys, conn::Connectivity) =
-    static_capacity(maxneighbors(sys, conn), first(cellidtypes(sys)))
+_capacity(grid::AbstractGrid, conn::Connectivity) =
+    static_capacity(maxneighbors(grid, conn), first(cellidtypes(grid)))
 
 # Capacity of the selected neighbourhood. `grid` is any `AbstractGrid`;
 # `_disc_bound` recurses on `Val{K}` so the disc bound folds where
 # `maxneighbors(sys, k)`'s loop would not.
 _capacity(grid::AbstractGrid, ::Disc{1}, conn::Connectivity) =
-    _capacity(system(grid), conn)
+    _capacity(grid, conn)
 _capacity(grid::AbstractGrid, ::Disc{K}, conn::Connectivity) where {K} =
     static_capacity(Fallbacks._disc_bound(grid, Val(K), conn),
-        first(cellidtypes(system(grid))))
+        first(cellidtypes(grid)))
 _capacity(grid::AbstractGrid, ::Ring{K}, conn::Connectivity) where {K} =
-    static_capacity(maxring(grid, K, conn), first(cellidtypes(system(grid))))
+    static_capacity(maxring(grid, K, conn), first(cellidtypes(grid)))
 
 _capacity(M, ::Type{T}) where {T} = static_capacity(M, T)
 

@@ -129,7 +129,7 @@ index, which is what makes it an oracle rather than a second opinion.
 `O(ncells(dst) * ncells(src))`; for small spaces only.
 """
 function contributing_pairs(dst, src; radius = 0.0)
-    op = GR._intersectionoperator(GOCore.best_manifold(dst))
+    op = GR._intersectionoperator(GOCore.best_manifold(dst), src, dst)
     nd, ns = Int(GR.ncells(dst)), Int(GR.ncells(src))
     dcells = [GridInterface.cell_geometry(dst, i) for i in 1:nd]
     scells = [GridInterface.cell_geometry(src, j) for j in 1:ns]

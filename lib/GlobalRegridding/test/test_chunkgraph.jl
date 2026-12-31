@@ -84,12 +84,13 @@ GR.chunkindex(s::E2QuerySpace) = s.index
 # the shape `scripts/copdem_production.jl`'s per-column destination has. Each
 # chunk is a `Subset` of this grid rooted at the parent's chunk number, whose
 # extent is that parent chunk's.
-struct E1Subspace{S} <: GridInterface.AbstractGrid
+struct E1Subspace{S}
     parent::S
     chunks::Vector{Int}
     cells::Vector{Int}                  # local index -> parent local index
     spans::Vector{UnitRange{Int}}       # local cells of each local chunk
 end
+GridInterface.isgrid(::E1Subspace) = true
 
 function E1Subspace(parent, chunks)
     cells = Int[]
@@ -866,9 +867,8 @@ GridInterface.grid_extent(c::GridInterface.Subset{<:E1Subspace}) =
         policy = Weighted(0.5)
 
         # The toys implement the generics the plan actually dispatches on. A
-        # method spelled `support_radius` would leave the radius at the 0.0
-        # default, and one spelled `cellindices` would leave `ownedindices` a
-        # `MethodError`; both would go unnoticed everywhere else here.
+        # method that misses `supportradius` leaves the radius at the 0.0
+        # default, which nothing else here would notice.
         @test GR.supportradius(method, src) == 0.1
         @test ownedindices(G4ProbeSpace(src), 1) == ownedindices(src, 1)
 

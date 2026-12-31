@@ -10,17 +10,17 @@ This page records system traits, boundary algorithms, and interoperability limit
 ## Registered global systems
 
 The size column is [`cellsize`](@ref) in km at levels 0, 4 and 8 — the side of a
-square with the median cell's area, which is the only size a system whose cells
+square with the mean cell's area, which is the only size a system whose cells
 differ in shape and area has. Ask [`levelfor`](@ref) for the level a given
 resolution wants rather than reading a level off this table.
 
 | system | cells at level `l` | ≈ size (km) at `l` = 0 / 4 / 8 | cell shape | equal-area |
 |---|---|---|---|---|
 | `IGeo7System` | `10·7^l + 2` | 6520 / 146 / 3.0 | hexagons + 12 pentagons | approximately; pentagons differ; see `IGeo7.equal_area_steradians` |
-| `H3System` | `120·7^l + 2` | 2026 / 42.6 / 0.87 | hexagons + 12 pentagons | no (libh3's gnomonic faces) |
+| `H3System` | `120·7^l + 2` | 2045 / 42.1 / 0.86 | hexagons + 12 pentagons | no (libh3's gnomonic faces) |
 | `HEALPixSystem` | `12·4^l` | 6520 / 408 / 25.5 | curvilinear diamonds | yes, exactly `4π/(12·4^l)` |
-| `A5System` | `12`, `60`, then `60·4^(l-1)` | 6524 / 365 / 22.8 | pentagons (Cairo-style) | on its ellipsoid; unit-sphere `cell_area` varies by about 1% |
-| `S2System` | `6·4^l` | 9220 / 584 / 36.1 | geodesic quadrilaterals | no; ~2.08× within-level spread |
+| `A5System` | `12`, `60`, then `60·4^(l-1)` | 6520 / 364 / 22.8 | pentagons (Cairo-style) | on its ellipsoid; unit-sphere `cell_area` varies by about 1% |
+| `S2System` | `6·4^l` | 9220 / 576 / 36.0 | geodesic quadrilaterals | no; ~2.08× within-level spread |
 | `ISEA4RSystem` | `10·4^l` | 7142 / 446 / 27.9 | rhombi on ten diamonds | yes, exactly `4π/(10·4^l)` |
 
 Important cross-system traits:

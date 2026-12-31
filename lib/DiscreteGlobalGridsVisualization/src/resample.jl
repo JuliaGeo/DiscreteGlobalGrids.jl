@@ -265,7 +265,7 @@ radius. An angle is the same on every manifold, so it is remembered between
 frames by system type alone; a view asks for it every time it changes.
 """
 levelsize(pyr::CellPyramid, level::Integer) =
-    get!(() -> DGG.cellsize(pyr.system, level; samples = 64) /
+    get!(() -> DGG.cellsize(pyr.system, level) /
                DGG.GOCore.best_manifold(pyr.system).radius,
         LEVEL_SIZES, (nameof(typeof(pyr.system)), Int(level)))
 

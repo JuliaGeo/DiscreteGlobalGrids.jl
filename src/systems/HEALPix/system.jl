@@ -255,60 +255,52 @@ function DGG.one_ring(g::HEALPixLevelGrid, c::DGG.LevelCell, connectivity::DGG.C
     return out
 end
 
-"""
-    neighbors(grid, c, k = 1; connectivity = Vertex())
+# ===========================================================================
+# The direct shell
+# ===========================================================================
 
-Return rings `1:k` concatenated outward, excluding `c`. Each ring is ordered
-counter-clockwise as seen from outside the sphere. `Vertex()` uses all eight
-lattice directions, except the missing neighbour at degree-3 vertices;
-`Edge()` uses the edge-sharing `SW, NW, NE, SE` directions. Every ring starts on
-the `SW` spoke; outer rings use azimuth about the cell centre.
-
-`k == 0` returns an empty container. `k == 1` returns a fixed-capacity
-`SmallVector` without allocation.
-"""
-Base.@constprop :aggressive function DGG.neighbors(g::HEALPixLevelGrid, c::DGG.LevelCell, k::Integer = 1;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    steps == 0 && return SmallVector{8,DGG.LevelCell}()
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, steps, connectivity)
-end
+# Whether the ring at distance `k` enters the quadrant past a face corner that
+# is `ax` and `ay` lattice steps away, and the sides
+# `(dx, dy, stepx, stepy, n)` of that ring: a square, or a diamond.
+_enters_quadrant(::DGG.Vertex, ax, ay, k) = max(ax, ay) <= k
+_enters_quadrant(::DGG.Edge, ax, ay, k) = ax + ay <= k
+_ring_legs(::DGG.Vertex, k) = ((-k, -k, 1, 0, 2k), (k, -k, 0, 1, 2k),
+    (k, k, -1, 0, 2k), (-k, k, 0, -1, 2k))
+_ring_legs(::DGG.Edge, k) = ((-k, 0, 1, -1, k), (0, -k, 1, 1, k), (k, 0, -1, 1, k),
+    (0, k, -1, -1, k))
 
 """
-    ring(grid, c, k; connectivity = Vertex())
+    shell!(out, grid::HEALPixLevelGrid, c, k, connectivity) -> Bool
 
-Return cells at lattice distance exactly `k`, counter-clockwise as seen from
-outside the sphere. `k == 0` returns `[c]`; `k == 1` uses the lattice cycle.
-Outer rings are sorted by azimuth about the cell centre from the spoke through
-the `SW` neighbour, with canonical ids breaking ties.
+The perimeter of the `(2k + 1)`-square about `c` on the face lattice, or of the
+diamond inside it under `Edge()`, read through the face transitions.
+
+Answers `false` where the lattice about `c` is not a plane one: the perimeter
+reaches past a degree-3 vertex, or `2k` exceeds a face's side.
 """
-Base.@constprop :aggressive function DGG.ring(g::HEALPixLevelGrid, c::DGG.LevelCell, k::Integer;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    steps == 0 && return DGG.LevelCell[c]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, steps, connectivity)
-end
-
-# The `Val` form of the two above: same short-circuits, same walk, but `K` is a
-# type parameter so the declared ring bound folds to a fixed buffer capacity and
-# the shell is built and returned on the stack. See the interface `Val` methods
-# for why this is opt-in rather than generic.
-function DGG.neighbors(g::HEALPixLevelGrid, c::DGG.LevelCell, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    DGG.checked_steps(K)
-    K == 0 && return SmallVector{8,DGG.LevelCell}()
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, Val(K), connectivity)
-end
-
-function DGG.ring(g::HEALPixLevelGrid, c::DGG.LevelCell, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelCell[c]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, Val(K), connectivity)
+@inline function DGG.shell!(out, g::HEALPixLevelGrid, c::DGG.LevelCell, k::Int,
+        connectivity::DGG.Connectivity)
+    nside = Int64(1) << g.level
+    2k <= nside || return false
+    ix, iy, f = nested_to_xyf(DGG.checked_id(g, c), nside)
+    x, y = Int64(ix), Int64(iy)
+    for sx in (-1, 1), sy in (-1, 1)
+        ax = sx < 0 ? x + 1 : nside - x
+        ay = sy < 0 ? y + 1 : nside - y
+        _enters_quadrant(connectivity, ax, ay, k) &&
+            _offset_pixel(x, y, f, sx * ax, sy * ay, nside) < 0 && return false
+    end
+    done = length(out)
+    for (dx, dy, stepx, stepy, n) in _ring_legs(connectivity, k), t in 0:(n - 1)
+        push!(out, DGG.LevelCell(g.level,
+            _offset_pixel(x, y, f, dx + t * stepx, dy + t * stepy, nside)))
+    end
+    centre = DGG.cell_centroid(g, c)
+    southwest = DGG.LevelCell(g.level, _offset_pixel(x, y, f, -1, 0, nside))
+    # The perimeter bends at a face edge, so azimuth need not rise along it.
+    DGG.Fallbacks._wind!(view(out, (done + 1):length(out)), g, centre,
+        DGG._ring_frame(g, centre, southwest))
+    return true
 end
 
 # ===========================================================================

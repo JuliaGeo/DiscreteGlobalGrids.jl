@@ -462,7 +462,7 @@ end
         @test typeof(DGG.neighbors(grid, c)) === SmallVector{6,H3.H3Cell}
         @test typeof(DGG.neighbors(grid, c, 2)) === Vector{H3.H3Cell}
         @test typeof(DGG.children(S, c)) === SmallVector{7,H3.H3Cell}
-        @test typeof(DGG.ring(grid, c, 1)) === Vector{H3.H3Cell}
+        @test typeof(DGG.ring(grid, c, 1)) === SmallVector{6,H3.H3Cell}
         @test typeof(DGG.descendant_range(S, c, 7)) === UnitRange{Int}
         # The `Val` forms keep the native order and change only the container:
         # `6k` slots for a ring, `3k(k + 1)` for a disc, on the stack.
@@ -522,7 +522,7 @@ end
             end
             # The whole disc is the shells in order, for k = 3.
             @test collect(DGG.neighbors(grid, c, 3)) ==
-                  vcat((DGG.ring(grid, c, j) for j in 1:3)...)
+                  reduce(vcat, (DGG.ring(grid, c, j) for j in 1:3); init = H3.H3Cell[])
         end
         # A pentagon is exactly where the fast walk refuses and the fallback
         # has to carry the answer.

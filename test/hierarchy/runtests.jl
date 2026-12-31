@@ -103,7 +103,7 @@ end
              QuadCell(3, 42), QuadCell(3, 43), QuadCell(2, 11), QuadCell(1, 3)]
     m = MultiLevelSet(sys, cells)
     @test ncells(m) == 10
-    @test H.check_antichain(m)
+    @test H.isantichain(m)
     @test_throws ArgumentError MultiLevelSet(sys, [QuadCell(1, 0), QuadCell(2, 1)])
     @test localindex(m, QuadCell(3, 42)) !== nothing
     @test cell_id(m, localindex(m, QuadCell(2, 11))) == QuadCell(2, 11)
@@ -214,9 +214,9 @@ end
     end
     sys = QuadSystem(5); qg = levelgrid(sys, 4)
     for cs in cellsets(qg), hint in (ForQueries(), Balanced(), ForSweeps())
-        cells = collect(Int, cs isa GridInterface.AbstractGrid ? parentindices(cs) : cs)
+        cells = collect(Int, GridInterface.isgrid(cs) ? parentindices(cs) : cs)
         @test laws(subtree(qg, cs; leaf_capacity=hint), cells, qg, identity)
-        cs isa GridInterface.AbstractGrid && continue
+        GridInterface.isgrid(cs) && continue
         # (e) a subset's own tree emits its local indices, which name the parent's cells
         s = subset(qg, cells)
         @test laws(treeify(s; leaf_capacity=hint), collect(1:length(cells)), qg, k -> cells[k])
@@ -225,7 +225,7 @@ end
     # the same laws over a selection cursor, which no test system's own tree is
     sel = H.SelectionCursor(H.LevelFrontier(qg, sys, 4); bucket=4)
     for cs in cellsets(qg)
-        cells = collect(Int, cs isa GridInterface.AbstractGrid ? parentindices(cs) : cs)
+        cells = collect(Int, GridInterface.isgrid(cs) ? parentindices(cs) : cs)
         @test laws(MaskedCursor{false}(sel, cells), cells, qg, identity)
         @test laws(MaskedCursor{true}(sel, cells), collect(1:length(cells)), qg, k -> cells[k])
     end

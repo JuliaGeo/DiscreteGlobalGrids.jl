@@ -51,7 +51,7 @@ function _grow_once(walkable, cv::CellVector, connectivity::Connectivity)
         push!(ivs, (p, p))
     end
     sort!(ivs)
-    return CellVector(_windows_from_intervals(ivs), cv.grid, nothing, cv.level)
+    return CellVector(_windows_from_intervals(ivs), cv.grid, nothing)
 end
 
 """
@@ -76,12 +76,12 @@ refinement does; [`MultiLevelSet`](@ref) sizes that margin per system.
 """
 function expand(cv::CellVector, l::Integer)
     target = Int(l)
-    target >= cv.level || throw(ArgumentError(
-        "cannot expand to level $target: the vector is already at level $(cv.level)"))
-    target == cv.level && return cv
+    target >= level(cv) || throw(ArgumentError(
+        "cannot expand to level $target: the vector is already at level $(level(cv))"))
+    target == level(cv) && return cv
     sys = system(cv)
     grid = levelgrid(sys, target)
-    return CellVector(_expand_windows(sys, cv, grid, target), grid, nothing, target)
+    return CellVector(_expand_windows(sys, cv, grid, target), grid, nothing)
 end
 
 expand(region::AbstractGrid, l::Integer) = expand(CellVector(region), l)
@@ -132,7 +132,7 @@ function compact(cv::CellVector)
     rootlevel = first(levels(sys))
     kept = ID[]
     current = collect(cv)
-    l = cv.level
+    l = level(cv)
     while l > rootlevel && !isempty(current)
         parents = ID[ancestor(sys, c, l - 1) for c in current]
         # Siblings are adjacent in id order only where subtrees are sorted, so
@@ -159,7 +159,7 @@ function compact(cv::CellVector)
         l -= 1
     end
     append!(kept, current)
-    return _sorted_cell_set(sys, kept, falses(length(kept)), cv.level)
+    return _sorted_cell_set(sys, kept, falses(length(kept)), level(cv))
 end
 
 compact(region::AbstractGrid) = compact(CellVector(region))
@@ -194,25 +194,26 @@ function Base.union(a::CellVector, b::CellVector, rest::CellVector...)
         system(v) == system(a) || throw(ArgumentError(
             "cannot union cell vectors from $(typeof(system(a))) and $(typeof(system(v)))"))
     end
-    all(v -> v.level == a.level, vs) || return _mixed_union(vs)
-    return _union_level(vs, a.level)
+    all(v -> level(v) == level(a), vs) || return _mixed_union(vs)
+    foreach(v -> _same_space(a, v, "union"), vs)
+    return _union_level(vs, level(a))
 end
 
-function _union_level(vs, l::Int)
+function _union_level(vs, l)
     ivs = Tuple{Int,Int}[]
     for v in vs
-        v.level == l || continue
+        level(v) == l || continue
         append!(ivs, intervals(v.windows))
     end
     sort!(ivs)
-    grid = first(v for v in vs if v.level == l).grid
-    return CellVector(_windows_from_intervals(ivs), grid, nothing, l)
+    grid = first(v for v in vs if level(v) == l).grid
+    return CellVector(_windows_from_intervals(ivs), grid, nothing)
 end
 
 function _mixed_union(vs)
     sys = system(first(vs))
     ID = first(cellidtypes(sys))
-    lvls = sort!(unique(Int[v.level for v in vs]))
+    lvls = sort!(unique(Int[level(v) for v in vs]))
     merged = [_union_level(vs, l) for l in lvls]
     cells = ID[]
     for (i, cv) in enumerate(merged), c in cv
@@ -241,12 +242,12 @@ reach for when the operands overlap.
 """
 function Base.vcat(a::CellVector, b::CellVector, rest::CellVector...)
     vs = (a, b, rest...)
-    if all(v -> system(v) == system(a) && v.level == a.level, vs) && _ascends(vs)
+    if all(v -> _same_grid(a, v), vs) && _ascends(vs)
         ivs = Tuple{Int,Int}[]
         for v in vs
             append!(ivs, intervals(v.windows))
         end
-        return CellVector(_windows_from_intervals(ivs), a.grid, nothing, a.level)
+        return CellVector(_windows_from_intervals(ivs), a.grid, nothing)
     end
     return reduce(vcat, map(collect, vs))
 end

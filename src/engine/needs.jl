@@ -43,7 +43,7 @@ struct Cell <: AbstractNeed end
 #   - `GlobalIndex()`: its index in the complete grid at the collection's
 #     level, the `Int`s `globalindex` answers with. The two integer spaces
 #     coincide on a complete grid and differ on every subset.
-#   - `CellID{T}()`, `T` an id type listed in `cellidtypes(system(cv))`: the
+#   - `CellID{T}()`, `T` an id type listed in `cellidtypes(cv.grid)`: the
 #     same cell re-encoded, as `convertid` answers.
 #
 # They are GridInterface's types and cannot subtype `AbstractNeed`, so the
@@ -85,7 +85,7 @@ GlobalIndex
 
 In a `needs` request, each neighbour's id in scheme `T`, as `convertid`
 answers: `needs = (CellID{H3Cell}(),)`. `T` is one of
-`cellidtypes(system(cv))`; any other type is refused before the sweep starts.
+`cellidtypes(cv.grid)`; any other type is refused before the sweep starts.
 [`Cell`](@ref)`()` asks for the canonical scheme without naming it.
 
 This is GridInterface's `CellID`, the selector
@@ -181,7 +181,7 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 @inline _center(::GlobalIndex, cv::CellVector, k::Int, c) =
     globalindex(cv.grid, c)::Int
 @inline _center(::CellID{T}, cv::CellVector, k::Int, c) where {T} =
-    convertid(T, system(cv), c)
+    convertid(T, cv.grid, c)
 # Both names for the visited cell reach the reader: `k` is what it is keyed
 # by, and `c.cell` is the cell a field would otherwise decode again.
 @inline _center(n::Value, ::CellVector, k::Int, c::SubsetIndexedCell) = _read(n.data, k, c.cell)
@@ -195,7 +195,7 @@ _ringstype(needs::Tuple, cv::CellVector, cap) =
 @inline _slot(::GlobalIndex, cv::CellVector, h::SubsetIndexedCell) =
     globalindex(cv.grid, h.cell)::Int
 @inline _slot(::CellID{T}, cv::CellVector, h::SubsetIndexedCell) where {T} =
-    convertid(T, system(cv), h.cell)
+    convertid(T, cv.grid, h.cell)
 @inline _slot(n::Value, ::CellVector, h::SubsetIndexedCell) =
     _read(n.data, h.index, h.cell)
 
@@ -261,8 +261,8 @@ _kind_hint(_) = ""
     "k of the vector is index k of the collection — got a $(typeof(x))"))
 
 @noinline _need_idtype(::Type{T}, cv::CellVector) where {T} = throw(ArgumentError(
-    "the id type of a CellID in needs must be one the collection's system declares: " *
-    "$(system(cv)) accepts $(join(cellidtypes(system(cv)), ", ")), " *
+    "the id type of a CellID in needs must be one the collection's grid declares: " *
+    "$(cv.grid) accepts $(join(cellidtypes(cv.grid), ", ")), " *
     "got $T"))
 
 _checkneed(n::Value, cv::CellVector) =
@@ -282,9 +282,8 @@ _checkover(a::CellField, cv::CellVector) =
 
 # Two collections of the same length are the case the layout check cannot
 # see, so the message names the cells rather than the count.
-_cvbrief(cv::CellVector) = isempty(cv) ? "no cells of $(system(cv)) level $(level(cv))" :
-                           "$(length(cv)) cells of $(system(cv)) level " *
-                           "$(level(cv)), $(cv[1]) to $(cv[end])"
+_cvbrief(cv::CellVector) = isempty(cv) ? "no cells of $(_gridbrief(cv))" :
+    "$(length(cv)) cells of $(_gridbrief(cv)), $(cv[1]) to $(cv[end])"
 
 @noinline _field_collection(from::CellVector, cv::CellVector) =
     throw(ArgumentError(
@@ -294,7 +293,7 @@ _cvbrief(cv::CellVector) = isempty(cv) ? "no cells of $(system(cv)) level $(leve
 # The scheme is checked here, before the sweep starts, rather than left to the
 # first `convertid` call to fail on.
 _checkneed(::CellID{T}, cv::CellVector) where {T} =
-    T in cellidtypes(system(cv)) ? nothing : _need_idtype(T, cv)
+    T in cellidtypes(cv.grid) ? nothing : _need_idtype(T, cv)
 _checkneed(::Need, ::CellVector) = nothing
 _checkneed(n, ::CellVector) = _need_kind(n)
 

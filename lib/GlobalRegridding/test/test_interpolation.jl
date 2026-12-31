@@ -37,7 +37,8 @@ end
 
 # A one-cell grid with neither a cell chart (it is not a Structured grid) nor
 # dual cells (it does not tessellate).
-struct T4NoChartSpace <: GridInterface.AbstractGrid end
+struct T4NoChartSpace end
+GridInterface.isgrid(::T4NoChartSpace) = true
 GridInterface.ncells(::T4NoChartSpace) = 1
 GOCore.best_manifold(::T4NoChartSpace) = GOCore.Spherical()
 GridInterface.conformity(::T4NoChartSpace) = GridInterface.NonConforming()
@@ -205,7 +206,7 @@ function buildweights!(coo::WeightCOO, method::T5PlaceCount, dst_space,
     for (j, i) in enumerate(dst_inds)
         GR.ismapped(GR.weightsat!(row, smp, sites[Int(i)])) || continue
         for k in eachindex(row.indices)
-            c = GR.localindex(indexer, row.indices[k])
+            c = GR.blocklocalindex(indexer, row.indices[k])
             c == 0 && continue
             addweight!(coo, j, c, row.weights[k])
         end
@@ -411,7 +412,7 @@ t5_owners(dst, tile, src) =
                   for (c, b) in enumerate(blocks) for key in keys(b))
 
         # Chunked stencils merge to the unchunked stencil.
-        merged = merge(+, blocks...)
+        merged = mergewith(+, blocks...)
         @test keys(merged) == keys(whole)
         @test all(merged[key] ≈ whole[key] for key in keys(whole))
 

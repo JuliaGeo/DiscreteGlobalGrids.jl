@@ -46,10 +46,11 @@ Base.isless(a::CubeCell, b::CubeCell) = isless((a.level, a.idx), (b.level, b.idx
 struct CubeSystem <: H.AbstractHierarchicalGridSystem
     maxlevel::Int
 end
-struct CubeGrid <: Structured.AbstractStructuredGrid
+struct CubeGrid
     sys::CubeSystem
     level::Int
 end
+Structured.@structured_quadrilateral CubeGrid
 
 const _FACES = (((1, 0, 0), (0, 1, 0), (0, 0, 1)), ((-1, 0, 0), (0, 0, 1), (0, 1, 0)),
                 ((0, 1, 0), (0, 0, 1), (1, 0, 0)), ((0, -1, 0), (1, 0, 0), (0, 0, 1)),
@@ -186,21 +187,12 @@ H.descendant_range(w::WrappedSystem, c, l::Integer) = H.descendant_range(w.sys, 
 GOC.best_manifold(w::WrappedSystem) = GOC.best_manifold(w.sys)
 H.levelgrid(w::WrappedSystem, l::Integer) = SysGrid(H.levelgrid(w.sys, l), w)
 
-struct SysGrid{G,S}
+struct SysGrid{G,S} <: GridInterface.AbstractWrappedGrid
     grid::G
     sys::S
 end
-GridInterface.isgrid(::SysGrid) = true
+Base.parent(g::SysGrid) = g.grid
 H.system(g::SysGrid) = g.sys
-H.level(g::SysGrid) = H.level(g.grid)
-for (f, Ts) in GridInterface.WRAPPED_VERBS
-    args = GridInterface._fwd_args(Ts)
-    @eval GridInterface.$f(g::SysGrid, $(GridInterface._fwd_sig(Ts)...); kw...) =
-        GridInterface.$f(g.grid, $(args...); kw...)
-end
-GridInterface.convertid(::Type{T}, g::SysGrid, c) where {T} = GridInterface.convertid(T, g.grid, c)
-GridInterface.cell_boundary!(buf::AbstractVector, g::SysGrid, i::Integer) =
-    GridInterface.cell_boundary!(buf, g.grid, i)
 
 """
     BrokenCovering(sys)

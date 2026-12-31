@@ -26,14 +26,6 @@ ecpx(a::Real, b::Real) = complex(Float64(a), 0.0) + Float64(b) * OMEGA
 ecpx(z::Tuple{<:Real,<:Real}) = ecpx(z[1], z[2])
 
 """
-    norm_eis(a, b) -> Integer
-
-Multiplicative norm `|a + b*omega|² = a² - ab + b²`. Units have norm 1;
-`norm_eis(3, 1) == norm_eis(2, -1) == 7`.
-"""
-norm_eis(a::Integer, b::Integer) = a * a - a * b + b * b
-
-"""
     UNITS
 
 The six units of `Z[omega]` in axial coordinates, in counterclockwise order
@@ -214,81 +206,7 @@ rule to convert Horner directions into dev-frame angles.
 const ARGP_DEG = ntuple(i -> mod(rad2deg(angle(ecpx(P_R[i]))), 360.0), MAX_DIGITS + 1)
 
 # ---------------------------------------------------------------------------
-# 4. Encode / decode
-# ---------------------------------------------------------------------------
-
-"""
-    horner(digits) -> (a, b)
-
-Horner evaluation of a Z7 digit string (coarse to fine, digits in `0:6`) into
-exact axial coordinates on the resolution-`length(digits)` lattice of the
-base's frame:
-
-    X = sum_k sigma(d_k) * chi_{k+1} * ... * chi_r
-
-Allocation-free for `NTuple` and `Vector` inputs; two integer multiplies and
-an add per level. This is the *lattice* position — the pentagon-collapse
-rotation and cone wrap that turn it into a physical dev-frame position live
-in grid.jl.
-"""
-function horner(digits)
-    a = Int64(0)
-    b = Int64(0)
-    k = 0
-    for d in digits
-        k += 1
-        (a, b) = mulchi(a, b, k)
-        u = sigma(d)
-        a += u[1]
-        b += u[2]
-    end
-    return (a, b)
-end
-
-"""
-    decode_step(a, b, k) -> (digit, a′, b′)
-
-One exact fine-to-coarse decode step at level `k`: read the digit from the
-residue modulo `chi_k`, subtract it, and divide exactly by `chi_k`. Streaming
-these from `k = r` down to `1` recovers the digit string; the final `(a, b)`
-is the residual res-0 lattice point, which is `(0, 0)` exactly when the cell
-belongs to this base's subtree.
-"""
-function decode_step(a::Integer, b::Integer, k::Integer)
-    d = digit_of_res(reschi(a, b, k), k)
-    u = sigma(d)
-    (qa, qb) = divchi(a - u[1], b - u[2], k)
-    return (d, qa, qb)
-end
-
-"""
-    digit_decode!(out, a, b, r) -> (leftover_a, leftover_b)
-
-Decode `r` digits of the lattice point `(a, b)` into `out[1:r]`
-(coarse-to-fine) and return the residual res-0 lattice point. A nonzero
-leftover means `(a, b)` is not in this base's planar subtree.
-"""
-function digit_decode!(out::AbstractVector{<:Integer}, a::Integer, b::Integer, r::Integer)
-    for k in r:-1:1
-        (d, a, b) = decode_step(a, b, k)
-        @inbounds out[k] = d
-    end
-    return (a, b)
-end
-
-"""
-    digit_decode(a, b, r) -> (digits, leftover_a, leftover_b)
-
-Allocating convenience wrapper around [`digit_decode!`](@ref).
-"""
-function digit_decode(a::Integer, b::Integer, r::Integer)
-    out = zeros(Int, r)
-    (la, lb) = digit_decode!(out, a, b, r)
-    return (out, la, lb)
-end
-
-# ---------------------------------------------------------------------------
-# 5. Continuous position -> lattice point
+# 4. Continuous position -> lattice point
 # ---------------------------------------------------------------------------
 
 """

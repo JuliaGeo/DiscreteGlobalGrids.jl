@@ -11,7 +11,7 @@
 What `source` declares about the chunking of its `NO` pass-through dimensions,
 read once at construction.
 
-  - Usable when `declareschunks(source)` holds and `DiskArrays.eachchunk`
+  - Usable when `has_chunks(source)` holds and `DiskArrays.eachchunk`
     answers a `GridChunks` over the `NS` flattened dimensions followed by the
     `NO` pass-through ones; anything else makes every pass-through dimension
     one whole chunk.
@@ -32,7 +32,7 @@ struct SourceChunking{NO,P<:Tuple}
 end
 
 function SourceChunking(source, ::Val{NS}, othersizes::NTuple{NO,Int}) where {NS,NO}
-    if declareschunks(source)
+    if has_chunks(source)
         declared = DiskArrays.eachchunk(source)
         if declared isa DiskArrays.GridChunks && length(declared.chunks) == NS + NO
             passthrough = ntuple(i -> declared.chunks[NS+i], Val(NO))
@@ -320,7 +320,7 @@ Return a chunked disk array that computes destination tiles on demand.
     destination chunk's row, [`sourcesof`](@ref)`(dependencies(plan), d)`, or the
     ascending union of a derived tile's rows. A read performs no geometric
     dependency discovery and issues no [`candidatechunks!`](@ref) query.
-  - Dropping the chunks [`knownempty`](@ref) reports empty comes after that
+  - Dropping the chunks [`isknownempty`](@ref) reports empty comes after that
     selection, never instead of it.
   - A plan built with `dependencies = false` cannot back a lazy array.
   - `missingval` is the sentinel blanked cells take, and it settles the element
@@ -369,7 +369,7 @@ function LazyRegridArray(data, plan::ChunkedPlan;
         source, plan, _blankvalue(T, missingval), srcsize,
         (ndst, othersizes...), graph, tiling,
         chunks, chunking, zeros(Int8, Int(_nchunks(src_space))),
-        !usesreference(plan.missingpolicy), LazyStats(),
+        !has_reference(plan.missingpolicy), LazyStats(),
         TilePrefetch(length(tiling.runs), weightlimit(plan.storage)))
 end
 
@@ -430,7 +430,7 @@ residency(A::LazyRegridArray) = A.stats
 
 # Return chunk spans and whether every chunk is contiguous.
 function _chunkspans(space)
-    ch = _chunks(space)
+    ch = GridInterface.chunks(space)
     nc = Int(_nchunks(space, ch))
     spans = Vector{UnitRange{Int}}(undef, nc)
     contiguous = true
@@ -614,8 +614,7 @@ function _readdestination!(out::AbstractMatrix, A::LazyRegridArray{T,N,NS,NO},
         # takes is compiled; `_fillwave!` specializes on what it is handed.
         destination = Base.inferencebarrier(
             (tile === nothing && length(srcchunks) > 1) ?
-            _holdingchunks(() -> preparedestination(plan.method, plan.dst_space, dinds,
-                plan.budget), plan.held) :
+            preparedestination(plan.method, plan.dst_space, dinds, plan.budget) :
             dinds)
         keep = _canhold(hold, srcranges, groups, sizeof(eltype(hold.scratch)))
         w = tile === nothing ?
@@ -634,14 +633,14 @@ function _readdestination!(out::AbstractMatrix, A::LazyRegridArray{T,N,NS,NO},
                 addreference!(total, entry.block)
                 sr = srcranges[k]
                 ncell = prod(map(length, sr))
-                for (gi, pos) in enumerate(groups)
-                    gr = _grouprange(others, pos)
-                    if knownempty(A.source, (sr..., gr...))
+                for (gi, group) in enumerate(groups)
+                    gr = _grouprange(others, group)
+                    if isknownempty(A.source, (sr..., gr...))
                         A.stats.skipped += 1
                         continue
                     end
-                    buf = _sourcefor!(hold, A, (s, gi), sr, gr, pos, keep)
-                    _applygroup!(num, cover, entry.block, buf, ncell, pos, strides, mv)
+                    buf = _sourcefor!(hold, A, (s, gi), sr, gr, group, keep)
+                    _applygroup!(num, cover, entry.block, buf, ncell, group, strides, mv)
                 end
             end
             # Retain at most one local wave; storage manages its own cache.
@@ -820,7 +819,7 @@ executor's source selection, and the tile's build unit decides it.
   - A manifest naming a chunk no row of the tile holds is a declared
     [`supportradius`](@ref) too small to bound the method's stencils, and is
     refused rather than silently dropped.
-  - `knownempty` filtering comes **after**, on both routes: it may drop a chunk
+  - `isknownempty` filtering comes **after**, on both routes: it may drop a chunk
     the selection holds, and may never add one the selection does not.
 """
 _connectedsource!(out::Vector{Int}, A::LazyRegridArray, t::Int) =
@@ -876,7 +875,7 @@ function _inrow(row, s::Int)
 end
 
 function _reachmessage(A::LazyRegridArray, t::Int, s::Int)
-    method, src_space = A.plan.method, A.plan.src_space
+    method, src_space = A.plan.method, parent(A.plan.src_space)
     return "destination tile $t takes weights from source chunk $s, which the " *
            "plan's dependency relation does not name for it. A method that " *
            "supplies a `sampler` must declare a `supportradius` bounding every " *
@@ -918,10 +917,10 @@ function _allempty(A::LazyRegridArray, s::Int)
     memo = A.emptymemo
     m = memo[s]
     m == 0 || return m == 1
-    sr = chunkranges(A.plan.src_space, s, A.srcsize)
+    sr = chunkranges(parent(A.plan.src_space), s, A.srcsize)
     empty = true
     for g in A.chunking.groups
-        knownempty(A.source, (sr..., g...)) || (empty = false; break)
+        isknownempty(A.source, (sr..., g...)) || (empty = false; break)
     end
     memo[s] = empty ? Int8(1) : Int8(2)
     return empty
@@ -931,7 +930,7 @@ function _sourceranges!(out::Vector{NTuple{NS,UnitRange{Int}}}, A::LazyRegridArr
     srcchunks::Vector{Int}) where {T,N,NS}
     resize!(out, length(srcchunks))
     @inbounds for i in eachindex(srcchunks)
-        out[i] = chunkranges(A.plan.src_space, srcchunks[i], A.srcsize)
+        out[i] = chunkranges(parent(A.plan.src_space), srcchunks[i], A.srcsize)
     end
     return out
 end
@@ -941,8 +940,8 @@ function _canhold(hold::SourceHold, srcranges::Vector, groups::Vector, elbytes::
     total = 0
     for sr in srcranges
         cells = prod(map(length, sr))
-        for pos in groups
-            total += elbytes * cells * prod(map(length, pos); init = 1)
+        for group in groups
+            total += elbytes * cells * prod(map(length, group); init = 1)
             total > hold.limit && return false
         end
     end
@@ -952,10 +951,10 @@ end
 # Load one spatial/non-spatial source chunk combination, using the hold when possible.
 function _sourcefor!(hold::SourceHold, A::LazyRegridArray{T,N,NS,NO}, key::Tuple{Int,Int},
     sr::NTuple{NS,UnitRange{Int}}, gr::NTuple{NO,UnitRange{Int}},
-    pos::NTuple{NO,UnitRange{Int}}, keep::Bool) where {T,N,NS,NO}
+    group::NTuple{NO,UnitRange{Int}}, keep::Bool) where {T,N,NS,NO}
     got = _holdtake!(hold, key)
     got === nothing || return got
-    shape = (map(length, sr)..., map(length, pos)...)
+    shape = (map(length, sr)..., map(length, group)...)
     A.stats.loads += 1
     if keep
         buf = similar(hold.scratch, shape)
@@ -973,12 +972,12 @@ end
 # off the block's own reference weights, which every slice shares.
 function _applygroup!(num::Matrix{Float64}, cover::Matrix{Float64}, block::WeightBlock,
     buf::AbstractArray, ncell::Int,
-    pos::NTuple{NO,UnitRange{Int}}, strides::NTuple{NO,Int}, missingval) where {NO}
+    group::NTuple{NO,UnitRange{Int}}, strides::NTuple{NO,Int}, missingval) where {NO}
     ref = block.reference
     src = reshape(buf, ncell, :)
     dirty = anyinvalid(buf, missingval)
     k = 0
-    for I in CartesianIndices(pos)
+    for I in CartesianIndices(group)
         k += 1
         col = 1
         @inbounds for d in 1:NO
@@ -1034,8 +1033,8 @@ _slicestrides(others::NTuple{NO,UnitRange{Int}}) where {NO} =
     ntuple(d -> prod(ntuple(i -> length(others[i]), d - 1); init = 1), NO)
 
 # Convert group-relative indices to source ranges.
-_grouprange(others::NTuple{NO,UnitRange{Int}}, pos::NTuple{NO,UnitRange{Int}}) where {NO} =
-    ntuple(d -> (first(others[d])+first(pos[d])-1):(first(others[d])+last(pos[d])-1), NO)
+_grouprange(others::NTuple{NO,UnitRange{Int}}, group::NTuple{NO,UnitRange{Int}}) where {NO} =
+    ntuple(d -> (first(others[d])+first(group[d])-1):(first(others[d])+last(group[d])-1), NO)
 
 # Source loading
 
@@ -1060,7 +1059,7 @@ function _readsource!(buf::Array, source, sr::Tuple, others::Tuple)
 end
 
 # Whether the source's values are reached through a DiskArrays read. This is not
-# `declareschunks`: an in-memory array may declare a chunking and is copied from.
+# `has_chunks`: an in-memory array may declare a chunking and is copied from.
 _isdisksource(x) = x isa DiskArrays.AbstractDiskArray || DiskArrays.isdisk(x)
 
 # Shaped view

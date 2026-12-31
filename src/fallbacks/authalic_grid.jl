@@ -101,7 +101,7 @@ rejected. Wrap its system instead:
     PartialGrid(AuthalicSystem(sys), level, ids)
 
 A grid whose system publishes geodetic geometry already — A5, Copernicus DEM;
-see `Fallbacks.publishes_geodetic_geometry` — is rejected too, because
+see `Fallbacks.has_geodetic_geometry` — is rejected too, because
 warping it would convert a second time.
 
 See also [`AuthalicSystem`](@ref).
@@ -122,8 +122,8 @@ AuthalicGrid(grid::AbstractGrid, m::GOCore.Manifold) =
     AuthalicGrid(grid, Helpers.AuthalicTransform(m))
 
 """
-    Fallbacks.publishes_geodetic_geometry(sys) -> Bool
-    Fallbacks.publishes_geodetic_geometry(grid) -> Bool
+    Fallbacks.has_geodetic_geometry(sys) -> Bool
+    Fallbacks.has_geodetic_geometry(grid) -> Bool
 
 Whether `sys` already returns its geometry in geodetic latitude. The default is
 `false`: a DGGS is normally tessellated on the authalic sphere, which is what
@@ -138,12 +138,12 @@ again rather than removing it.
 The grid method reads the answer off [`system`](@ref), so a level grid inherits
 its system's frame.
 """
-publishes_geodetic_geometry(::AbstractHierarchicalGridSystem) = false
+has_geodetic_geometry(::AbstractHierarchicalGridSystem) = false
 
-function publishes_geodetic_geometry(grid::AbstractGrid)
+function has_geodetic_geometry(grid::AbstractGrid)
     sys = system(grid)
     sys === nothing && return false
-    return publishes_geodetic_geometry(sys)
+    return has_geodetic_geometry(sys)
 end
 
 function _check_wrappable(grid::AbstractGrid)
@@ -161,7 +161,7 @@ different ellipsoid."))
 # The system-side counterpart, called by `AuthalicSystem`'s inner constructor.
 # `AuthalicSystem`'s own refusal is defined with that type, below.
 _check_wrappable_system(sys::AbstractHierarchicalGridSystem) =
-    publishes_geodetic_geometry(sys) ? _throw_already_geodetic(sys) : nothing
+    has_geodetic_geometry(sys) ? _throw_already_geodetic(sys) : nothing
 
 @noinline _throw_already_geodetic(sys) = throw(ArgumentError(
     "$sys publishes its geometry in geodetic latitude already, so there is \
@@ -291,7 +291,7 @@ levels, ordering, and descendant ranges are forwarded unchanged.
 
 `ellipsoid` is read exactly as [`AuthalicGrid`](@ref)'s is. Wrapping an
 `AuthalicSystem` throws for the same reason, as does wrapping a system that is
-geodetic already (see `Fallbacks.publishes_geodetic_geometry`).
+geodetic already (see `Fallbacks.has_geodetic_geometry`).
 
 [`descendant_extent`](@ref) is recomputed with the analytic
 [`authalic_stretch`](@ref) bound because the warp is not an isometry.
@@ -321,8 +321,8 @@ to re-wrap it on a different ellipsoid."))
 
 # Both wrappers are the geodetic frame by construction, so the predicate says so
 # even though the refusals above are the ones that fire, with better messages.
-publishes_geodetic_geometry(::AuthalicSystem) = true
-publishes_geodetic_geometry(::AuthalicGrid) = true
+has_geodetic_geometry(::AuthalicSystem) = true
+has_geodetic_geometry(::AuthalicGrid) = true
 
 Base.parent(sys::AuthalicSystem) = sys.system
 

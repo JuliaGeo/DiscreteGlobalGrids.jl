@@ -186,7 +186,7 @@ Base.show(io::IO, it::SubsetHaloIterator) = print(io, "SubsetHaloIterator(",
     HaloIndexIterator(halo, grid)
 
 A halo walk read as global indices on `grid`, lazily — what [`halo`](@ref)
-returns by default, and what [`halo_indices`](@ref) wraps an id walk in.
+returns by default.
 
 Yields `Int`, strictly increasing, one per cell of the underlying walk and in
 the same order. Everything else is the wrapped iterator's:
@@ -203,17 +203,6 @@ end
 _halo_grid(it::SubtreeHaloIterator) = levelgrid(it.system, it.level)
 _halo_grid(it::SubsetHaloIterator) = it.engine.grid
 
-"""
-    halo_indices(it) -> HaloIndexIterator
-
-An id halo walk read as GLOBAL INDICES on the grid it was cut from: strictly
-increasing, lazily, with the walk's own `O(depth)` state. `halo(region)` already
-answers in indices; this is the wrapper it uses, for a walk obtained with
-`cells = true`.
-"""
-halo_indices(it::Union{SubtreeHaloIterator,SubsetHaloIterator}) =
-    HaloIndexIterator(it, _halo_grid(it))
-
 # Engines may override the default `globalindex` conversion when state already
 # contains the index.
 @inline _halo_index(::Any, grid, x, state) = globalindex(grid, x)::Int
@@ -226,7 +215,7 @@ Base.IteratorSize(::Type{<:HaloIndexIterator{I,G}}) where {I,G} =
 Base.length(it::HaloIndexIterator) = length(it.halo)
 
 Base.show(io::IO, it::HaloIndexIterator) =
-    print(io, "halo_indices(", it.halo, ")")
+    print(io, "HaloIndexIterator(", it.halo, ")")
 
 function Base.iterate(it::HaloIndexIterator)
     r = iterate(it.halo)
@@ -360,11 +349,45 @@ end
 
 # --- the geometry test ------------------------------------------------------
 
-# The same rule the generic geometric `neighbors` fallback uses
-# (`src/fallbacks/locate.jl`): shared corners within a tolerance scaled from the
-# candidate's own shortest edge. One shared vertex is contact, two is an edge.
+# Shared corners within a tolerance scaled from the candidate's own shortest
+# edge. One shared vertex is contact, two is an edge.
 @inline _needed_contacts(::Vertex) = 1
 @inline _needed_contacts(::Edge) = 2
+
+# How close two vertices must be to count as the same corner: a thousandth of
+# the cell's own shortest edge. Scaled from the ring rather than from its
+# bounding cap, because `cell_extent` degrades to the full sphere for a cell wider
+# than a hemisphere and a tolerance derived from that would be a radian wide.
+function _match_tolerance(boundary)
+    ring, n = open_ring(boundary)
+    shortest = Inf
+    for i in 1:n
+        a = ring[i]
+        b = ring[i == n ? 1 : i+1]
+        d2 = (a[1] - b[1])^2 + (a[2] - b[2])^2 + (a[3] - b[3])^2
+        d2 > 0 && (shortest = min(shortest, d2))
+    end
+    isfinite(shortest) || return 1e-9        # an all-degenerate ring
+    return max(1e-12, 1e-3 * sqrt(shortest))
+end
+
+function _shared_vertices(a, b, tol::Float64)
+    tol2 = tol * tol
+    shared = 0
+    for p in a
+        for q in b
+            dx = p[1] - q[1]
+            dy = p[2] - q[2]
+            dz = p[3] - q[3]
+            if dx * dx + dy * dy + dz * dz <= tol2
+                shared += 1
+                break
+            end
+        end
+        shared >= 2 && return shared      # nothing above 2 changes any answer
+    end
+    return shared
+end
 
 function _touches_subtree(::ForcedGeometry, e, x)
     xb = cell_boundary(e.grid, x)
@@ -575,8 +598,8 @@ end
 
 # --- the subset arm ---------------------------------------------------------
 
-# Two integer questions and no geometry at all — see `subset_halo_engine` for
-# why the cap is gone and what replaces it.
+# A subset has no bounding cap. Two integer tests on index spans prune the walk,
+# with no geometry:
 #
 #   * a node the subset holds ENTIRELY holds no halo cell, because a halo cell
 #     is by definition one the subset does not hold. One `subset_span` retires

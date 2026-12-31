@@ -445,11 +445,12 @@ end
 # scalar.
 function _readcells(data, dnum::Int, below, r::UnitRange{Int}, above,
         bounds::Vector{UnitRange{Int}})
-    parts = Any[]
+    parts = Array{eltype(data),ndims(data)}[]
     isempty(below) || push!(parts, _readindices(data, dnum, below, bounds))
     push!(parts, _readrange(data, dnum, r))
     isempty(above) || push!(parts, _readindices(data, dnum, above, bounds))
-    return length(parts) == 1 ? only(parts) : cat(parts...; dims=dnum)
+    length(parts) == 1 && return only(parts)
+    return cat(parts...; dims=dnum)::eltype(parts)
 end
 
 # Read one chunk and its halo into an ordinary cube.
@@ -480,14 +481,15 @@ end
 # between.
 function _readindices(data, dnum::Int, idx::AbstractVector{Int},
         bounds::Vector{UnitRange{Int}})
-    parts = Any[]
+    parts = Array{eltype(data),ndims(data)}[]
     for run in _indexruns(idx, bounds)
         block = _readrange(data, dnum, run)
         take = [p - first(run) + 1 for p in idx if first(run) <= p <= last(run)]
         inds = ntuple(i -> i == dnum ? take : Colon(), Val(ndims(block)))
         push!(parts, block[inds...])
     end
-    return length(parts) == 1 ? only(parts) : cat(parts...; dims=dnum)
+    length(parts) == 1 && return only(parts)
+    return cat(parts...; dims=dnum)::eltype(parts)
 end
 
 # Group ascending indices by the storage chunk they fall in, so each chunk a

@@ -175,9 +175,8 @@ directions.
 folds to a type at compile time): `(T,)` for one scheme with no conversions.
 
 The grid form asks the grid's system; a standalone grid
-(`system(grid) === nothing`) defaults to `(typeof(cell_id(grid, 1)),)` — the
-one scheme it demonstrably names cells in (empty grids have no schemes to
-report).
+(`system(grid) === nothing`) defaults to `(typeof(cell_id(grid, 1)),)`, the
+one scheme it demonstrably names cells in.
 """
 cellidtypes
 
@@ -329,13 +328,13 @@ converting wrapper and takes **degrees**.
 `nothing` is a real answer, not an error: grids need not cover the sphere.
 
 **Ties.** A shared-boundary point is assigned deterministically per platform to
-one incident cell. The generic fallback selects the first candidate in canonical
-id order. Floating-point boundary tests do not guarantee cross-platform
+one incident cell. The generic fallback selects the candidate with the lowest
+index. Floating-point boundary tests do not guarantee cross-platform
 bit-identical ties; each system documents its rule. A tie must never select a
 nonincident cell or return `nothing` inside coverage.
 
-The generic implementation descends [`treeify(grid)`](@ref treeify) to a
-candidate set and then tests point-in-cell; level grids with a closed-form
+The generic implementation is GridInterface's: it descends
+[`treeify(grid)`](@ref treeify) to a candidate set and tests point-in-cell. Level grids with a closed-form
 inverse projection override it (and declare
 [`has_analytic_location`](@ref)) and should say what their tie rule is.
 
@@ -385,7 +384,8 @@ arbitrary number of times. Neither is this order.
 **Start.** The direction is guaranteed everywhere; the phase is guaranteed only
 *within* a system. Ring 1 begins at the system's own documented direction — `+s`
 for S2, `SW` for HEALPix, `NW` for CopernicusDEM, the development frame's `+1`
-for IGeo7, the smallest-id neighbour for A5 and for the geometric fallback — and
+for IGeo7, the smallest-id neighbour for A5, the neighbour across the first
+boundary edge for GridInterface's geometric fallback — and
 rings `2:k` of the same call begin on the **same spoke** as ring 1, the azimuth
 of `ring(grid, c, 1)[1]`. So a disc reads as concentric rings all starting in
 one direction, but which cell that is differs by system and is not a portable
@@ -493,9 +493,8 @@ built and returned without reaching the heap:
     ring(grid, c, Val(2))  # SmallVector, capacity found at compile time
 
 Worth reaching for in a focal loop over many cells and not otherwise. The
-`Integer` form is never wrong and never slower than it was; `Val(k)` only
-removes allocations, and only for a system that has opted in — the rest forward
-to the `Integer` form and lose nothing.
+`Integer` form is never wrong; `Val(k)` only removes allocations, and only for a
+system that declares [`maxring`](@ref) at that `k`.
 """
 ring
 
@@ -506,10 +505,12 @@ The `k == 1` primitive: `c`'s immediate neighbours, in the order
 [`winding`](@ref)`(grid, connectivity)` declares. An internal hook, not part of
 the public API.
 
-A system implements this one method and inherits `neighbors`, `ring`, and the
-shell walk behind both from `Fallbacks.adjacency_shells`. The generic method is
-the geometric one — `Fallbacks.adjacent_cells` wound about the cell's centroid —
-and a system with native adjacency overrides it.
+A system implements this one method and inherits `neighbors` and `ring` at every
+`k`. A system that can also compute a k-ring directly implements
+[`shell!`](@ref DiscreteGlobalGrids.Fallbacks.shell!). The
+generic method is GridInterface's geometric neighbour search, which builds the
+grid's tree on each call when the grid has no hierarchy, unless its `treeify`
+returns a stored one. A grid with native adjacency overrides it.
 
 **A system that overrides this owes a matching [`winding`](@ref) declaration.**
 The order is stated once, there, rather than in prose here: it is what the shell
@@ -618,7 +619,7 @@ function region end
 
 """
     adjacency(region; halo = 0, connectivity = Vertex(), threaded = true) -> AdjacencyTable
-    adjacency(region, hpos::AbstractVector{<:Integer}; connectivity = Vertex(), threaded = true)
+    adjacency(region, halo_indices::AbstractVector{<:Integer}; connectivity = Vertex(), threaded = true)
 
 The one-ring of every cell of `region` at once, cached: `adj[p]` is the ring of
 in-region local index `p` as a non-allocating view, in the counter-clockwise order
@@ -698,11 +699,11 @@ GridInterface's intent layer: a `LeafHint` is turned into a leaf size by
 same cursor with that many cells per leaf.
 
 The result implements `GeometryOps.SpatialTreeInterface`. **Node extents are
-`GO.UnitSpherical.SphericalCap`s** at every level of every tree here, which is
-the whole predicate vocabulary tree descent needs.
+`GO.UnitSpherical.SphericalCap`s** at every level of a hierarchical grid's
+tree, which is the whole predicate vocabulary its descent needs.
 
-A hierarchical grid uses its [`descendant_extent`](@ref) hierarchy; other grids use a
-fallback tree over index space.
+A hierarchical grid uses its [`descendant_extent`](@ref) hierarchy; other grids
+get GridInterface's R-tree, whose node extents are boxes.
 
 The one-argument form picks the manifold with `best_manifold(grid)`.
 """
@@ -806,9 +807,3 @@ The default is `nothing`.
 See also [`level`](@ref).
 """
 system
-
-# The two provenance defaults. A grid built by a system overrides both; a
-# standalone grid inherits "no hierarchy" and is complete at the base
-# interface.
-system(::AbstractGrid) = nothing
-level(::AbstractGrid) = nothing

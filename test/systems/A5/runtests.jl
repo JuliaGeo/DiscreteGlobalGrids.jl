@@ -902,7 +902,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
                      # the four required grid primitives
                      :cell_id, :cell_boundary, :cell_centroid,
                      # index, adjacency, hierarchy
-                     :globalindex, :cellat, :neighbors, :ring,
+                     :globalindex, :cellat, :one_ring,
                      :parent, :children, :ancestor, :descendants, :rootcells,
                      # traits and validity
                      :maxneighbors, :cap_inflation, :has_sorted_subtrees, :isvalid)
@@ -911,7 +911,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # And the docstring must be the A5 one, not the interface fallback
         # showing through: check the two whose text carries a claim this
         # module is on the hook for.
-        for (f, phrase) in ((DGG.neighbors, "smallest"), (DGG.maxneighbors, "Vertex"))
+        for (f, phrase) in ((DGG.one_ring, "smallest"), (DGG.maxneighbors, "Vertex"))
             md = Docs.meta(A5)[Docs.Binding(DGG, nameof(f))]
             @test any(occursin(phrase, string(d.text...)) for d in values(md.docs))
         end

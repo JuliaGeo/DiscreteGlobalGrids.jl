@@ -21,7 +21,6 @@ InnerCellIterator
 ## Iterator indices and sizing
 
 ```@docs
-halo_indices
 DiscreteGlobalGrids.Engine.HaloIndexIterator
 DiscreteGlobalGrids.sizehint
 ```

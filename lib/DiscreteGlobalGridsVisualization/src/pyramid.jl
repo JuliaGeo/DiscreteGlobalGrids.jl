@@ -124,20 +124,6 @@ end
 @inline _angle(a, b) = acos(clamp(a[1] * b[1] + a[2] * b[2] + a[3] * b[3], -1.0, 1.0))
 
 """
-    holdsdata(pyramid, cell) -> Bool
-
-Whether the subtree under `cell` can hold any of the pyramid's cells.
-
-`descendant_extent` covers every descendant of `cell` at every depth, so two caps that
-miss each other rule the whole subtree out — which is what keeps the descent's
-cost proportional to what is on screen rather than to the size of the world.
-"""
-function holdsdata(pyr::CellPyramid, cell)
-    cap = DGG.descendant_extent(pyr.system, cell)
-    return _angle(pyr.capcentre, cap.point) <= cap.radius + pyr.capradius
-end
-
-"""
     nearest(pyramid, cell) -> Int
 
 The index in the value vector of the leaf cell under `cell`'s centre, or `0`

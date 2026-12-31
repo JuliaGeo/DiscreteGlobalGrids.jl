@@ -456,7 +456,7 @@ function subzone_cellvector(l::SubzoneLayout, columns::AbstractVector{<:Integer}
             push!(ranges, r)
         end
     end
-    return Engine.CellVector(Engine._range_windows(ranges), l.grid, nothing, l.level)
+    return Engine.CellVector(Engine._range_windows(ranges), l.grid, nothing)
 end
 
 subzone_cellvector(l::SubzoneLayout, columns) =

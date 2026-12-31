@@ -599,7 +599,7 @@ function buildweights!(coo::WeightCOO, method::BarycentricPoint,
     for (j, i) in enumerate(dst_inds)
         ismapped(weightsat!(row, smp, sites[Int(i)])) || continue
         for k in 1:length(row)
-            c = localindex(indexer, row.indices[k])
+            c = blocklocalindex(indexer, row.indices[k])
             c == 0 && continue
             addweight!(coo, j, c, row.weights[k])
         end

@@ -2,7 +2,6 @@
 # and one-level-child operations:
 #
 #   cell_center_cartesian   the centre without the degree round trip
-#   boundary_verts          the boundary into a fixed tuple, no Vector
 #   grid_ring_unsafe        the O(k) hollow-ring walk, for `ring`
 #   grid_disk_distances     the pentagon-safe fallback `ring` needs
 #   grid_disk_1             the k = 1 disk into a stack buffer
@@ -171,27 +170,6 @@ function cell_boundary_cartesian(id; closed_ring::Bool=true)
         points[end] = points[1]
     end
     return points
-end
-
-"""
-    boundary_verts(id) -> (NTuple{10,NTuple{3,Float64}}, Int)
-
-The cell's boundary as unit-sphere `xyz`, in a fixed-size tuple plus the count
-of vertices actually used. Allocation-free, which is what
-[`cell_boundary`](@ref) wants: an H3 boundary has between 5 and 10 vertices
-(the extra ones are the distortion vertices where a cell crosses an
-icosahedron face edge), so a `NTuple{10}` is exactly the `CellBoundary` struct
-libh3 already filled.
-"""
-function boundary_verts(id)
-    b = _boundary(id)
-    n = Int(b.numVerts)
-    verts = ntuple(10) do i
-        v = b.verts[i]
-        cφ = cos(v.lat)
-        (cφ * cos(v.lng), cφ * sin(v.lng), sin(v.lat))
-    end
-    return verts, n
 end
 
 """

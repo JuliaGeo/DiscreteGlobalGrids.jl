@@ -95,13 +95,17 @@ avoid.
 """
 spacestamp(space) = _spacestamp(space, _chunkextents(space))
 
+# A `ChunkedGrid` is stamped as the grid it wraps: its chunking is in the caps.
+_spacename(space) = nameof(typeof(space))
+_spacename(space::GridInterface.ChunkedGrid) = _spacename(parent(space))
+
 function _spacestamp(space, caps::AbstractVector{<:SphericalCap})
     # `nameof`, not the full parametric type: rendering a `RasterGrid`'s type to
     # a string costs [measured] 0.79 ms — more than building the whole relation
     # on a small case — because `show(::Type)` searches every module for an
     # alias. The parameters that could change the relation change a cap or a
     # count anyway.
-    tag = nameof(typeof(space))
+    tag = _spacename(space)
     h = hash(tag, _STAMP_SEED)
     nc = Int64(ncells(space))
     h = hash(nc, h)

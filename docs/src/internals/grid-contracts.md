@@ -43,6 +43,7 @@ rings, spatial bounds and traversal engines.
 
 ```@docs
 DiscreteGlobalGrids.one_ring
+DiscreteGlobalGrids.Fallbacks.shell!
 DiscreteGlobalGrids.cap_inflation
 DiscreteGlobalGrids.authalic_sphere
 DiscreteGlobalGrids.Fallbacks.authalic_stretch

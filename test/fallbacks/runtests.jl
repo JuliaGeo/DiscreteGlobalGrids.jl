@@ -12,7 +12,7 @@
 #     mode. Every traversal answer must match `SortedMock`'s exactly; that
 #     equality verifies both cursor modes.
 #   * `OctantGrid` — eight spherical triangles, no system at all: the
-#     standalone-grid path (index-space tree, geometric neighbours) with
+#     standalone-grid path (GridInterface's tree and neighbours) with
 #     areas that are known in closed form (pi/2 steradians each).
 #
 # The mocks cover a band of the sphere (latitude -45..45), not the whole of it,
@@ -106,8 +106,11 @@ function DGG.cell_id(g::MockGrid, i::Int)
     return LevelCell(g.level, i - 1)
 end
 
-DGG.localindex(g::MockGrid, c::LevelCell) =
-    (level(c) == g.level && 0 <= rawid(c) < mock_ncells(g.level)) ? Int(rawid(c)) + 1 : nothing
+function DGG.localindex(g::MockGrid, c::AbstractCellID)
+    target = FB._canonical(g, c)
+    target === nothing && return nothing
+    return 0 <= rawid(target) < mock_ncells(g.level) ? Int(rawid(target)) + 1 : nothing
+end
 
 DGG.rootcells(::MockSystem) = [LevelCell(0, i) for i in 0:(ROOTS-1)]
 
@@ -759,13 +762,10 @@ end
     @test leaf_indices(unsorted) == collect(1:6)
 end
 
-@testset "index-space fallback tree" begin
+@testset "the tree of a grid with no system" begin
     grid = OctantGrid()
     tree = treeify(grid)
-    @test tree isa EN.IndexTreeNode
     @test STI.isspatialtree(typeof(tree))
-    @test !STI.node_extent_is_expensive(typeof(tree))
-    @test STI.split_weight(tree) == 8
     @test leaf_indices(tree) == collect(1:8)
     @test system(grid) === nothing && level(grid) === nothing
 
@@ -775,20 +775,20 @@ end
         if STI.isleaf(node)
             for (index, _) in STI.child_indices_extents(node)
                 for p in cell_boundary(grid, cell_id(grid, index))
-                    @test US._contains(extent, p)
+                    @test all(k -> extent[k][1] <= p[k] <= extent[k][2], 1:3)
                 end
             end
         end
     end
 
-    # A bigger grid actually branches (8 cells fit in one leaf block).
+    # A bigger grid actually branches.
     big = treeify(levelgrid(SORTED, 2))
     @test STI.nchild(big) > 0
 
-    # `treeify` is idempotent and manifold-agnostic.
-    @test treeify(GO.Spherical(), grid) isa EN.IndexTreeNode
-    @test treeify(tree) === tree
-    @test treeify(GO.Spherical(), tree) === tree
+    # `treeify` is manifold-agnostic, and idempotent on a cursor.
+    @test typeof(treeify(GO.Spherical(), grid)) == typeof(tree)
+    @test treeify(big) === big
+    @test treeify(GO.Spherical(), big) === big
 end
 
 @testset "cellat" begin
@@ -803,7 +803,7 @@ end
     @test cellat(grid, 0.0, 80.0) === nothing
     @test cellat(grid, 0.0, -80.0) === nothing
 
-    # A standalone grid goes through the index tree.
+    # A standalone grid.
     octants = OctantGrid()
     for i in 1:ncells(octants)
         @test cellat(octants, cell_centroid(octants, cell_id(octants, i))) === i
@@ -830,7 +830,7 @@ end
     @test !DGG.has_analytic_location(levelgrid(SORTED, 2))
     @test !DGG.has_analytic_location(levelgrid(UNSORTED, 2))
 
-    searched(g, p) = invoke(cellat, Tuple{AbstractGrid,GO.UnitSphericalPoint}, g, p)
+    searched(g, p) = GridInterface.fallback_cellat(GridInterface.best_manifold(g), g, p)
     grid = levelgrid(SORTED, 2)
     held = [cell_id(grid, i) for i in 1:3:ncells(grid)]
     pg = PartialGrid(SORTED, 2, held)
@@ -1062,19 +1062,15 @@ end
         (40.0, 30.0), (10.0, 30.0), (10.0, 10.0)])])
     @test cell_ids(grid, Intersects(lonlat_box)) == cell_ids(grid, Intersects(targets["box"]))
 
-    # A standalone grid: the index tree, same oracle.
+    # A standalone grid, same oracle.
     octants = OctantGrid()
     small = lonlat_ring([sph(10.0, 10.0), sph(20.0, 10.0), sph(20.0, 20.0), sph(10.0, 20.0)])
     @test cell_ids(octants, Intersects(small)) == brute_force(octants, small)
     @test length(cell_ids(octants, Intersects(small))) == 1
 end
 
-@testset "cellsize: a standalone grid measures an area of interest by probing" begin
-    # The octants share one area, so a regional median equals the global one;
-    # with no hierarchy to sample, the grid's cells are found under probe points.
-    octants = OctantGrid()
-    arctic = Extents.Extent(X = (-180.0, 180.0), Y = (75.0, 90.0))
-    @test cellsize(octants; over = arctic) == cellsize(octants)
+@testset "cellsize: a standalone grid" begin
+    @test cellsize(OctantGrid()) ≈ sqrt(4π / 8)
 end
 
 @testset "query: CentroidIn" begin

@@ -41,8 +41,8 @@ falls into three groups:
 | group | methods | what writing them buys |
 |---|---|---|
 | declarations | `has_congruent_refinement`, [`has_sorted_subtrees`](@ref), [`has_analytic_location`](@ref) (on the level grid), [`maxneighbors`](@ref), `maxring`, `winding`, `cap_inflation`, [`descendant_extent`](@ref) | the engines take a faster route once a system promises the property holds |
-| store I/O | `idrank`, `idselect`, `idvalid`, `idcell`, `register_grid!` | `dggwrite` and `dggread` |
-| fast paths | `cellat`, `localindex`, `neighbors`, `ring`, `cell_area`, `cell_extent`, `cell_geometry`, `ancestor`, `descendants` | speed; the generic implementations already answer every one of them |
+| store I/O | `idrank`, `idselect`, `isvalidid`, `idcell`, `register_grid!` | `dggwrite` and `dggread` |
+| fast paths | `cellat`, `localindex`, `one_ring`, `shell!`, `cell_area`, `cell_extent`, `cell_geometry`, `ancestor`, `descendants` | speed; the generic implementations already answer every one of them |
 
 Trees need no method of their own: `treeify` builds the system's hierarchy
 cursor from `children` and [`descendant_extent`](@ref), and GridInterface's
@@ -441,13 +441,13 @@ The four methods go on the level grid, and each is a one-liner here because
 |---|---|
 | `idrank(g, id)` | the zero-based rank of an integer id, total over the integer type |
 | `idselect(g, r)` | the id at a rank |
-| `idvalid(g, id)` | whether an integer names a cell of this grid |
+| `isvalidid(g, id)` | whether an integer names a cell of this grid |
 | `idcell(g, id)` | the typed id an integer stands for |
 
 ```@example extending
 DGG.idrank(g::LonLatGrid, id::Integer)  = clamp(Int(id) - 1, 0, DGG.ncells(g))
 DGG.idselect(g::LonLatGrid, r::Integer) = Int(r) + 1
-DGG.idvalid(g::LonLatGrid, id::Integer) = 1 <= id <= DGG.ncells(g)
+DGG.isvalidid(g::LonLatGrid, id::Integer) = 1 <= id <= DGG.ncells(g)
 DGG.idcell(g::LonLatGrid, id::Integer)  = DGG.cell_id(g, Int(id))
 
 DGG.register_grid!("lonlat",
@@ -473,8 +473,8 @@ store[:field][DGG.Cells(DGG.Covering(alps))]
 
 Four groups are still generic on this system, roughly in order of payoff:
 
-  - **`neighbors` and `ring`** — lattice arithmetic, replacing a geometric
-    search. [`maxneighbors`](@ref) declares the ceiling that lets the whole
+  - **`one_ring`** — lattice arithmetic, replacing the geometric search under
+    `neighbors` and `ring` at every radius. [`maxneighbors`](@ref) declares the ceiling that lets the whole
     neighbourhood family use stack-allocated containers; the polar row's large
     neighbourhood is the bound this lattice would have to declare, so a small
     interior-cell bound is out of reach.

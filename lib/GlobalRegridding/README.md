@@ -86,12 +86,13 @@ See the [API docstrings](src/api.jl) for all keywords.
 
 A package whose grids need more than the GridInterface verbs extends the
 execution hooks, plain public functions with `Any` defaults whose docstrings
-state their contracts: `chunkranges` and `knownempty` for
+state their contracts: `chunkranges` and `isknownempty` for
 storage reads; `samplerstate`, `weightsat!`, `dualcellat` and `supportradius`
 for point sampling; `chunkindex`, `candidatechunks!`, `overlappairs` and
 `locatecell` for discovery; `destinationdims`, `dimsource`, `rebuildoutput` and
-the missing-value hooks for labelling results; and `_asgrid` for its own `to`
-and `from` spellings.
+the missing-value hooks for labelling results; and `targetgrid` for a `to`
+that needs the source grid. Any other object a `to` or `from` may name, apart from a
+raster, has a `GridInterface.gridify` method.
 
 ## How it works
 

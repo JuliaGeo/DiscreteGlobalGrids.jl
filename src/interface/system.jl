@@ -353,7 +353,7 @@ Systems whose canonical order is a space-filling curve (nested HEALPix, Z7,
 H3's resolution-major order) have this property; it is a fact about the
 ordering, and declaring it falsely produces silently wrong subtree answers.
 """
-has_sorted_subtrees(::AbstractHierarchicalGridSystem) = false
+has_sorted_subtrees
 
 """
     has_congruent_refinement(sys::AbstractHierarchicalGridSystem) -> Bool
@@ -371,7 +371,7 @@ a cell that meets a target has a parent that meets it too, so a descent through
 cells that meet the target reaches every cell that does. Without it a covering
 must also descend through cells that miss.
 """
-has_congruent_refinement(::AbstractHierarchicalGridSystem) = false
+has_congruent_refinement
 
 """
     cap_inflation(sys::AbstractHierarchicalGridSystem) -> Float64

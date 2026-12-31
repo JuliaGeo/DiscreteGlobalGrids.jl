@@ -55,10 +55,9 @@ level
 
 ## Cell size, and choosing a level
 
-`cellsize` measures a typical cell width, in the radius unit of the
-grid's manifold; `levelfor` finds the
-closest level for a requested width or another dataset's resolution. Both take
-an `over` area of interest, within which `levelfor` measures both sides.
+`cellsize` is a ballpark cell width, in the radius unit of the grid's
+manifold; `levelfor` finds the closest level for a requested width or another
+dataset's resolution. Use `cell_area` to measure a cell.
 
 ```@docs
 cellsize

@@ -23,10 +23,11 @@ Base.IndexStyle(::Type{<:SRing}) = IndexLinear()
 Base.@propagate_inbounds Base.getindex(r::SRing, i::Int) = r.pts[i]
 
 # The minimal planar grid (no hierarchy): nx × ny unit squares, column-major.
-struct TinyPlanar <: GridInterface.AbstractGrid
+struct TinyPlanar
     nx::Int
     ny::Int
 end
+GridInterface.isgrid(::TinyPlanar) = true
 GridInterface.ncells(g::TinyPlanar) = g.nx * g.ny
 GOC.best_manifold(::TinyPlanar) = GOC.Planar()
 GridInterface.cellshape(::TinyPlanar) = GridInterface.ConvexCells()
@@ -51,10 +52,11 @@ H.level(c::QuadCell) = Int(c.level)
 struct QuadSystem <: H.AbstractHierarchicalGridSystem
     maxlevel::Int
 end
-struct QuadLevelGrid <: GridInterface.AbstractGrid
+struct QuadLevelGrid
     sys::QuadSystem
     level::Int
 end
+GridInterface.isgrid(::QuadLevelGrid) = true
 
 GOC.best_manifold(::QuadSystem) = GOC.Planar()
 H.levels(s::QuadSystem) = 0:s.maxlevel

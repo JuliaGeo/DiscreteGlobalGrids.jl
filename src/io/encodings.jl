@@ -43,8 +43,8 @@ import ..DGGSFormatError
 
 export CellEncoding, DenseEncoding, RangesEncoding, ImplicitEncoding
 export ENCODING_REGISTRY, encodingname, register_encoding!
-export idrank, idselect, idcount_between, idvalid, idcell, idtype, idlevel
-export idranges, write_eligible, validate_ranges, cellaxis, storedid
+export idrank, idselect, idcount_between, isvalidid, idcell, idtype, idlevel
+export idranges, is_write_eligible, validate_ranges, cellaxis, storedid
 
 # ===========================================================================
 # The grid side: id arithmetic over one complete level
@@ -102,7 +102,7 @@ that implements [`idrank`](@ref).
 function idcount_between end
 
 """
-    idvalid(grid::AbstractGrid, id::Integer) -> Bool
+    isvalidid(grid::AbstractGrid, id::Integer) -> Bool
 
 Whether `id` names a cell **of this grid's level**. Never throws.
 
@@ -110,7 +110,7 @@ The ingest-time check for a dense axis: a Z7 id can be well formed and still
 name nothing (the twelve pentagons delete one child digit each), and DGGRID
 itself does not reject those, so a reader must.
 """
-function idvalid end
+function isvalidid end
 
 """
     idlevel(grid::AbstractGrid, id::Integer) -> Union{Int,Nothing}
@@ -163,7 +163,7 @@ cells as negative integers whose bits are exactly the same cells. A signed value
 of `I`'s own width is therefore read as those bits.
 
 Nothing downstream takes that on trust: a bit pattern naming no cell is what
-[`idvalid`](@ref) rejects in the scan, and this function decides only whether
+[`isvalidid`](@ref) rejects in the scan, and this function decides only whether
 the bits fit. Anything that fits neither the reinterpretation nor a plain
 conversion — a fractional float, a value of another width — is a malformed
 coordinate and raises `DGGSFormatError(check = :coordinate_width)` naming the
@@ -207,7 +207,7 @@ end
 idrank(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
 idselect(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
 idcell(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
-idvalid(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
+isvalidid(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
 
 function idcount_between(grid::AbstractGrid, lo::Integer, hi::Integer)
     I = idtype(grid)
@@ -268,7 +268,7 @@ end
 # The package's own inverse-rank walk is this level's select, one-based.
 idselect(grid::_Z7Grid, r::Integer) = IGeo7.index_to_cell(Int(r) + 1, grid.level)
 
-idvalid(grid::_Z7Grid, id::Integer) =
+isvalidid(grid::_Z7Grid, id::Integer) =
     id >= 0 && IGeo7.is_valid_z7(UInt64(id)) &&
     IGeo7._z7_leading_resolution(UInt64(id)) == grid.level
 
@@ -304,7 +304,7 @@ function idselect(grid::_HPXGrid, r::Integer)
     return Int64(r)
 end
 
-idvalid(grid::_HPXGrid, id::Integer) = 0 <= id < ncells(grid)
+isvalidid(grid::_HPXGrid, id::Integer) = 0 <= id < ncells(grid)
 
 # No `idlevel`: the default `nothing` is the correct answer here and not a gap.
 # Every level-L nested id is also a well-formed level-(L+1) id, so an id names
@@ -323,7 +323,7 @@ How a store lays its cell axis out. The three shipped layouts are
 and registering an instance in [`ENCODING_REGISTRY`](@ref).
 
 An encoding implements [`cellaxis`](@ref) (build the axis, and with it the
-chunk manifest), its own validation, and [`write_eligible`](@ref), which
+chunk manifest), its own validation, and [`is_write_eligible`](@ref), which
 `encoding = :auto` consults. It never touches id arithmetic: everything it
 needs about the ids themselves is [`idrank`](@ref) / [`idselect`](@ref) /
 [`idcount_between`](@ref) on the grid.
@@ -413,7 +413,7 @@ function cellaxis end
 # --- write-side eligibility and range construction -------------------------
 
 """
-    write_eligible(enc::CellEncoding, grid::AbstractGrid, ids::AbstractVector) -> Bool
+    is_write_eligible(enc::CellEncoding, grid::AbstractGrid, ids::AbstractVector) -> Bool
 
 Whether `ids` can be written in `enc`. This is what `encoding = :auto` asks:
 [`RangesEncoding`](@ref) is eligible exactly when the ids are sorted, unique,
@@ -423,12 +423,12 @@ is what makes `:auto` total.
 
 `ids` may be raw integers or typed cell ids.
 """
-write_eligible(::DenseEncoding, ::AbstractGrid, ::AbstractVector) = true
+is_write_eligible(::DenseEncoding, ::AbstractGrid, ::AbstractVector) = true
 
-write_eligible(::RangesEncoding, grid::AbstractGrid, ids::AbstractVector) =
+is_write_eligible(::RangesEncoding, grid::AbstractGrid, ids::AbstractVector) =
     _sorted_unique_cells(grid, ids)
 
-function write_eligible(::ImplicitEncoding, grid::AbstractGrid, ids::AbstractVector)
+function is_write_eligible(::ImplicitEncoding, grid::AbstractGrid, ids::AbstractVector)
     length(ids) == ncells(grid) || return false
     _sorted_unique_cells(grid, ids) || return false
     return _rawid(grid, first(ids)) == idselect(grid, 0)
@@ -438,7 +438,7 @@ function _sorted_unique_cells(grid::AbstractGrid, ids::AbstractVector)
     previous = nothing
     for c in ids
         x = _rawid(grid, c)
-        (x === nothing || !idvalid(grid, x)) && return false
+        (x === nothing || !isvalidid(grid, x)) && return false
         previous === nothing || x > previous || return false
         previous = x
     end
@@ -472,7 +472,7 @@ Both encode the same axis, and [`cellaxis`](@ref) reads either back to it. The
 difference is interop: `:step` is what a structural-count reader needs, and what
 the published IGEO7 range stores hold.
 
-Throws a `DGGSFormatError` when `ids` is not [`write_eligible`](@ref) for
+Throws a `DGGSFormatError` when `ids` is not [`is_write_eligible`](@ref) for
 [`RangesEncoding`](@ref).
 
 !!! note "Runs across a pentagon's deleted branch"
@@ -484,7 +484,7 @@ Throws a `DGGSFormatError` when `ids` is not [`write_eligible`](@ref) for
 function idranges(grid::AbstractGrid, ids::AbstractVector; merge::Symbol=:rank)
     merge in (:rank, :step) || throw(ArgumentError(
         "the ranges merge rule is `:rank` or `:step`, not $(repr(merge))"))
-    write_eligible(RangesEncoding(), grid, ids) || throw(DGGSFormatError(
+    is_write_eligible(RangesEncoding(), grid, ids) || throw(DGGSFormatError(
         check=:not_range_eligible, declared=level(grid),
         detail="ranges encoding needs sorted, unique cell ids from level $(level(grid))."))
     I = idtype(grid)

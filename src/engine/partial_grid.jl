@@ -208,8 +208,8 @@ degrees.
 # One search on the complete level, then the membership test that produces the
 # subset's own index.
 function cellat(grid::PartialGrid, p::GO.UnitSphericalPoint)
-    GridInterface.has_analytic_location(grid) || return invoke(cellat,
-        Tuple{AbstractGrid,GO.UnitSphericalPoint}, grid, p)
+    GridInterface.has_analytic_location(grid) ||
+        return invoke(cellat, Tuple{Any,Any}, grid, p)
     i = cellat(grid.complete, p)
     i === nothing && return nothing
     return localindex(grid, cell_id(grid.complete, i))

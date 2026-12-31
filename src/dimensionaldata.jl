@@ -313,8 +313,8 @@ halo(lk::AbstractCellLookup; kw...) = halo(parent(lk); kw...)
 border(lk::AbstractCellLookup; kw...) = border(parent(lk); kw...)
 interior(lk::AbstractCellLookup; kw...) = interior(parent(lk); kw...)
 adjacency(lk::AbstractCellLookup; kw...) = adjacency(parent(lk); kw...)
-adjacency(lk::AbstractCellLookup, hpos::AbstractVector{<:Integer}; kw...) =
-    adjacency(parent(lk), hpos; kw...)
+adjacency(lk::AbstractCellLookup, halo_indices::AbstractVector{<:Integer}; kw...) =
+    adjacency(parent(lk), halo_indices; kw...)
 
 # Indexed handles use the parent vector's indices.
 neighbors(lk::AbstractCellLookup; connectivity::Connectivity=Vertex(),
@@ -356,9 +356,8 @@ function Lookups.rebuild(lk::CellLookup; data=nothing, kw...)
 end
 
 function _rebuild(lk::CellLookup, cv::CellVector)
-    system(cv) == system(lk) && level(cv) == level(lk) || throw(ArgumentError(
-        "a CellLookup at level $(level(lk)) of $(system(lk)) cannot be rebuilt " *
-        "around cells at level $(level(cv)) of $(system(cv))"))
+    DGG.Engine._same_grid(parent(lk), cv) || throw(ArgumentError(
+        "$lk cannot be rebuilt around $cv, whose cells belong to another grid"))
     return _derive(lk, windows(cv))
 end
 
@@ -369,8 +368,7 @@ function _rebuild(lk::CellLookup, ids::AbstractVector{<:AbstractCellID})
     for (j, c) in enumerate(ids)
         p = globalindex(cv.grid, c)
         p === nothing && throw(ArgumentError(
-            "$c is not a cell of levelgrid($(system(lk)), $(level(lk))), so it " *
-            "cannot join a CellLookup at that level"))
+            "$c is not a cell of $(cv.grid), so it cannot join $lk"))
         indices[j] = p
         j > 1 && indices[j] <= indices[j-1] && (ascending = false)
     end
@@ -383,17 +381,16 @@ end
     "$(typeof(data)). Concatenate cell axes with `vcat`/`cat`, subset them by " *
     "indexing, and replace one wholesale with `set(A, Cells => NoLookup())`."))
 
-# A reduced cell axis no longer corresponds to a cell id.
+# A reduced cell axis does not correspond to a cell id.
 Lookups.reducelookup(::AbstractCellLookup) = Lookups.NoLookup(Base.OneTo(1))
 
 # A broadcast combines its operands' axes with `Lookups.promote_first`, whose
 # `Lookup` fallback keeps a lookup only when the operands' CONCRETE types are
 # identical and answers `NoLookup` otherwise. Two cell axes over the same cells
 # differ in type routinely — a set-backed window run against a grid-backed one,
-# a stored axis against the same cells in memory — so `a .- b` was dropping an
-# axis neither operand had changed. Equal ids are the same axis whatever the
-# backing; `Categorical` and `Sampled` each say so for themselves, and this is
-# the cell axis saying it.
+# a stored axis against the same cells in memory — so that fallback would drop
+# the cell axis from `a .- b`. These methods keep the axis whenever the ids are
+# equal, whatever the backing.
 Lookups.promote_first(lk::AbstractCellLookup) = lk
 
 # The same-type case is DimensionalData's own; it is written here too because
@@ -424,7 +421,7 @@ Dimensions.format(lk::AbstractCellLookup, ::Type, values, axis::AbstractRange) =
 Base.:(==)(a::CellLookup, b::CellLookup) = parent(a) == parent(b)
 
 function Base.show(io::IO, lk::CellLookup)
-    print(io, "CellLookup(", typeof(system(lk)).name.name, ", level=", level(lk),
+    print(io, "CellLookup(", DGG.Engine._gridbrief(parent(lk)),
         ", ncells=", length(lk), ", ", nwindows(windows(lk)),
         windows(lk) isa RangeWindows ? " windows)" : " indices)")
 end
@@ -558,10 +555,9 @@ function _cubeknown(A::DD.AbstractDimArray, cv::CellVector, ::Type{T}) where {T}
         "got dims $(map(DD.name, DD.dims(A)))"))
     lk = DD.lookup(A, _cells_dimnum(A, nothing))
     sub = parent(lk)
-    system(sub) == system(cv) && level(sub) == level(cv) || throw(ArgumentError(
+    DGG.Engine._same_grid(sub, cv) || throw(ArgumentError(
         "a cube `known` names cells of the collection being swept, so it " *
-        "carries the same system and level: got $(system(sub)) level " *
-        "$(level(sub)) against $(system(cv)) level $(level(cv))"))
+        "carries the same grid: got $sub against $cv"))
     eltype(A) <: T || throw(ArgumentError(
         "`known` holds $(eltype(A)) where the field's element type is $T"))
     return DGG.Engine._SubsetKnown(sub, parent(A))
@@ -654,8 +650,8 @@ function mapneighbors(f::F, A::DD.AbstractDimArray; spatialdim = nothing,
     return _map_needs(needs, pass, f, A, dnum, order, threaded, connectivity, nb)
 end
 
-# No field request: `pass` picks the callback form, exactly as before —
-# `needs = nothing` reaches those methods by dispatch, not by a branch.
+# No field request: `pass` picks the callback form. `needs = nothing` selects
+# this method by dispatch.
 _map_needs(::Nothing, pass, f::F, A, dnum, order, threaded, conn, nb) where {F} =
     _map_dimarray(pass, f, A, dnum, order, threaded, conn, nb)
 
@@ -1036,12 +1032,13 @@ function show_selector_error(io::IO, lk, sel)
 end
 
 function _mismatch(io::IO, lk, c::AbstractCellID)
-    sys = system(lk)
-    if !(typeof(c) in DGG.cellidtypes(sys))
+    grid = DGG.region(lk).grid
+    sys = something(system(lk), grid)
+    if !(typeof(c) in cellidtypes(grid))
         print(io, "\n  ", nameof(typeof(c)), " is not a ",
             nameof(typeof(sys)), " id; this axis names cells as ",
-            nameof(first(cellidtypes(sys))))
-    elseif level(c) != level(lk)
+            nameof(first(cellidtypes(grid))))
+    elseif level(lk) !== nothing && level(c) != level(lk)
         print(io, "\n  the cell is at level ", level(c), ", not the axis's ",
             "level ", level(lk))
     end

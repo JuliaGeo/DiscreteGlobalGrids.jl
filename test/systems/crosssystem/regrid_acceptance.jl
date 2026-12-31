@@ -84,7 +84,7 @@ const DEM = demtiles(NaN32)
 # Neither of these reads a source block: the level comes from cell areas and the
 # chunking from the hierarchy.
 const PLAN = DGG.plan_regrid(DEM; to = SYS, lazy = true)
-const DST = PLAN.dst_space
+const DST = parent(PLAN.dst_space)
 const POLE = GO.UnitSphericalPoint(0.0, 0.0, -1.0)
 const POLARCHUNK = GR._chunkat(DST, POLE)
 const POLARCELLS = GR._ownedindices(DST, POLARCHUNK)

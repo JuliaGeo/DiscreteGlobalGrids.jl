@@ -16,7 +16,7 @@ GI.getpoint(::GI.LineStringTrait, ::OnePointLine, i) = (12.0, 20.0)
 box(x, y, r) = GI.LinearRing([(x-r, y-r), (x+r, y-r), (x+r, y+r), (x-r, y+r), (x-r, y-r)])
 
 # Cells of mixed levels: a grid that reports a system and no level, which is the
-# only shape the engine answers with an IndexTree.
+# shape that takes GridInterface's own search.
 struct MixedLevelGrid{S,V} <: DGG.AbstractGrid
     system::S
     ids::V
@@ -89,7 +89,7 @@ end
     end
 
     # Copernicus tiles bring their own cursor, so the descent's node arms have to
-    # answer for a tree that is neither the hierarchical cursor nor an IndexTree.
+    # answer for a tree that is not the hierarchical cursor.
     copdem = DGG.levelgrid(DGG.CopernicusDEMSystem(90), 0)
     @test typeof(DGG.Engine._query_tree(copdem)) == typeof(DGG.treeify(copdem))
     target = DGG.Engine._query_target(GI.Polygon([box(10.0, 20.0, 10.0)]))
@@ -99,8 +99,7 @@ end
         @test !isempty(hits)
     end
 
-    # Mixed-level stored cells take the IndexTree, whose nodes must carry the
-    # whole subtree window (the bulk accept appends it, the witness reads it).
+    # Mixed-level stored cells.
     centre = DGG.Fallbacks.unit_point(10.0, 20.0)
     near(g) = [DGG.cell_id(g, i) for i in 1:DGG.ncells(g)
                if GO.UnitSpherical.spherical_distance(
@@ -108,12 +107,11 @@ end
     h3 = DGG.H3System()
     stored = MixedLevelGrid(h3, vcat(near(DGG.levelgrid(h3, 2)),
                                      near(DGG.levelgrid(h3, 3))))
-    @test DGG.Engine._query_tree(stored) isa DGG.Engine.IndexTreeNode
-    target = DGG.Engine._query_target(GI.Polygon([box(10.0, 20.0, 4.0)]))
-    for pred in (DE9IM.Intersects(nothing), DE9IM.Within(nothing),
-            DGG.CentroidIn(nothing))
-        hits = DGG.Engine._query_indices(stored, pred, target)
-        @test hits == oracle(stored, target, pred)
+    geom = GI.Polygon([box(10.0, 20.0, 4.0)])
+    target = DGG.Engine._query_target(geom)
+    for P in (DE9IM.Intersects, DE9IM.Within, DGG.CentroidIn)
+        hits = DGG.query(stored, P(geom))
+        @test hits == oracle(stored, target, P(nothing))
         @test !isempty(hits)
     end
 

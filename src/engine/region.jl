@@ -33,10 +33,24 @@ function _halo_walk(pg::PartialGrid, connectivity::Connectivity)
 end
 
 # A `CellVector` stores windows but no root ancestor, so it always walks; its
-# membership is the window search, `O(log #windows)`.
+# membership is the window search, `O(log #windows)`. A grid with no hierarchy
+# to walk collects its members' outside neighbours.
 _halo_walk(cv::CellVector, connectivity::Connectivity) =
-    SubsetHaloIterator(cv, connectivity, subset_halo_engine(system(cv), cv,
-        cv.grid, level(cv), connectivity))
+    SubsetHaloIterator(cv, connectivity, level(cv) === nothing ?
+        CollectedHaloEngine(cv.grid, halo(cv.grid, _leaf_indices(cv.windows); connectivity)) :
+        subset_halo_engine(system(cv), cv, cv.grid, level(cv), connectivity))
+
+struct CollectedHaloEngine{G<:AbstractGrid}
+    grid::G
+    indices::Vector{Int}
+end
+
+Base.IteratorSize(::Type{<:CollectedHaloEngine}) = Base.HasLength()
+Base.length(e::CollectedHaloEngine) = length(e.indices)
+Base.eltype(::Type{CollectedHaloEngine{G}}) where {G} = Base.promote_op(cell_id, G, Int)
+Base.iterate(e::CollectedHaloEngine, k::Int=1) =
+    k > length(e.indices) ? nothing : (cell_id(e.grid, e.indices[k]), k + 1)
+_halo_index(e::CollectedHaloEngine, grid, c, k::Int) = e.indices[k-1]
 
 _halo_walk(grid::AbstractGrid, connectivity::Connectivity) =
     _halo_walk(CellVector(grid), connectivity)
@@ -165,7 +179,7 @@ function _region_side(region::Region, connectivity::Connectivity, cells::Bool,
 end
 
 _celltype(cv::CellVector) = eltype(cv)
-_celltype(grid::AbstractGrid) = first(cellidtypes(system(grid)))
+_celltype(grid::AbstractGrid) = first(cellidtypes(grid))
 
 function _side_engine(pg::PartialGrid, connectivity::Connectivity, ::Val{true})
     r = _whole_subtree_range(pg)

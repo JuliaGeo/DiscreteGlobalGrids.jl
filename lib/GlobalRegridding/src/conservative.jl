@@ -150,7 +150,7 @@ end
 function _fillpolygons!(polygons::Vector{P}, filled::Vector{Bool}, map, space,
     pairs) where {P}
     @inbounds for (_, i2) in pairs
-        row = localindex(map, i2)
+        row = blocklocalindex(map, i2)
         (row == 0 || filled[row]) && continue
         polygons[row] = GridInterface.cell_geometry(space, i2)
         filled[row] = true
@@ -182,6 +182,11 @@ _destinationinds(dst_inds) = dst_inds
 _destinationinds(prepared::Union{DestinationCache,DestinationTree}) = prepared.inds
 
 # Intersection operator
+
+# The pair-area operator of a block between two grids.
+_intersectionoperator(manifold, src_space, dst_space) =
+    ConservativeRegridding.DefaultIntersectionOperator(
+        ConservativeRegridding.intersection_algorithm(manifold, src_space, dst_space))
 
 """
     CellMemo(::Type{P}; slots)
@@ -271,8 +276,8 @@ ConservativeRegridding.work_items(
 # weights only for the pairs both of its chunks contain.
 @inline function (op::BlockAreaOperator)(rows, cols, vals, item, src_space, dst_space)
     i1, i2 = item
-    row = localindex(op.dstmap, i2)
-    col = localindex(op.srcmap, i1)
+    row = blocklocalindex(op.dstmap, i2)
+    col = blocklocalindex(op.srcmap, i1)
     (row == 0 || col == 0) && return nothing
     area = op.inner(_memocell(op.srcmemo, src_space, i1),
         _destinationcell(op.dstcells, dst_space, i2, row))
@@ -292,13 +297,13 @@ end
 
 """
     buildweights!(coo, ::Conservative, dst_space, dst_inds, src_space, src_inds,
-                  locator = TreeLocator())
+                  locator = nothing)
 
 Append spherical intersection areas for the two chunks. Each destination
 denominator accumulates its covered area. A conservative block always carries a
 denominator, including when coverage is zero. Source and destination manifolds
 must match. Intersection discovery and clipping may run in parallel. `locator`
-chooses how candidate pairs are discovered ([`CandidateLocator`](@ref)); the
+forces how candidate pairs are discovered ([`CandidateLocator`](@ref)); the
 weights do not depend on it.
 
 This is the generic [`WeightCOO`](@ref) route, which any method may build
@@ -307,13 +312,13 @@ plan takes, and reaches the same weights without a coordinate list.
 """
 function buildweights!(coo::WeightCOO, ::Conservative,
     dst_space, dst_inds, src_space, src_inds,
-    locator::CandidateLocator = TreeLocator())
+    locator::Union{Nothing,CandidateLocator} = nothing)
     isempty(dst_inds) && return coo
     markdenominated!(coo)
     isempty(src_inds) && return coo
 
     m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
+    op = BlockAreaOperator(_intersectionoperator(m, src_space, dst_space),
         indexmap(dst_inds), indexmap(src_inds),
         _cellmemo(src_space, src_inds), _cellmemo(dst_space, dst_inds))
     block = _intersectionareas(m, locator, dst_space, dst_inds, src_space, src_inds, op)
@@ -329,8 +334,8 @@ end
 Adopt the assembled sparse matrix of intersection areas as the block's weights,
 reading each destination's denominator off it once. Every conservative block —
 the eager whole domain and a chunk pair alike — is built here. `locator`
-([`CandidateLocator`](@ref), default [`TreeLocator`](@ref)) chooses how the
-candidate pairs are discovered and leaves the weights unchanged.
+forces how the candidate pairs are discovered ([`CandidateLocator`](@ref)) and
+leaves the weights unchanged.
 
   - The values, their CSC layout, and the denominator accumulation order are the
     generic [`WeightCOO`](@ref) route's, bit for bit.
@@ -341,7 +346,7 @@ candidate pairs are discovered and leaves the weights unchanged.
     prepared polygons. The weights are the same, entry for entry.
 """
 function pairblock(::Conservative, dst_space, dst_inds,
-    src_space, src_inds, locator::CandidateLocator = TreeLocator())
+    src_space, src_inds, locator::Union{Nothing,CandidateLocator} = nothing)
     ndst = length(dst_inds)
     # A degenerate side keeps the generic route's exact semantics, including
     # which of the two sides reports a denominator.
@@ -350,7 +355,7 @@ function pairblock(::Conservative, dst_space, dst_inds,
         Conservative(), dst_space, dst_inds, src_space, src_inds)
 
     m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
+    op = BlockAreaOperator(_intersectionoperator(m, src_space, dst_space),
         indexmap(dst_inds), indexmap(src_inds),
         _cellmemo(src_space, src_inds), _cellmemo(dst_space, dst_inds))
     block = _intersectionareas(m, locator, dst_space, dst_inds, src_space, src_inds, op)
@@ -360,14 +365,14 @@ end
 
 function pairblock(::Conservative, dst_space,
     dst_cache::DestinationCache, src_space, src_inds,
-    locator::CandidateLocator = TreeLocator())
+    locator::Union{Nothing,CandidateLocator} = nothing)
     ndst = length(dst_cache.inds)
     (ndst == 0 || isempty(src_inds)) && return invoke(pairblock,
         Tuple{AbstractRegriddingMethod,Any,Any,Any,Any},
         Conservative(), dst_space, dst_cache.inds, src_space, src_inds)
 
     m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
+    op = BlockAreaOperator(_intersectionoperator(m, src_space, dst_space),
         dst_cache.map, indexmap(src_inds),
         _cellmemo(src_space, src_inds), dst_cache)
     block = _intersectionareas(m, locator, dst_space, dst_cache, src_space, src_inds, op)
@@ -380,14 +385,14 @@ end
 # tree build per tile rather than one per block.
 function pairblock(::Conservative, dst_space,
     prepared::DestinationTree, src_space, src_inds,
-    locator::CandidateLocator = TreeLocator())
+    locator::Union{Nothing,CandidateLocator} = nothing)
     ndst = length(prepared.inds)
     (ndst == 0 || isempty(src_inds)) && return invoke(pairblock,
         Tuple{AbstractRegriddingMethod,Any,Any,Any,Any},
         Conservative(), dst_space, prepared.inds, src_space, src_inds)
 
     m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
+    op = BlockAreaOperator(_intersectionoperator(m, src_space, dst_space),
         prepared.map, indexmap(src_inds),
         _cellmemo(src_space, src_inds), _cellmemo(dst_space, prepared.inds))
     block = _intersectionareas(m, locator, dst_space, prepared, src_space, src_inds, op)
@@ -407,12 +412,12 @@ pairblock(method::AbstractRegriddingMethod, dst_space,
 
 pairblock(method::AbstractRegriddingMethod, dst_space,
     dst_cache::DestinationCache, src_space, src_inds,
-    locator::CandidateLocator) =
+    locator::Union{Nothing,CandidateLocator}) =
     pairblock(method, dst_space, dst_cache.inds, src_space, src_inds, locator)
 
 pairblock(method::AbstractRegriddingMethod, dst_space,
     prepared::DestinationTree, src_space, src_inds,
-    locator::CandidateLocator) =
+    locator::Union{Nothing,CandidateLocator}) =
     pairblock(method, dst_space, prepared.inds, src_space, src_inds, locator)
 
 function _sharedmanifold(dst_space, src_space)
@@ -455,6 +460,10 @@ Either way the operator reads cells through `GridInterface.cell_geometry(grid,
 i)` and maps indices to block rows and columns. The two routes assemble the
 same matrix, entry for entry.
 """
+_intersectionareas(m::GOCore.Manifold, ::Nothing, dst_space, dst, src_space, src_inds, op) =
+    _intersectionareas(m, _candidatelocator(dst_space, src_space), dst_space, dst,
+        src_space, src_inds, op)
+
 function _intersectionareas(m::GOCore.Manifold, ::TreeLocator, dst_space,
     dst, src_space, src_inds, op)
     return _intersectionareas(m, dst_space, _destinationtree(dst_space, dst),

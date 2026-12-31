@@ -29,8 +29,7 @@ import ConservativeRegridding
 # `ConservativeRegridding` reads); every other verb is spelled qualified.
 import GridInterface
 import GridInterface: ncells
-using GridInterface.Structured: AbstractStructuredGrid, TopDownQuadtreeCursor, TileIndices
-import GridInterface.Structured: isstructured
+using GridInterface.Structured: TopDownQuadtreeCursor, TileIndices, islattice
 import GridInterface.Structured: nfaces, facesize, facevertex, faceindex, facecell, blockextent
 import GridInterface.Structured: has_faceaxes, faceaxes, facecoords, faceperiod, facelocalindex
 import GridInterface.Structured: facecross, facefan
@@ -61,7 +60,6 @@ include("locators.jl")
 include("rastergrid.jl")
 include("methods.jl")
 include("conservative.jl")
-include("intersection_area.jl")
 include("interpolation.jl")
 include("barycentric.jl")
 include("discovery.jl")
@@ -72,7 +70,7 @@ include("plans.jl")
 include("executor.jl")
 include("lazy.jl")
 include("api.jl")
-# The weightless nearest-cell spike: it specializes `eagerplan` from `api.jl`
+# Nearest-cell regridding without weights. It specializes `eagerplan` from `api.jl`
 # and `_readdestination!` from `lazy.jl`, so it comes after both.
 include("directnearest.jl")
 
@@ -90,10 +88,6 @@ export buildweights!, supportradius
 # Candidate locators
 export CandidateLocator, TreeLocator, AnalyticLocator
 public overlappairs, locatecell
-
-# `build_weights!` and `support_radius` stay exported for the deprecation shims
-# in `methods.jl`.
-export build_weights!, support_radius
 
 export WeightCOO, addweight!, adddenom!
 
@@ -114,11 +108,11 @@ export regrid, regrid!, plan_regrid
 export LazyRegridArray
 
 # Qualified extension and observability APIs.
-public knownempty, sourcemissingval, cellarea
+public isknownempty, sourcemissingval, cellarea
 # The destination's nodata convention: what a regrid blanks with and declares.
 public outputmissingval, destinationmissingval, rebuildoutput
 public residency, LazyStats, ShapedRegridArray
-public spilledfiles, usesreference
+public spilledfiles, has_reference
 public outputsampling, destinationdims, dimsource
 
 # The execution hooks a package extends for its grids. Their contracts are in
@@ -138,12 +132,12 @@ public weightsat!, dualcellat, Sampler, DualCell, BasisKind, Bilinear, MeanValue
 public DualState, ChartState, WeightRow, meanvalueweights!, addentry!, snapunit
 # What `weightsat!` answers.
 public WeightStatus, WeightsMapped, WeightsRim, WeightsOutside, WeightsDegenerate, ismapped
-public _asgrid
+# What a `to` that needs the source grid to resolve extends; any other object
+# that is not a raster has a `GridInterface.gridify` method.
+public targetgrid
 
 # Other qualified extension hooks used by package integrations.
 public resolvespatialdims
-public _prepare_raster_transform_pair, _task_prepared_raster_transform
-public _crs_native_to_unit_sphere, _projected_crs_native_to_unit_sphere
 
 # The chunk dependency graph. Public but not exported: these names are generic
 # enough that exporting them into a user's namespace would be presumptuous.
@@ -165,8 +159,6 @@ public destinationextent, sourceextent
 # DiscreteGlobalGrids answers the grid verbs for its grids (`treeify`,
 # `subtree`, `chunks`, `cellat`, `neighbors`, ...) and extends only the
 # execution hooks above (`samplerstate`, `weightsat!`, `supportradius`,
-# `destinationdims`, `dimsource`, `_asgrid`). The Proj extension separately
-# specializes the two public preparation hooks above for task-owned native
-# transforms.
+# `destinationdims`, `dimsource`, `targetgrid`).
 
 end # module GlobalRegridding

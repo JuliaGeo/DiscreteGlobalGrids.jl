@@ -12,7 +12,7 @@ using Test
 using DiscreteGlobalGrids
 using DiscreteGlobalGrids: systems, levelgrid, level, levels, ncells,
     cell_id, localindex, globalindex, neighbors, ancestor, Vertex, Edge,
-    SubtreeHaloIterator, halo_indices, sizehint
+    SubtreeHaloIterator, HaloIndexIterator, sizehint
 import DiscreteGlobalGrids as DGG
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
@@ -26,6 +26,9 @@ eager_border(sys, c, l; kw...) =
     collect(border(descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
     collect(interior(descendant_grid(sys, c, l); cells = true, kw...))
+
+# The index view of an id walk, on the grid its indices refer to.
+indexwalk(it) = HaloIndexIterator(it, DGG.Engine._halo_grid(it))
 
 # Fixture types must be declared outside the local scope of the outer testset.
 
@@ -1249,14 +1252,14 @@ state_size(it) = Base.summarysize(it)
     end
 
 
-    @testset "halo_indices is the ascending index stream, on every engine" begin
+    @testset "a halo index walk is the ascending index stream, on every engine" begin
         seen = Set{Symbol}()
         wrappers = Set{Symbol}()
         function check_indices(grid, it)
             push!(seen, engine_tag(it.engine))
             push!(wrappers, nameof(typeof(it)))
             ids = collect(it)
-            hp = halo_indices(it)
+            hp = indexwalk(it)
             ps = collect(hp)
             @test !isempty(ps)
             # The stream IS the conversion of the id stream, element for element
@@ -1397,7 +1400,7 @@ state_size(it) = Base.summarysize(it)
             push!(hinted, engine_tag(it.engine))
             @test sizehint(it) isa Int
             @test sizehint(it) >= length(collect(it))
-            @test sizehint(halo_indices(it)) == sizehint(it)
+            @test sizehint(indexwalk(it)) == sizehint(it)
             if Base.IteratorSize(typeof(it)) isa Base.SizeUnknown
                 @test_throws MethodError length(it)
             else

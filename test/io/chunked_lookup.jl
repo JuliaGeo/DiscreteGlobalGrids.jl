@@ -41,7 +41,7 @@ axis_phantom = (UInt64(2) << 48) | ((UInt64(1) << 48) - 1)
 @testset "a range may span an id that names no cell" begin
     ids = [Encodings.idselect(axis_grid, r) for r in 0:5]
     @test ids[2] < axis_phantom < ids[3]
-    @test !Encodings.idvalid(axis_grid, axis_phantom)
+    @test !Encodings.isvalidid(axis_grid, axis_phantom)
 
     ranges = Encodings.idranges(axis_grid, ids)
     @test size(ranges, 1) == 1
@@ -183,7 +183,7 @@ end
     mislevelled = copy(axis_ids)
     mislevelled[axis_chunk] = axis_ids[axis_chunk] & ~(UInt64(1) << 47)
     @test issorted(mislevelled) && allunique(mislevelled)
-    @test !Encodings.idvalid(axis_grid, mislevelled[axis_chunk])
+    @test !Encodings.isvalidid(axis_grid, mislevelled[axis_chunk])
     err = try
         Encodings.cellaxis(Encodings.DenseEncoding(), axis_grid, mislevelled;
             chunklength=axis_chunk)

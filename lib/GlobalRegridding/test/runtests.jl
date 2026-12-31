@@ -17,17 +17,13 @@ struct UnimplementedMethod <: AbstractRegriddingMethod end
         # package may still extend here are the execution hooks: plain
         # functions with `Any` defaults, public and documented.
         hooks = (
-            :chunkranges, :knownempty, :samplerstate, :supportradius,
+            :chunkranges, :isknownempty, :samplerstate, :supportradius,
             :destinationdims, :dimsource, :rebuildoutput,
             :sourcemissingval, :outputmissingval, :destinationmissingval,
             :overlappairs, :locatecell, :chunkindex, :candidatechunks!,
-            :_asgrid,
+            :targetgrid,
         )
-        integration_hooks = (
-            :resolvespatialdims,
-            :_prepare_raster_transform_pair, :_task_prepared_raster_transform,
-            :_crs_native_to_unit_sphere, :_projected_crs_native_to_unit_sphere,
-        )
+        integration_hooks = (:resolvespatialdims,)
         # What a package's own point sampler (`samplerstate` + `weightsat!`)
         # writes its rows and statuses with.
         sampler_hooks = (
@@ -37,12 +33,13 @@ struct UnimplementedMethod <: AbstractRegriddingMethod end
         @test all(name -> Base.ispublic(GR, name),
             (hooks..., integration_hooks..., sampler_hooks...,
              :WeightsMapped, :WeightsRim, :WeightsOutside, :WeightsDegenerate))
+        @test !any(startswith("_") ∘ string, names(GR))
         docs = Base.Docs.meta(GR)
         @test all(name -> haskey(docs, Base.Docs.Binding(GR, name)),
             (hooks..., integration_hooks..., sampler_hooks...))
         # The `Any` defaults, callable on anything that is a grid.
         space = ToyLonLatSpace(8, 4; chunks = (4, 2))
-        @test GR.knownempty(zeros(2, 2), (1:2, 1:2)) === false
+        @test GR.isknownempty(zeros(2, 2), (1:2, 1:2)) === false
         @test GR.supportradius(ToyDiagonalMethod(), space) == 0.0
         @test GR.destinationdims(space, DD.Lookups.Points()) === nothing
         @test GR.dimsource(1:4) === nothing

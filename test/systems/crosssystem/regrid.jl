@@ -363,27 +363,25 @@ end
 @testset "every spelling of `to` names the same cells" begin
     set = DGG.MultiLevelSet(SYS, GLOBE; level = LEVEL)
     reference = DGG.regrid(RASTER; to = GRID)
-    for target in (SYS, DGG.CellLookup(GRID), DGG.CellVector(GRID), set,
+    for target in (SYS, DGG.CellLookup(GRID), DGG.CellVector(GRID), DGG.CellVector(set),
                    bylevel(GRID, 1))
         out = DGG.regrid(RASTER; to = target)
         @test parent(out) == parent(reference)
         @test collect(DD.lookup(out, 1)) == collect(DGG.CellVector(GRID))
     end
 
-    # Each spelling is one `_asgrid` method answering the grid over exactly
-    # those cells — the grid itself, not merely a matching cell count — and the
-    # same method answers `from`, which is given no source grid to match.
+    # `to` goes through `targetgrid` and `from` through `gridify`; both answer
+    # the grid over exactly those cells.
     for (target, cells) in ((GRID, DGG.CellVector(GRID)),
                             (DGG.CellLookup(GRID), DGG.CellVector(GRID)),
                             (DGG.CellVector(GRID), DGG.CellVector(GRID)),
-                            (set, DGG.CellVector(GRID)),
                             (DGG.PartialGrid(REGION), REGION),
                             (REGION, REGION))
-        grid = GR._asgrid(target, "to", SRC)
+        grid = GR.targetgrid(target, SRC)
         @test grid isa DGG.AbstractGrid
         target isa DGG.AbstractGrid && @test grid === target
         @test collect(DGG.CellVector(grid)) == collect(cells)
-        @test collect(DGG.CellVector(GR._asgrid(target, "from"))) == collect(cells)
+        @test collect(DGG.CellVector(GridInterface.gridify(target))) == collect(cells)
     end
     # The union and the open conversion generic that stood between a spelling
     # and its grid are gone, and so is the space wrapper; a spelling is a method.
@@ -399,23 +397,41 @@ end
     fromgrid = GR.plan_regrid(zeros(DGG.ncells(GRID)); to = SYS, from = GRID)
     @test DGG.level(fromgrid.dst_space) == LEVEL
     # The level follows the source whatever kind of grid the source is.
-    @test DGG.level(GR._asgrid(SYS, "to", GRID)) == DGG.levelfor(SYS, GRID)
+    @test DGG.level(GR.targetgrid(SYS, GRID)) == DGG.levelfor(SYS, GRID)
     # As a source a bare system has nothing to be matched against, and saying
     # so — naming the keyword and the spelling that fixes it — is the whole of
     # that spelling's behaviour.
-    @test_throws ArgumentError GR._asgrid(SYS, "from")
-    @test_throws "`from = S2System()` names no cells until a level is chosen" GR._asgrid(
-        SYS, "from")
-    @test_throws "you must name it with `levelgrid(sys, l)`" GR._asgrid(SYS, "from")
+    @test_throws "`S2System()` names no cells until a level is chosen" GridInterface.gridify(SYS)
+    @test_throws r"`from` .*name it with `levelgrid\(sys, l\)`" DGG.regrid(RASTER; to = GRID, from = SYS)
+end
+
+@testset "a multi-level set is its own grid" begin
+    # One value per member, not one per reference-level descendant.
+    members = [DGG.cell_id(DGG.levelgrid(SYS, 1), 1);
+               collect(DGG.CellVector(DGG.descendant_grid(SYS,
+                   DGG.cell_id(DGG.levelgrid(SYS, 1), 2), 2)))]
+    set = DGG.MultiLevelSet(SYS, members)
+    @test GR.targetgrid(set, SRC) === set
+    @test GridInterface.gridify(set) === set
+    out = DGG.regrid(RASTER; to = set)
+    @test size(out, 1) == length(members) == GR.ncells(set)
+    ids = DGG.cell_ids(set)
+    for l in 1:2
+        level = DGG.levelgrid(SYS, l)
+        reference = parent(DGG.regrid(RASTER; to = level))
+        for i in eachindex(ids)
+            DGG.level(ids[i]) == l || continue
+            @test parent(out)[i, :] ≈ reference[DGG.localindex(level, ids[i]), :]
+        end
+    end
+    @test Array(DGG.regrid(RASTER; to = set, lazy = true)) ≈ parent(out)
 end
 
 @testset "a bare system takes the size-matched level" begin
     # The rule, restated independently: the level whose cell size is closest in
-    # ratio to the median source cell. Both are in the units of one manifold.
-    areas = sort!([GR.cellarea(SRC, i) for i in 1:GR.ncells(SRC)])
-    median = (areas[length(areas) ÷ 2] + areas[length(areas) ÷ 2 + 1]) / 2
-    closest = argmin(l -> abs(2 * log(DGG.cellsize(SYS, l)) -
-                              log(median)), 0:8)
+    # ratio to the mean source cell. Both are in the units of one manifold.
+    mean = sum(GR.cellarea(SRC, i) for i in 1:GR.ncells(SRC)) / GR.ncells(SRC)
+    closest = argmin(l -> abs(2 * log(DGG.cellsize(SYS, l)) - log(mean)), 0:8)
     @test DGG.levelfor(SYS, SRC) == closest == LEVEL
     # Ratio, not difference: a source four times as coarse drops a level.
     @test DGG.levelfor(SYS, GR.RasterGrid(globalraster(30.0))) == LEVEL - 1
@@ -464,9 +480,9 @@ end
     # It is the same guard either way, and it names the keyword it was handed
     # and the grid the axis holds — not `from` and not `xdim`.
     named = DGG.cellset(DD.lookup(onto, 1))
-    @test_throws "`to` was given a dimensional raster" DGG.regrid(RASTER; to = onto)
-    @test_throws "to = $named" DGG.regrid(RASTER; to = onto)
-    @test_throws "from = $named" DGG.regrid(onto; to = GRID)
+    @test_throws "`to` does not resolve to a grid" DGG.regrid(RASTER; to = onto)
+    @test_throws "Pass the grid it names, $named" DGG.regrid(RASTER; to = onto)
+    @test_throws "`from` does not resolve to a grid" DGG.regrid(onto; to = GRID)
 end
 
 @testset "Extensive conserves the global integral" begin

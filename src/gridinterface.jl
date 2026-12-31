@@ -75,6 +75,8 @@ has_expensive_cell_geometry(grid::AbstractGrid) = !(system(grid) isa CopernicusD
 
 # The per-system shape declarations (`systems/*/system.jl`) name the level
 # grid; the subset grids and the authalic wrapper carry their parent's.
+# A boundary is one simple ring; a system whose cells are convex says so.
+cellshape(::AbstractGrid) = SimpleCells()
 cellshape(grid::PartialGrid) = cellshape(grid.complete)
 cellshape(grid::AuthalicGrid) = cellshape(grid.grid)
 edgekind(grid::PartialGrid) = edgekind(grid.complete)

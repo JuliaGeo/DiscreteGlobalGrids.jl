@@ -230,65 +230,6 @@ function DGG.one_ring(g::ISEA4RLevelGrid, c::DGG.LevelCell, connectivity::DGG.Co
     return out
 end
 
-"""
-    neighbors(grid, c, k = 1; connectivity = Vertex())
-
-Cells within `k` lattice steps, excluding `c`, with rings concatenated outward.
-Each ring is counterclockwise seen from outside the sphere, starting at chart
-direction `(+1,0)` — a chart direction, not a compass one, so the same slot
-points a different way on each diamond. Vertex connectivity has degree 7–9 at
-corner cells and 8 in the interior; edge connectivity uses
-the four axis offsets. Missing corner slots are omitted and multi-cell vertex
-slots follow fan order. Outer rings use the same starting azimuth.
-
-At level zero each diamond has six vertex-neighbors; the 7–9 counts apply to
-corner cells at finer levels.
-
-`k == 0` returns an empty container; `k == 1` returns a
-`SmallCollections.SmallVector` sized by [`maxneighbors`](@ref).
-"""
-Base.@constprop :aggressive function DGG.neighbors(g::ISEA4RLevelGrid, c::DGG.LevelCell, k::Integer = 1;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    steps == 0 && return SmallVector{9,DGG.LevelCell}()
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, steps, connectivity)
-end
-
-"""
-    ring(grid, c, k; connectivity = Vertex())
-
-Cells at lattice distance exactly `k`, counterclockwise from the first ring-1
-direction. `k == 0` returns `[c]`; outer-ring azimuth ties use canonical order.
-"""
-Base.@constprop :aggressive function DGG.ring(g::ISEA4RLevelGrid, c::DGG.LevelCell, k::Integer;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    steps == 0 && return DGG.LevelCell[c]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, steps, connectivity)
-end
-
-# The `Val` form of the two above: same short-circuits, same walk, but `K` is a
-# type parameter so the declared ring bound folds to a fixed buffer capacity and
-# the shell is built and returned on the stack. See the interface `Val` methods
-# for why this is opt-in rather than generic.
-function DGG.neighbors(g::ISEA4RLevelGrid, c::DGG.LevelCell, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    DGG.checked_steps(K)
-    K == 0 && return SmallVector{9,DGG.LevelCell}()
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, Val(K), connectivity)
-end
-
-function DGG.ring(g::ISEA4RLevelGrid, c::DGG.LevelCell, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelCell[c]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, Val(K), connectivity)
-end
-
 # ===========================================================================
 # GridInterface shape traits
 # ===========================================================================

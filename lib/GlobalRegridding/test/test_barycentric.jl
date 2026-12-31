@@ -173,9 +173,10 @@ GR.chartat(::GR.Sampler{<:P1DualSpace}, p) = toy_lonlat(p)
 
 # A source with neither a cell chart nor dual cells, so its sampler prepares no
 # state and it has no cells of its own to offer.
-struct P1PlainSpace{S<:ToyLonLatSpace} <: GridInterface.AbstractGrid
+struct P1PlainSpace{S<:ToyLonLatSpace}
     space::S
 end
+GridInterface.isgrid(::P1PlainSpace) = true
 
 GridInterface.ncells(s::P1PlainSpace) = ncells(s.space)
 GridInterface.cell_centroid(s::P1PlainSpace, i::Integer) = cellcentroid(s.space, i)

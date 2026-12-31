@@ -101,7 +101,7 @@ Hierarchy.LeafEntries
 MultiLevelSet
 expand_to_reference
 aggregation_pairs
-Hierarchy.check_antichain
+Hierarchy.isantichain
 Hierarchy.member_at_reference
 Hierarchy.MLSFrontier
 ```

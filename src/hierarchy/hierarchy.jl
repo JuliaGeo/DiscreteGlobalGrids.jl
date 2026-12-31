@@ -275,7 +275,7 @@ function hierarchy_extent(s::Subset)
         a === nothing || return descendant_extent(sys, a)
         return _roots_extent(sys, s)
     end
-    return _union_extent(s)
+    return foldl((e, i) -> Extents.union(e, cell_extent(s, i)), 2:ncells(s); init=cell_extent(s, 1))
 end
 # members under several roots: the union of the roots they span, O(roots)
 function _roots_extent(sys, s)

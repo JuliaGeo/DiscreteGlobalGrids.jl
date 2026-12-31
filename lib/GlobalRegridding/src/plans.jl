@@ -72,19 +72,18 @@ end
 
 """
     DirectPlan(method, missingpolicy, dst_space, src_space, block, missingval = nothing,
-               sampling = nothing, locator = TreeLocator())
+               sampling = nothing, locator = nothing)
 
 Store one [`WeightBlock`](@ref) over both complete spaces. The block size is
 `(ncells(dst_space), ncells(src_space))`, so its chunk-local indices are the
 spaces' own local indices.
 `missingval` is an optional source nodata sentinel. `sampling` overrides the
 destination lookup sampling the method would imply ([`outputsampling`](@ref)).
-`locator` is the [`CandidateLocator`](@ref) the block was built with.
+`locator` is the [`CandidateLocator`](@ref) the build was forced to, or `nothing`.
 """
 struct DirectPlan{M<:AbstractRegriddingMethod,P<:AbstractMissingPolicy,
                   D,S,B<:WeightBlock,V,
-                  L<:Union{Nothing,DD.Lookups.Sampling},
-                  C<:CandidateLocator} <: AbstractRegriddingPlan
+                  L<:Union{Nothing,DD.Lookups.Sampling}} <: AbstractRegriddingPlan
     method::M
     missingpolicy::P
     dst_space::D
@@ -92,19 +91,19 @@ struct DirectPlan{M<:AbstractRegriddingMethod,P<:AbstractMissingPolicy,
     block::B
     missingval::V
     sampling::L
-    locator::C
+    locator::Union{Nothing,CandidateLocator}
 end
 
 DirectPlan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPolicy,
     dst_space, src_space, block::WeightBlock,
     missingval = nothing, sampling::Union{Nothing,DD.Lookups.Sampling} = nothing) =
     DirectPlan(method, missingpolicy, dst_space, src_space, block, missingval,
-        sampling, TreeLocator())
+        sampling, nothing)
 
 function Base.show(io::IO, plan::DirectPlan)
     print(io, "DirectPlan(", typeof(plan.method).name.name, ", ",
         size(plan.block, 1), " ← ", size(plan.block, 2), " cells")
-    plan.locator isa TreeLocator || print(io, ", ", plan.locator)
+    plan.locator === nothing || print(io, ", ", plan.locator)
     print(io, ")")
 end
 
@@ -639,11 +638,11 @@ end
 
 """
     ChunkedPlan(method, missingpolicy, dst_space, src_space, storage, budget, chunks,
-                missingval = nothing, dependencies = nothing, locator = TreeLocator())
+                missingval = nothing, dependencies = nothing, locator = nothing)
     ChunkedPlan(method, missingpolicy, dst_space, src_space;
                 storage = nothing, budget = 2^31, chunks = nothing, missingval = nothing,
                 dependencies = nothing, refine = nothing, narrow = nothing,
-                locator = TreeLocator())
+                locator = nothing)
 
 Build and store [`WeightBlock`](@ref)s by `(destination tile, source chunk)` on
 first use. Construction reads no data and builds no weights.
@@ -656,12 +655,13 @@ first use. Construction reads no data and builds no weights.
     `dependencies` selects once, at construction. See [`dependencies`](@ref) for
     the whole contract and [`plan_regrid`](@ref) for the keywords as an API user
     meets them.
-  - `locator` is the [`CandidateLocator`](@ref) every block is built with.
+  - `dst_space` and `src_space` are stored as `GridInterface.ChunkedGrid`s;
+    `parent` is the grid given.
+  - `locator` forces the [`CandidateLocator`](@ref) every block is built with.
 """
 struct ChunkedPlan{M<:AbstractRegriddingMethod,P<:AbstractMissingPolicy,
-                   D,S,T<:AbstractBlockStorage,C,V,
-                   G<:Union{Nothing,ChunkDependencyGraph},
-                   L<:CandidateLocator,H<:HeldChunks} <: AbstractRegriddingPlan
+                   D<:GridInterface.ChunkedGrid,S<:GridInterface.ChunkedGrid,T<:AbstractBlockStorage,C,V,
+                   G<:Union{Nothing,ChunkDependencyGraph}} <: AbstractRegriddingPlan
     method::M
     missingpolicy::P
     dst_space::D
@@ -671,19 +671,22 @@ struct ChunkedPlan{M<:AbstractRegriddingMethod,P<:AbstractMissingPolicy,
     chunks::C
     missingval::V
     dependencies::G
-    locator::L
-    # Each space's `chunks`, resolved once: every block reads both lists, and a
-    # subset's costs a search per chunk to build.
-    held::H
-end
+    locator::Union{Nothing,CandidateLocator}
 
-ChunkedPlan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPolicy,
-    dst_space, src_space, storage::AbstractBlockStorage,
-    budget::Integer, chunks, missingval,
-    dependencies::Union{Nothing,ChunkDependencyGraph}, locator::CandidateLocator) =
-    ChunkedPlan(method, missingpolicy, dst_space, src_space, storage, Int(budget),
-        chunks, missingval, dependencies, locator,
-        HeldChunks(dst_space, _chunks(dst_space), src_space, _chunks(src_space)))
+    # Every block reads both chunk lists, and a subset's costs a search per
+    # chunk to build, so both are resolved here once.
+    function ChunkedPlan(method::AbstractRegriddingMethod,
+        missingpolicy::AbstractMissingPolicy, dst_space, src_space,
+        storage::AbstractBlockStorage, budget::Integer, chunks, missingval,
+        dependencies::Union{Nothing,ChunkDependencyGraph},
+        locator::Union{Nothing,CandidateLocator} = nothing)
+        dst, src = _withchunks(dst_space), _withchunks(src_space)
+        return new{typeof(method),typeof(missingpolicy),typeof(dst),typeof(src),
+            typeof(storage),typeof(chunks),typeof(missingval),typeof(dependencies)}(
+            method, missingpolicy, dst, src, storage, Int(budget), chunks, missingval,
+            dependencies, locator)
+    end
+end
 
 # The positional forms build the relation too; the forms that take
 # `dependencies` are the one way to assemble a plan around an existing
@@ -703,18 +706,11 @@ ChunkedPlan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPoli
         _plandependencies(nothing, nothing, nothing, method, dst_space, src_space))
 
 ChunkedPlan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPolicy,
-    dst_space, src_space, storage::AbstractBlockStorage,
-    budget::Integer, chunks, missingval,
-    dependencies::Union{Nothing,ChunkDependencyGraph}) =
-    ChunkedPlan(method, missingpolicy, dst_space, src_space, storage, Int(budget),
-        chunks, missingval, dependencies, TreeLocator())
-
-ChunkedPlan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPolicy,
     dst_space, src_space;
     storage::Union{Nothing,AbstractBlockStorage} = nothing,
     budget::Integer = DEFAULT_BUDGET, chunks = nothing, missingval = nothing,
     dependencies = nothing, refine = nothing, narrow = nothing,
-    locator::CandidateLocator = TreeLocator()) =
+    locator::Union{Nothing,CandidateLocator} = nothing) =
     ChunkedPlan(method, missingpolicy, dst_space, src_space,
         storage === nothing ? PerChunk(; maxbytes = weightbudget(budget)) : storage,
         Int(budget), chunks, missingval,
@@ -723,12 +719,12 @@ ChunkedPlan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPoli
 
 function Base.show(io::IO, plan::ChunkedPlan)
     print(io, "ChunkedPlan(", typeof(plan.method).name.name, ", ",
-        ncells(plan.dst_space), " cells / ", _nchunks(plan.dst_space, plan.held.dst_chunks),
+        ncells(plan.dst_space), " cells / ", _nchunks(plan.dst_space),
         " chunks ← ", ncells(plan.src_space), " cells / ",
-        _nchunks(plan.src_space, plan.held.src_chunks), " chunks")
+        _nchunks(plan.src_space), " chunks")
     g = plan.dependencies
     g === nothing || print(io, ", ", Graphs.ne(g), " dependency edges")
-    plan.locator isa TreeLocator || print(io, ", ", plan.locator)
+    plan.locator === nothing || print(io, ", ", plan.locator)
     print(io, ")")
 end
 
@@ -887,26 +883,29 @@ buildblock(plan::ChunkedPlan, dinds, sinds) =
     buildblock(plan, dinds, sinds, dinds)
 
 buildblock(plan::ChunkedPlan, dinds, sinds, destination) =
-    _holdingchunks(plan.held) do
-        weightblock(plan.method, plan.dst_space, destination, plan.src_space, sinds,
-            plan.locator)
-    end
+    weightblock(plan.method, _buildgrid(plan.method, plan.dst_space), destination,
+        _buildgrid(plan.method, plan.src_space), sinds, plan.locator)
+
+# The grid a chunk pair is built from. `Conservative` reads the stored chunk list
+# for its trees; any other method gets the grid the plan was given, since its
+# hooks may dispatch on that grid's type.
+_buildgrid(::AbstractRegriddingMethod, grid::GridInterface.ChunkedGrid) = parent(grid)
+_buildgrid(::Conservative, grid::GridInterface.ChunkedGrid) = grid
 
 buildblock(plan::ChunkedPlan, dstchunk::Integer, srcchunk::Integer) =
     buildblock(plan, _dstindices(plan, dstchunk), _srcindices(plan, srcchunk))
 
-# A chunk's indices, off the plan's resolved lists.
 _dstindices(plan::ChunkedPlan, chunk::Integer) =
-    _ownedindices(plan.dst_space, Int(chunk), plan.held.dst_chunks)
+    _ownedindices(plan.dst_space, Int(chunk))
 _srcindices(plan::ChunkedPlan, chunk::Integer) =
-    _ownedindices(plan.src_space, Int(chunk), plan.held.src_chunks)
+    _ownedindices(plan.src_space, Int(chunk))
 
 """
-    weightblock(method, dst_space, dst_inds, src_space, src_inds, locator = TreeLocator())
+    weightblock(method, dst_space, dst_inds, src_space, src_inds, locator = nothing)
         -> WeightBlock
 
 Build the weights destination cells `dst_inds` take from source cells
-`src_inds` with `locator` ([`CandidateLocator`](@ref)) discovering candidates.
+`src_inds`. `locator` forces a [`CandidateLocator`](@ref).
 
   - Every builder, eager or chunked, goes through here and dispatches on
     [`outputsampling`](@ref), so a sampling may specialise the assembly and no
@@ -921,23 +920,18 @@ Build the weights destination cells `dst_inds` take from source cells
   - The whole-tile route a point method with a [`sampler`](@ref) takes is not
     chosen here: a chunked plan selects it once, by [`tilesampler`](@ref), in
     [`blockfor`](@ref).
-  - `locator` rides along only where something takes it. A
-    [`TreeLocator`](@ref) always goes to the six-argument sampling seam and
-    from there to the five-argument [`pairblock`](@ref), the route every build
-    took before locators existed. Any other locator goes to the six-argument
-    `pairblock` when the sampling seam is the generic one, and to the seam,
-    without the locator, when a sampling has specialized it; a method with no
-    six-argument `pairblock` of its own then builds through its five-argument
-    one. [`Conservative`](@ref) is the method that takes the locator.
+  - Without a `locator` the build goes to the six-argument sampling seam and
+    from there to the five-argument [`pairblock`](@ref). A forced one goes to
+    the six-argument `pairblock` when the seam is the generic one, and to the
+    seam, without the locator, when a sampling has specialized it.
 """
 weightblock(method::AbstractRegriddingMethod, dst_space, dst_inds,
-    src_space, src_inds, locator::CandidateLocator = TreeLocator()) =
+    src_space, src_inds, locator::Union{Nothing,CandidateLocator} = nothing) =
     weightblock(outputsampling(method), method, dst_space, dst_inds, src_space,
         src_inds, locator)
 
 weightblock(sampling::DD.Lookups.Sampling, method::AbstractRegriddingMethod,
-    dst_space, dst_inds, src_space, src_inds,
-    ::TreeLocator) =
+    dst_space, dst_inds, src_space, src_inds, ::Nothing) =
     weightblock(sampling, method, dst_space, dst_inds, src_space, src_inds)
 
 weightblock(::DD.Lookups.Sampling, method::AbstractRegriddingMethod,
@@ -975,15 +969,13 @@ within `dst_inds`, columns chunk-local within `src_inds`.
     `pairblock` — and [`sampler`](@ref) too, for a point method. Forwarding
     [`buildweights!`](@ref) alone reaches the generic route whatever the inner
     method assembles for itself.
-  - `locator` is the plan's [`CandidateLocator`](@ref). The five-argument form
-    is the [`TreeLocator`](@ref) build. A method that discovers candidates
-    specializes the six-argument form, as [`Conservative`](@ref) does; for
-    every other method the six-argument generic drops the locator and takes the
-    method's five-argument build, so a method that knows nothing of locators is
-    built the same way under every locator. A wrapper forwards both forms.
+  - `locator` forces a [`CandidateLocator`](@ref). A method that discovers
+    candidates specializes the six-argument form, as [`Conservative`](@ref)
+    does; the generic one drops the locator and takes the method's five-argument
+    build. A wrapper forwards both forms.
 """
 pairblock(method::AbstractRegriddingMethod, dst_space, dst_inds,
-    src_space, src_inds, ::CandidateLocator) =
+    src_space, src_inds, ::Union{Nothing,CandidateLocator}) =
     pairblock(method, dst_space, dst_inds, src_space, src_inds)
 
 function pairblock(method::AbstractRegriddingMethod, dst_space, dst_inds,
@@ -1021,7 +1013,7 @@ tilesampler(plan::ChunkedPlan) = _tilesampler(outputsampling(plan.method), plan)
 
 _tilesampler(::DD.Lookups.Sampling, ::ChunkedPlan) = nothing
 _tilesampler(::DD.Lookups.Points, plan::ChunkedPlan) =
-    sampler(plan.method, plan.src_space)
+    sampler(plan.method, parent(plan.src_space))
 
 # One source chunk's share of a destination tile: the chunk-local column map and
 # the entries that actually landed there. Nothing here is sized by the tile.
@@ -1041,7 +1033,7 @@ ChunkAccumulator(chunk::Int, inds) =
 
 @inline function _fileentry!(a::ChunkAccumulator, dst_local::Int, src_index::Int,
     w::Float64)
-    col = localindex(a.map, src_index)
+    col = blocklocalindex(a.map, src_index)
     col == 0 && throw(ArgumentError(
         "`chunkat` places source cell $src_index in chunk $(a.chunk), whose " *
         "indices do not list it; chunks must partition 1:ncells(grid)"))
@@ -1072,7 +1064,7 @@ function tileweights(method::AbstractRegriddingMethod, dst_space, dinds,
     src_space, smp)
     sites = samplesites(dst_space)
     row = WeightRow()
-    ch = _chunks(src_space)
+    ch = GridInterface.chunks(src_space)
     slots = zeros(Int, Int(_nchunks(src_space, ch)))
     accums = ChunkAccumulator[]
     for (j, i) in enumerate(dinds)

@@ -139,7 +139,7 @@ t7_capgraph(dstcaps, srccaps) =
         fill(1, length(srccaps) + 1), Int32[];
         dstcaps = collect(dstcaps), srccaps = collect(srccaps))
 
-# Source with a configurable `knownempty` oracle.
+# Source with a configurable `isknownempty` oracle.
 
 mutable struct T8Presence{T,N,A<:AbstractArray{T,N},F} <: DiskArrays.AbstractDiskArray{T,N}
     data::A
@@ -161,7 +161,7 @@ function DiskArrays.readblock!(x::T8Presence, out, r::AbstractUnitRange...)
     return out
 end
 
-GR.knownempty(x::T8Presence, nd::Tuple{Vararg{AbstractUnitRange}}) =
+GR.isknownempty(x::T8Presence, nd::Tuple{Vararg{AbstractUnitRange}}) =
     x.enabled && x.oracle(nd)
 
 # Reference connectivity from current pairwise chunk caps.
@@ -804,7 +804,7 @@ end
             method = ToyDiagonalMethod(), lazy = false)))
     end
 
-    @testset "knownempty — per non-spatial chunk" begin
+    @testset "isknownempty — per non-spatial chunk" begin
         # Emptiness varies across spatial and time chunks.
         cube = cat(field, 10 .* field, 100 .* field, 1000 .* field; dims = 3)
         cube[1:4, 1:2, 1:2] .= NaN
@@ -849,7 +849,7 @@ end
         @test !any(r -> r[1] == 5:8 && r[2] == 3:4, ext_source.reads)
     end
 
-    @testset "knownempty — dropping is licensed, not assumed" begin
+    @testset "isknownempty — dropping is licensed, not assumed" begin
         # Empty-chunk reference weights still affect coverage thresholds.
         wide_src = ToyLonLatSpace(8, 1; lon = (-80.0, 80.0), lat = (-5.0, 5.0),
             chunks = (4, 1))

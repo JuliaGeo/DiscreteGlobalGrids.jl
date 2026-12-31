@@ -12,15 +12,12 @@
 # over every cell. Nothing is held by the grid: every answer is derived when it
 # is asked for, and a chunk's extent is `grid_extent` of the chunk, cheap by
 # contract. The chunk list itself need not be (a subset of a level grid searches
-# its indices once per chunk to build it), so each helper takes it as `ch`,
-# resolved once by the caller that loops or keeps it: a [`ChunkedPlan`](@ref)
-# resolves its two spaces' lists at construction.
+# its indices once per chunk to build it), so a [`ChunkedPlan`](@ref) wraps each
+# grid in a `GridInterface.ChunkedGrid`, which stores the list.
 
-_chunks(grid) = GridInterface.chunks(grid)
+_nchunks(grid, ch = GridInterface.chunks(grid)) = ch === nothing ? 1 : length(ch)
 
-_nchunks(grid, ch = _chunks(grid)) = ch === nothing ? 1 : length(ch)
-
-function _ownedindices(grid, chunk::Integer, ch = _chunks(grid))
+function _ownedindices(grid, chunk::Integer, ch = GridInterface.chunks(grid))
     ch === nothing || return _asrange(GridInterface.parentindices(ch[Int(chunk)]))
     Int(chunk) == 1 || throw(BoundsError(grid, Int(chunk)))
     return 1:Int(ncells(grid))
@@ -37,18 +34,18 @@ end
 
 # One cap per chunk, in chunk order, read when asked.
 function _chunkextents(grid)
-    ch = _chunks(grid)
+    ch = GridInterface.chunks(grid)
     ch === nothing && return Cap[convert(Cap, GridInterface.grid_extent(grid))]
     return Cap[convert(Cap, GridInterface.grid_extent(c)) for c in ch]
 end
 
-function _chunkextent(grid, chunk::Integer, ch = _chunks(grid))
+function _chunkextent(grid, chunk::Integer, ch = GridInterface.chunks(grid))
     ch === nothing || return convert(Cap, GridInterface.grid_extent(ch[Int(chunk)]))
     Int(chunk) == 1 || throw(BoundsError(grid, Int(chunk)))
     return convert(Cap, GridInterface.grid_extent(grid))
 end
 
-function _chunkat(grid, i::Integer, ch = _chunks(grid))
+function _chunkat(grid, i::Integer, ch = GridInterface.chunks(grid))
     1 <= i <= Int(ncells(grid)) || throw(BoundsError(grid, Int(i)))
     ch === nothing && return 1
     return Int(GridInterface.chunkat(ch, Int(i)))
@@ -61,7 +58,8 @@ function _chunkat(grid, p::US.UnitSphericalPoint)
 end
 
 # The chunk whose indices are exactly `inds`, or `nothing`.
-function _ownchunk(grid, inds::AbstractUnitRange{<:Integer}, ch = _chunks(grid))
+function _ownchunk(grid, inds::AbstractUnitRange{<:Integer})
+    ch = GridInterface.chunks(grid)
     (ch === nothing || isempty(inds)) && return nothing
     chunk = ch[GridInterface.chunkat(ch, Int(first(inds)))]
     owned = GridInterface.parentindices(chunk)
@@ -70,25 +68,8 @@ function _ownchunk(grid, inds::AbstractUnitRange{<:Integer}, ch = _chunks(grid))
             Int(last(owned)) == Int(last(inds))) ? chunk : nothing
 end
 
-# The chunk lists a plan holds while it builds, for the helpers a build reaches
-# with a space alone (`_subtree`). A dynamic scope rather than an argument: the
-# space-level builders between the plan and the tree are extension points.
-struct HeldChunks{D,CD,S,CS}
-    dst_space::D
-    dst_chunks::CD
-    src_space::S
-    src_chunks::CS
-end
-const HELD_CHUNKS = ScopedValue{Union{Nothing,HeldChunks}}(nothing)
-
-# Run `f()` with `held` in scope.
-_holdingchunks(f, held::HeldChunks) = @with HELD_CHUNKS => held f()
-
-# `grid`'s chunk list from the scope, else resolved here.
-_heldchunks(grid) = _heldchunks(HELD_CHUNKS[], grid)
-_heldchunks(::Nothing, grid) = _chunks(grid)
-_heldchunks(h::HeldChunks, grid) =
-    grid === h.dst_space ? h.dst_chunks : grid === h.src_space ? h.src_chunks : _chunks(grid)
+# `grid` with its chunk list resolved once. `parent` is the grid given.
+_withchunks(grid) = GridInterface.ChunkedGrid(grid, GridInterface.chunks(grid))
 
 # --------------------------------------------------------------------------
 # Trees
@@ -111,10 +92,7 @@ _iswholespace(grid, inds) = false
 function _subtree(grid, inds::AbstractUnitRange{<:Integer};
     leaf_capacity = GridInterface.ForSweeps())
     _iswholespace(grid, inds) && return _celltree(grid, leaf_capacity)
-    return _chunksubtree(grid, inds, _heldchunks(grid), leaf_capacity)
-end
-function _chunksubtree(grid, inds, ch, leaf_capacity)
-    chunk = _ownchunk(grid, inds, ch)
+    chunk = _ownchunk(grid, inds)
     chunk === nothing || return GridInterface.subtree(grid, chunk; leaf_capacity)
     return GridInterface.subtree(grid, inds; leaf_capacity)
 end
@@ -193,15 +171,11 @@ and a regrid given no `from` names it instead of asking for `xdim`.
 dimsource(::Any) = nothing
 
 """
-    _asgrid(x, name) -> grid
-    _asgrid(x, name, src_grid) -> grid
+    targetgrid(x, source_grid) -> grid
 
-Resolve a `to` or `from` argument into a GridInterface grid. A grid stands for
-itself, and a dimensional raster or a tuple of dimensions names the
-[`RasterGrid`](@ref) over its lattice — a dimension that already names cells
-([`dimsource`](@ref)) is refused rather than read as one. Packages that supply
-grids extend the two-argument form for their own target spellings, and the
-three-argument form when the destination depends on the resolved source grid.
-`name` names the keyword in error messages.
+Return the GridInterface grid a `to` argument names, given the regrid's source
+grid. The default is a `RasterGrid` for a raster or a tuple of dimensions and
+`GridInterface.gridify(x)` for anything else; add a method for an object whose
+grid depends on the source, such as a grid system that picks a level.
 """
-function _asgrid end
+targetgrid(x, source_grid) = _gridify(x)

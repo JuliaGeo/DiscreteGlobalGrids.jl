@@ -100,9 +100,6 @@ _stored_count(cursor::SelectionCursor) = length(cursor.selection)
 _stored_index(cursor::WindowCursor, i::Int) = cursor.first_index + i - 1
 _stored_index(cursor::SelectionCursor, i::Int) = cursor.selection[i]
 
-_stored_id(cursor::HierarchicalGridCursor, i::Int) =
-    cell_id(cursor.grid, _stored_index(cursor, i))
-
 """
     node_indices(cursor) -> AbstractVector{Int}
 

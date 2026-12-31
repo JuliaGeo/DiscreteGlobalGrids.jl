@@ -1,5 +1,5 @@
 # The machinery no system overrides: the region containers — `PartialGrid`,
-# `CellVector`, `MultiLevelSet` — the tree cursor and index tree, the
+# `CellVector`, `MultiLevelSet` — the tree cursor, the
 # query planner, and the halo, adjacency and neighbourhood walks over all of
 # them. One implementation each, reached through the exported verbs.
 #
@@ -42,7 +42,7 @@ import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid,
     cap_contains, full_sphere_cap,
     points_cap, lonlat, unit_point, query_point,
     point_in_cell, open_ring, closed_ring,
-    _canonical, _match_tolerance, _shared_vertices,
+    _canonical,
     _tangent_basis, _azimuth, _phase
 
 import GeometryOps as GO
@@ -75,11 +75,10 @@ include("partial_grid.jl")
 # walk the inside of, and it reuses that file's stack vocabulary.
 include("halo.jl")
 include("cursor.jl")
-include("index_tree.jl")
+include("treeify.jl")
 # Every cursor that derives a node extent rather than storing one reads the
 # same per-task tables.
 include("extent_memo.jl")
-# The tiled raster tree packs tiles the way the index tree packs cells.
 include("tiled_raster.jl")
 include("query.jl")
 include("multiorder.jl")

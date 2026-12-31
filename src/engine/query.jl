@@ -267,6 +267,8 @@ end
     return max(best, sqrt(max(0.0, 1.0 - cn * cn / arc.nn)))
 end
 
+const XYZExtent = Extents.Extent{(:X, :Y, :Z),NTuple{3,Tuple{Float64,Float64}}}
+
 """
     ArcTree
 
@@ -286,6 +288,24 @@ One node of an [`ArcTree`](@ref): the tree, its 0-based level, its index in that
 level, and its box. Frontiers are vectors of these.
 """
 const ArcNode = GO.FlexibleRTrees.RTreeNode{ArcTree,XYZExtent}
+
+_root_node(tree::GO.FlexibleRTrees.RTree) =
+    GO.FlexibleRTrees.RTreeNode(tree, 0, 1, Extents.extent(tree))
+
+# The leaf slots under an R-tree node: packing unions consecutive runs of the
+# capacity, so every subtree is one contiguous run of slots.
+function _leaf_range(node::GO.FlexibleRTrees.RTreeNode)
+    tree = node.tree
+    span = tree.nodecapacity^(length(tree.levels) - node.level)
+    return ((node.index - 1) * span + 1):min(node.index * span, length(tree.indices))
+end
+
+@inline function _box_half_diagonal(ext::XYZExtent)
+    dx = ext.X[2] - ext.X[1]
+    dy = ext.Y[2] - ext.Y[1]
+    dz = ext.Z[2] - ext.Z[1]
+    return 0.5 * sqrt(dx * dx + dy * dy + dz * dz)
+end
 
 const ARC_TREE_CAPACITY = 8
 
@@ -618,8 +638,7 @@ prune the output traversal.
 Traversal and cap targets:
 
 - The traversal runs over [`treeify`](@ref)`(grid)`; a hierarchical cursor is
-  rebuilt at the wider of the query's leaf bucket and the grid's own, and a
-  level-less grid (stored cells of mixed levels) gets the engine's index tree.
+  rebuilt at the wider of the query's leaf bucket and the grid's own.
 - Cap targets are answered without polygonisation and support only
   `Intersects`, `Disjoint`, `Within`, and `CentroidIn`; `Within` uses
   the complement past a hemisphere, and `Intersects` accepts undecidable
@@ -627,12 +646,7 @@ Traversal and cap targets:
 """
 function cell_ids(grid::AbstractGrid, pred)
     indices = query(grid, pred)
-    # After `query`, which validates the predicate and target first.
-    ncells(grid) == 0 && return _empty_ids(grid)
-    out = Vector{_id_type(grid)}(undef, length(indices))
-    for (k, i) in enumerate(indices)
-        out[k] = cell_id(grid, i)
-    end
+    out = first(cellidtypes(grid))[cell_id(grid, i) for i in indices]
     # Indices ascend in canonical id order for every grid a system produces,
     # but a standalone grid's own order need not, and the contract is sorted
     # BY ID.
@@ -655,22 +669,13 @@ The ids of `grid`'s cells in index order, computed on access: what
 struct GridCellIDs{G<:AbstractGrid,T} <: AbstractVector{T}
     grid::G
 end
-GridCellIDs(grid::AbstractGrid) = GridCellIDs{typeof(grid),
-    ncells(grid) == 0 ? eltype(_empty_ids(grid)) : _id_type(grid)}(grid)
+GridCellIDs(grid::AbstractGrid) = GridCellIDs{typeof(grid),first(cellidtypes(grid))}(grid)
 Base.size(v::GridCellIDs) = (ncells(v.grid),)
 Base.IndexStyle(::Type{<:GridCellIDs}) = Base.IndexLinear()
 Base.@propagate_inbounds function Base.getindex(v::GridCellIDs, i::Int)
     @boundscheck checkbounds(v, i)
     return cell_id(v.grid, i)
 end
-
-# The id type of a grid's cells, without asking for a cell.
-_id_type(grid::AbstractGrid) = (sys = system(grid);
-sys === nothing ? typeof(cell_id(grid, 1)) : first(cellidtypes(sys)))
-
-# Empty standalone grids have no discoverable concrete id type.
-_empty_ids(grid::AbstractGrid) = (sys = system(grid);
-sys === nothing ? AbstractCellID[] : first(cellidtypes(sys))[])
 
 # GridInterface's `query` on one of this package's grids, for every predicate
 # it has (DE9IM.jl's types and `CentroidIn`): ascending indices.
@@ -713,16 +718,17 @@ function _query_indices(grid::AbstractGrid, pred::QueryPredicate, target::QueryT
     out = Int[]
     edges = _target_edges(target)
     frontier = edges === nothing ? ArcNode[] : ArcNode[_root_node(edges)]
+    # The descent reads node caps, which only a hierarchy's trees carry.
+    level(grid) === nothing && return filter!(
+        i -> _cell_matches(pred, target, grid, cell_id(grid, i), frontier, ArcNode[], false),
+        GridInterface.Location.query_candidates(grid, target.cap))
     _descend!(out, _query_tree(grid), grid, pred, target, frontier, ArcNode[],
         Vector{ArcNode}[], 1)
     return sort!(out)
 end
 
-# A hierarchical cursor is rebuilt at the wider bucket for cap selectivity; a
-# level-less grid (stored cells of mixed levels) fits only the index tree.
+# A hierarchical cursor is rebuilt at the wider bucket for cap selectivity.
 function _query_tree(grid::AbstractGrid)
-    (system(grid) === nothing || level(grid) === nothing) &&
-        return IndexTreeNode(IndexTree(grid))
     tree = treeify(grid)
     tree isa HierarchicalGridCursor || return tree
     return HierarchicalGridCursor(grid;
@@ -783,15 +789,7 @@ end
 
 _first_hit(index::Int) = GO.LoopStateMachine.Action(:full_return, index)
 
-# An index-tree node's leaf run spans its whole subtree, leaf or not.
-_node_window(node::IndexTreeNode) = @view node.tree.rtree.indices[_leaf_range(node.node)]
-
-_witness_index(node::IndexTreeNode) =
-    (window = _node_window(node); isempty(window) ? 0 : first(window))
-
 _emit!(out, node::HierarchicalGridCursor) = (append!(out, node_indices(node)); nothing)
-
-_emit!(out, node::IndexTreeNode) = (append!(out, _node_window(node)); nothing)
 
 _emit!(out, node) = (STI.depth_first_search(Base.Fix1(push!, out), Returns(true), node); nothing)
 

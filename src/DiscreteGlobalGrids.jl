@@ -45,7 +45,7 @@ explicitly named wrappers convert longitude and latitude at API boundaries.
   - `src/fallbacks/`: the overridable generic defaults — identity, location,
     geometry, the subtree walkers, and the level-grid and authalic wrappers.
   - `src/engine/`: the machinery no system overrides — the region containers,
-    the cursor and index tree, the query planner, and the walks over them.
+    the tree cursor, the query planner, and the walks over them.
   - `src/dimensionaldata.jl`: the cube face of [`CellVector`](@ref) —
     [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup), [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells), [`Covering`](@ref).
   - `src/systems/`: grid-system implementations.
@@ -93,7 +93,7 @@ import GeometryOps.SpatialTreeInterface: split_weight, subtree_indices
 
 # The grid contract. DGG does not declare the verbs it shares with
 # GridInterface: it imports them, attaches its methods to them, and re-exports
-# them below, so `using DiscreteGlobalGrids` reads exactly as before while a
+# them below, so `using DiscreteGlobalGrids` brings them into scope and a
 # consumer written against GridInterface sees DGG's grids without an adapter.
 # Everything with no GridInterface counterpart (`rawid`, `one_ring`,
 # `region`, `adjacency`, the raster hooks, the engines) is still declared here.
@@ -167,7 +167,7 @@ using .Engine: PartialGrid,
     CentroidIn, QueryPredicate,
     grow, expand, compact, member_neighbors,
     SubtreeHaloIterator, SubsetHaloIterator, HaloIndexIterator, RegionSide,
-    halo_indices, sizehint,
+    sizehint,
     AdjacencyTable, halocells, haloindices,
     SubsetIndexedCell,
     mapneighbors, foreachneighbors, StorageOrder,
@@ -180,7 +180,7 @@ using .Engine: PartialGrid,
 # winding.
 using .Fallbacks: collect_subtree,
     MortonCurve, quadrant_step, SquareBorderEngine, SquareInteriorEngine,
-    adjacency_shells, shell_ring, shell_disc, checked_steps, _ring_frame, _wind!
+    shell!, checked_steps, _ring_frame
 using .Engine: SquareBandEngine, square_halo_engine, generic_halo_engine,
     check_halo_level, HexChildHaloEngine, HexArcHaloEngine, hex_halo_engine
 
@@ -229,8 +229,8 @@ include("io/chunked_lookup.jl")
 
 using .Encodings: CellEncoding, DenseEncoding, RangesEncoding, ImplicitEncoding,
     ENCODING_REGISTRY, encodingname, register_encoding!, cellaxis,
-    idrank, idselect, idcount_between, idvalid, idcell, idtype,
-    idranges, write_eligible, validate_ranges
+    idrank, idselect, idcount_between, isvalidid, idcell, idtype,
+    idranges, is_write_eligible, validate_ranges
 using .ChunkedLookups: ChunkManifest, nchunks, chunkof, chunkbounds,
     ChunkedCellVector, axisindex, chunkmanifest, ChunkedCellLookup
 
@@ -371,8 +371,6 @@ public HaloIndexIterator
 public RegionSide
 # The inexact size estimate `Base.IteratorSize` has no slot for.
 public sizehint
-# The indices view of an id halo walk; `halo` already answers in indices.
-public halo_indices
 public SubsetIndexedCell
 public HierarchicalGridCursor
 # The cell a cursor node stands for; `nothing` at the synthetic root.

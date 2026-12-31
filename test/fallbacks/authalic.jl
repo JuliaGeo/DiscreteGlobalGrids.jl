@@ -267,13 +267,13 @@ to_authalic(p) = FB.authalic_point(WGS84, p)
     @test areaspread(gh, to_geodetic) > 4 * plainh
     @test areaspread(gh, to_authalic) > 4 * plainh
 
-    @test FB.publishes_geodetic_geometry(a5)
-    @test FB.publishes_geodetic_geometry(levelgrid(a5, 3))
-    @test !FB.publishes_geodetic_geometry(BASE)
-    @test !FB.publishes_geodetic_geometry(levelgrid(BASE, 3))
+    @test FB.has_geodetic_geometry(a5)
+    @test FB.has_geodetic_geometry(levelgrid(a5, 3))
+    @test !FB.has_geodetic_geometry(BASE)
+    @test !FB.has_geodetic_geometry(levelgrid(BASE, 3))
     # Both wrappers publish the geodetic frame by construction.
-    @test FB.publishes_geodetic_geometry(SYS)
-    @test FB.publishes_geodetic_geometry(levelgrid(SYS, 3))
+    @test FB.has_geodetic_geometry(SYS)
+    @test FB.has_geodetic_geometry(levelgrid(SYS, 3))
 
     @test_throws ArgumentError AuthalicSystem(a5)
     @test_throws ArgumentError AuthalicGrid(levelgrid(a5, 3))
@@ -289,7 +289,7 @@ to_authalic(p) = FB.authalic_point(WGS84, p)
     # Copernicus DEM's coordinates are EPSG:4326; its docstring says not to wrap
     # it, and the wrapper is what enforces that.
     copdem = DGG.CopernicusDEM.CopernicusDEMSystem(30)
-    @test FB.publishes_geodetic_geometry(copdem)
+    @test FB.has_geodetic_geometry(copdem)
     @test_throws ArgumentError AuthalicSystem(copdem)
 end
 

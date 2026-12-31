@@ -89,7 +89,7 @@ Base.show(io::IO, plan::NearestDirectPlan) =
 
 """
     eagerplan(method, missingpolicy, dst_space, src_space, missingval, sampling,
-              locator = TreeLocator())
+              locator = nothing)
 
 The eager plan `method` wants. The default is one whole-domain
 [`DirectPlan`](@ref) built through [`wholeblock`](@ref) with `locator`; a
@@ -97,13 +97,13 @@ method whose apply needs no weights returns a plan of its own here instead.
 """
 eagerplan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPolicy,
     dst_space, src_space, missingval, sampling,
-    locator::CandidateLocator = TreeLocator()) =
+    locator::Union{Nothing,CandidateLocator} = nothing) =
     DirectPlan(method, missingpolicy, dst_space, src_space,
         wholeblock(method, dst_space, src_space, locator), missingval, sampling, locator)
 
 eagerplan(method::DirectNearest, missingpolicy::AbstractMissingPolicy,
     dst_space, src_space, missingval, sampling,
-    ::CandidateLocator = TreeLocator()) =
+    ::Union{Nothing,CandidateLocator} = nothing) =
     NearestDirectPlan(method, missingpolicy, dst_space, src_space, missingval, sampling)
 
 destinationdims(plan::NearestDirectPlan) = destinationdims(plan.dst_space,
@@ -228,7 +228,7 @@ function _readdestination!(out::AbstractMatrix,
     hold = SourceHold(_emptybuffer(A), databudget(plan.budget), A.stats)
     srcchunks = Int[]
     srcranges = NTuple{NS,UnitRange{Int}}[]
-    ch = plan.held.src_chunks
+    ch = GridInterface.chunks(src_space)
     slots = zeros(Int, Int(_nchunks(src_space, ch)))
     srcidx = Int[]
     chunkof = Int[]
@@ -307,14 +307,14 @@ function _readdestination!(out::AbstractMatrix,
             ncell = prod(map(length, sr))
             cmap = indexmap(_ownedindices(src_space, s, ch))
             rng = starts[k]:(starts[k+1]-1)
-            for (gi, gpos) in enumerate(groups)
-                gr = _grouprange(others, gpos)
-                if knownempty(A.source, (sr..., gr...))
+            for (gi, group) in enumerate(groups)
+                gr = _grouprange(others, group)
+                if isknownempty(A.source, (sr..., gr...))
                     A.stats.skipped += 1
                     continue
                 end
-                buf = _sourcefor!(hold, A, (s, gi), sr, gr, gpos, keep)
-                _scattergroup!(vals, buf, ncell, gpos, strides, srcidx, perm, rng,
+                buf = _sourcefor!(hold, A, (s, gi), sr, gr, group, keep)
+                _scattergroup!(vals, buf, ncell, group, strides, srcidx, perm, rng,
                     cmap, mv, blank)
             end
         end
@@ -325,11 +325,11 @@ end
 
 # Copy one source chunk's values into the destination cells that named it.
 function _scattergroup!(vals::Matrix{T}, buf::AbstractArray, ncell::Int,
-    pos::NTuple{NO,UnitRange{Int}}, strides::NTuple{NO,Int}, srcidx::Vector{Int},
+    group::NTuple{NO,UnitRange{Int}}, strides::NTuple{NO,Int}, srcidx::Vector{Int},
     perm::Vector{Int}, rng::UnitRange{Int}, cmap, mv, blank) where {T,NO}
     src = reshape(buf, ncell, :)
     kk = 0
-    for I in CartesianIndices(pos)
+    for I in CartesianIndices(group)
         kk += 1
         col = 1
         @inbounds for d in 1:NO
@@ -337,7 +337,7 @@ function _scattergroup!(vals::Matrix{T}, buf::AbstractArray, ncell::Int,
         end
         @inbounds for q in rng
             j = perm[q]
-            c = localindex(cmap, srcidx[j])
+            c = blocklocalindex(cmap, srcidx[j])
             x = src[c, kk]
             vals[j, col] = _isvalid(x, mv) ? convert(T, x) : blank
         end

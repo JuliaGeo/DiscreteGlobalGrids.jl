@@ -59,7 +59,7 @@ hassortedsubtrees(sys) = DGG.has_sorted_subtrees(basesystem(sys))
 system that publishes geodetic latitude itself, as A5 does, is refused by the
 wrapper and must be filtered out of sweeps that wrap whatever they are handed.
 """
-isauthalic(sys) = !DGG.Fallbacks.publishes_geodetic_geometry(basesystem(sys))
+isauthalic(sys) = !DGG.Fallbacks.has_geodetic_geometry(basesystem(sys))
 
 """
     forsystems(; quadface, hexwalk, sortedsubtrees, authalic) -> Tuple

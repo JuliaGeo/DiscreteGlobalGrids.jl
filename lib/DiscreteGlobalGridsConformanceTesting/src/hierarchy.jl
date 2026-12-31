@@ -330,7 +330,7 @@ function check_multilevel(s; name::AbstractString="multi-level set", nsamples::I
     rep = check_hierarchical_grid(s; name, nsamples, seed, rng)
     F = :multilevel
     sys = H.system(s)
-    law!(rep, F, "no member is an ancestor of another", H.check_antichain(s))
+    law!(rep, F, "no member is an ancestor of another", H.isantichain(s))
     guarded!(rep, F, "tessellation trait equals the system's refinement trait") do
         (tessellation(s) isa Tessellating) == H.has_congruent_refinement(sys)
     end

@@ -203,7 +203,7 @@ end
 
 # Coordinates are geodetic WGS84-G1150 (EPSG:4326) throughout, so the authalic
 # wrapper has nothing to convert and refuses this system.
-DGG.Fallbacks.publishes_geodetic_geometry(::CopernicusDEMSystem) = true
+DGG.Fallbacks.has_geodetic_geometry(::CopernicusDEMSystem) = true
 
 # Shared pole literals avoid longitude-dependent signed zeros.
 const NORTH_POLE = GO.UnitSphericalPoint(0.0, 0.0, 1.0)
@@ -409,6 +409,7 @@ western.
 """
 function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelCell,
         connectivity::DGG.Connectivity)
+    _checked_index(g, c)
     sys, level = g.system, g.level
     edge_only = connectivity isa DGG.Edge
     J, K = _gridcoords(sys, level, c)
@@ -442,68 +443,6 @@ function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelCell,
     apex_ring || push!(out, _gridcell(sys, level, J, mod(K + 1, m)))
     isempty(north) || append!(out, view(north, 1:(length(north) - 1)))
     return out
-end
-
-"""
-    neighbors(grid, c, k = 1; connectivity = Vertex()) -> Vector{LevelCell}
-    ring(grid, c, k; connectivity = Vertex()) -> Vector{LevelCell}
-
-Cells within, or exactly at, `k` adjacency steps of `c`, excluding `c`.
-
-`Vertex()` requires any shared point between closed boxes; `Edge()` requires a
-shared segment of positive length. Adjacency uses exact integer arithmetic. A
-pole apex is shared by its whole row under `Vertex()`.
-
-The 1-ring is counter-clockwise from outside: `NW, W, SW, S, SE, E, NE, N` for
-an interior `Vertex()` cell and `N, W, S, E` for `Edge()`. Pole rings run from
-the eastern lateral over the pole to the western. Later rings are ordered by
-azimuth about the cell centre, from the spoke through the 1-ring's first entry;
-`ring(c, k)` is the final block of `neighbors(c, k)`.
-"""
-Base.@constprop :aggressive function DGG.neighbors(g::CopernicusDEMLevelGrid, c::DGG.LevelCell, k::Integer = 1;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    _checked_index(g, c)
-    steps == 0 && return DGG.LevelCell[]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, steps, connectivity)
-end
-
-"""
-    ring(grid, c, k; connectivity = Vertex()) -> Vector{LevelCell}
-
-The cells at adjacency distance exactly `k`, on the same closed-form adjacency and the
-same rotational order [`neighbors`](@ref) documents; `k == 0` is `[c]`.
-"""
-Base.@constprop :aggressive function DGG.ring(g::CopernicusDEMLevelGrid, c::DGG.LevelCell, k::Integer;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    _checked_index(g, c)
-    steps == 0 && return DGG.LevelCell[c]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, steps, connectivity)
-end
-
-# The `Val` form of the two above: same short-circuits, same walk, but `K` is a
-# type parameter so the declared ring bound folds to a fixed buffer capacity and
-# the shell is built and returned on the stack. See the interface `Val` methods
-# for why this is opt-in rather than generic.
-function DGG.neighbors(g::CopernicusDEMLevelGrid, c::DGG.LevelCell, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    _checked_index(g, c)
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelCell[]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, Val(K), connectivity)
-end
-
-function DGG.ring(g::CopernicusDEMLevelGrid, c::DGG.LevelCell, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    _checked_index(g, c)
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelCell[c]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, Val(K), connectivity)
 end
 
 # ===========================================================================

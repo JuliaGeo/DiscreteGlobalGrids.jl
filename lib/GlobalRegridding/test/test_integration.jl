@@ -215,7 +215,7 @@ GR.dimsource(::DD.Lookups.Lookup{T6Cell}) = T6Grid()
         end
 
         # Everything else is still refused, and still says who resolves it.
-        @test_throws "must be a GridInterface grid" regrid(src; to = 1)
+        @test_throws "`to` does not resolve to a grid" regrid(src; to = 1)
     end
 
     @testset "a cell axis names its own source" begin
@@ -225,16 +225,15 @@ GR.dimsource(::DD.Lookups.Lookup{T6Cell}) = T6Grid()
 
         # Without `from` the source space is derived from the data, and a cell
         # axis is not a raster lattice: name the grid it holds, not `xdim`.
-        @test_throws "from = T6Grid()" regrid(data; to = dst)
+        @test_throws r"`from` .*T6Grid\(\)" regrid(data; to = dst)
 
         # A cube handed straight to a keyword is refused by the same guard, and
         # names the keyword that was given rather than always `from`.
         raster = t6_raster((lon, lat) -> Float64(lat),
             t6_centres(-180, 180, 8), t6_centres(-90, 90, 4))
-        @test_throws "`to` was given a dimensional raster" regrid(raster; to = data)
-        @test_throws "to = T6Grid()" regrid(raster; to = data)
-        @test_throws "to = T6Grid()" regrid(raster; to = DD.dims(data))
-        @test_throws "from = T6Grid()" regrid(zeros(32); to = dst, from = data)
+        @test_throws r"`to` .*T6Grid\(\)" regrid(raster; to = data)
+        @test_throws r"`to` .*T6Grid\(\)" regrid(raster; to = DD.dims(data))
+        @test_throws r"`from` .*T6Grid\(\)" regrid(zeros(32); to = dst, from = data)
     end
 
     @testset "cell axes preserve non-spatial dimensions" begin

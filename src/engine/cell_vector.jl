@@ -222,7 +222,8 @@ end
     CellVector(grid::AbstractGrid)
     CellVector(sys, level, ids::AbstractVector)
 
-A read-only `AbstractVector` of canonical cell IDs at one level of one system.
+A read-only `AbstractVector` of canonical cell IDs at one level of one system,
+or of one grid that has no system.
 `cv[i]` returns an ID; [`localindex`](@ref DGG.localindex)`(cv, cell)` returns its index or
 `nothing`. `collect(cv)` creates an ordinary vector. `CellVector(cv)` returns
 `cv` unchanged.
@@ -242,9 +243,8 @@ See [Collection and traversal contracts](@ref) for costs and implementation deta
 """
 struct CellVector{ID,W<:CellWindows,G<:AbstractGrid,B} <: AbstractCellVector{ID}
     windows::W
-    grid::G                  # `levelgrid(system, level)` — every `cv[k]` reads it
+    grid::G                  # the complete grid the windows index
     backing::B               # what it was built from, or `nothing` when derived
-    level::Int
 end
 
 @inline subset_window_bounds(cv::CellVector, lo::Int, hi::Int) =
@@ -262,10 +262,10 @@ end
     return hi < lo ? (first_index, first_index - 1) : (lo, hi)
 end
 
-function CellVector(windows::CellWindows, grid::AbstractGrid, backing, l::Integer)
-    ID = first(cellidtypes(system(grid)))
+function CellVector(windows::CellWindows, grid::AbstractGrid, backing)
+    ID = first(cellidtypes(grid))
     return CellVector{ID,typeof(windows),typeof(grid),typeof(backing)}(
-        windows, grid, backing, Int(l))
+        windows, grid, backing)
 end
 
 # Convert the shadowing `level` keyword to a positional `Int` internally.
@@ -278,7 +278,7 @@ function _cellvector(set::MultiLevelSet, l::Int)
     w = has_sorted_subtrees(sys) ?
         _range_windows(level_ranges(set, l)) :
         _windows(_selection_indices(set, grid, l))
-    return CellVector(w, grid, set, l)
+    return CellVector(w, grid, set)
 end
 
 # Selection mode sorts leaf indices because sibling descendant lists need not
@@ -299,17 +299,22 @@ function _selection_indices(set::MultiLevelSet, grid::AbstractGrid, l::Int)
     return sort!(out)
 end
 
+# The grid whose indices name `grid`'s cells across every subset of it: the
+# complete level, or a grid with no level itself.
+_complete_grid(grid::AbstractGrid) =
+    level(grid) === nothing ? grid : levelgrid(system(grid), level(grid))
+
 function CellVector(grid::AbstractGrid)
-    sys = system(grid)
-    l = level(grid)
-    complete = levelgrid(sys, l)
-    return CellVector(_grid_windows(grid, complete), complete, grid, l)
+    complete = _complete_grid(grid)
+    return CellVector(_grid_windows(grid, complete), complete, grid)
 end
 
 CellVector(sys::AbstractHierarchicalGridSystem, l::Integer, ids::AbstractVector) =
     CellVector(PartialGrid(sys, l, ids))
 
 CellVector(cv::CellVector) = cv
+
+CellVector(s::GridInterface.Subset{<:AbstractGrid}) = CellVector(parent(s))[parentindices(s)]
 
 # A complete level occupies indices `1:ncells`; proper subsets are resolved
 # cell by cell.
@@ -337,15 +342,15 @@ function _grid_indices(grid::AbstractGrid, complete::AbstractGrid)
         c = cell_id(grid, i)
         p = globalindex(complete, c)
         p === nothing && throw(ArgumentError(
-            "$c is not a cell of levelgrid($(system(grid)), $(level(grid)))"))
+            "$c is not a cell of $complete"))
         out[i] = p
     end
     return out
 end
 
-# Derived subsets keep the leaf grid and level but replace provenance with a
+# Derived subsets keep the complete grid but replace provenance with a
 # lazily constructed `PartialGrid`.
-_derive(cv::CellVector, w::CellWindows) = CellVector(w, cv.grid, nothing, cv.level)
+_derive(cv::CellVector, w::CellWindows) = CellVector(w, cv.grid, nothing)
 
 # A `CellVector` IS the region container, so `region` is the identity on it.
 DGG.region(cv::CellVector) = cv
@@ -402,16 +407,19 @@ end
 # Ascending leaf-grid indices imply ascending canonical ids.
 Helpers.strictly_increasing(::CellVector) = true
 
-# Equal systems, levels, and logical windows imply elementwise equality.
-Base.:(==)(a::CellVector, b::CellVector) =
-    system(a) == system(b) && a.level == b.level && a.windows == b.windows
+# Whether two collections index one complete grid, so that their windows compare.
+_same_grid(a, b) = level(a) === nothing ? a.grid == b.grid :
+                   system(a) == system(b) && level(a) == level(b)
+
+# One grid and equal logical windows imply elementwise equality.
+Base.:(==)(a::CellVector, b::CellVector) = _same_grid(a, b) && a.windows == b.windows
 
 # --- what the vector is, in this package's own vocabulary ------------------
 
 """
     system(cv::CellVector)
 
-The grid system the vector's cells are named in.
+The grid system the vector's cells are named in, or `nothing` when its grid has none.
 """
 system(cv::CellVector) = system(cv.grid)
 
@@ -422,11 +430,11 @@ maxneighbors(cv::CellVector, connectivity::Connectivity) =
 maxneighbors(cv::CellVector) = maxneighbors(cv, Vertex())
 
 """
-    level(cv::CellVector) -> Int
+    level(cv::CellVector) -> Union{Int,Nothing}
 
-The one level every cell in the vector sits at.
+The one level every cell in the vector sits at, or `nothing` when its grid has none.
 """
-level(cv::CellVector) = cv.level
+level(cv::CellVector) = level(cv.grid)
 
 """
     cellset(cv::CellVector)
@@ -435,7 +443,8 @@ level(cv::CellVector) = cv.level
 Return the [`MultiLevelSet`](@ref) or grid used to build the collection.
 
 A collection *derived* from another one, by indexing or by [`covering`](@ref),
-has no such origin and reports the [`PartialGrid`](@ref) describing it instead.
+has no such origin and reports the [`PartialGrid`](@ref) describing it instead,
+or a `GridInterface.Subset` when its grid has no system.
 
 For [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup),
 `Base.parent` returns the logical values as a [`CellVector`](@ref).
@@ -445,7 +454,7 @@ cellset(cv::CellVector) = _origin(cv, cv.backing)
 # Dispatch on the backing value to distinguish `Nothing` without ambiguous
 # partially specified `CellVector` parameter bounds.
 _origin(::CellVector, backing) = backing
-_origin(cv::CellVector, ::Nothing) = PartialGrid(cv)
+_origin(cv::CellVector, ::Nothing) = GridInterface.gridify(cv)
 
 """
     localindex(cv::CellVector, c::AbstractCellID) -> Union{Int,Nothing}
@@ -477,8 +486,7 @@ answers `nothing` rather than naming a cell that is not here. The cell is
 `cv[cellat(cv, p)]`; degrees for the `(lon, lat)` method, as everywhere else.
 """
 function cellat(cv::CellVector, p::GO.UnitSphericalPoint)
-    # `cv.grid` is the complete level, whose index is the global index the
-    # windows are written in.
+    # `cv.grid`'s index is the global index the windows are written in.
     i = cellat(cv.grid, p)
     i === nothing && return nothing
     return windowindex(cv.windows, i)
@@ -507,9 +515,24 @@ PartialGrid(cv::CellVector) = _partial_grid(cv, cv.backing)
 # Preserve a rooted backing grid. Rebuild unrooted grids around the compressed
 # vector so membership continues to use its windows.
 _partial_grid(cv::CellVector, pg::PartialGrid) =
-    _is_rooted(pg) ? pg : PartialGrid(system(cv), cv.level, _bare(cv, pg))
+    _is_rooted(pg) ? pg : PartialGrid(system(cv), level(cv), _bare(cv, pg))
 _partial_grid(cv::CellVector, backing) =
-    PartialGrid(system(cv), cv.level, _bare(cv, backing))
+    PartialGrid(system(cv), level(cv), _bare(cv, backing))
+
+"""
+    GridInterface.gridify(cv::CellVector) -> grid
+
+The grid whose cell `k` is `cv[k]`: the [`PartialGrid`](@ref) of `cv`. When its
+grid has no system, that grid itself or a `GridInterface.Subset` of it.
+"""
+function GridInterface.gridify(cv::CellVector)
+    level(cv) === nothing || return PartialGrid(cv)
+    length(cv) == ncells(cv.grid) && return cv.grid
+    return GridInterface.Subset(cv.grid, _leaf_indices(cv.windows))
+end
+
+# Every global index the windows hold, ascending.
+_leaf_indices(w::CellWindows) = Int[p for (lo, hi) in intervals(w) for p in lo:hi]
 
 # Delegate membership to the compressed vector to avoid decoding one id per
 # binary-search probe. Spell the system parameter with its declared bound to
@@ -518,7 +541,7 @@ localindex(grid::PartialGrid{<:AbstractHierarchicalGridSystem,<:CellVector},
     c::AbstractCellID) = localindex(grid.ids, c)
 
 # Preserve an already bare vector; otherwise drop its backing.
-_bare(cv::CellVector, backing) = CellVector(cv.windows, cv.grid, nothing, cv.level)
+_bare(cv::CellVector, backing) = CellVector(cv.windows, cv.grid, nothing)
 _bare(cv::CellVector, ::Nothing) = cv
 
 # --- selecting a region ----------------------------------------------------
@@ -607,18 +630,18 @@ function _covering_leafindices(cv::CellVector, target)
     return issorted(out) ? out : sort!(out)
 end
 
-# Use ranges for sorted subtrees and explicit descendants otherwise.
+# A system's coverage: ranges for sorted subtrees and explicit descendants
+# otherwise. A grid with no system queries its own cells.
 function _each_leaf_index(f, cv::CellVector, target)
-    sys = system(cv)
-    set = MultiLevelSet(sys, target; level=cv.level)
-    if has_sorted_subtrees(sys)
-        for r in level_ranges(set, cv.level), p in r
+    sys, l = system(cv), level(cv)
+    if l === nothing
+        foreach(f, query(cv.grid, DE9IM.Intersects(target)))
+    elseif has_sorted_subtrees(sys)
+        for r in level_ranges(MultiLevelSet(sys, target; level=l), l), p in r
             f(p)
         end
     else
-        for p in _selection_indices(set, cv.grid, cv.level)
-            f(p)
-        end
+        foreach(f, _selection_indices(MultiLevelSet(sys, target; level=l), cv.grid, l))
     end
     return nothing
 end
@@ -637,8 +660,10 @@ end
 function _same_space(a::CellVector, b::CellVector, verb::AbstractString)
     system(a) == system(b) || throw(ArgumentError(
         "cannot $verb cell vectors from $(typeof(system(a))) and $(typeof(system(b)))"))
-    a.level == b.level || throw(ArgumentError(
-        "cannot $verb cell vectors at levels $(a.level) and $(b.level)"))
+    level(a) == level(b) || throw(ArgumentError(
+        "cannot $verb cell vectors at levels $(level(a)) and $(level(b))"))
+    _same_grid(a, b) || throw(ArgumentError(
+        "cannot $verb cell vectors of $(a.grid) and $(b.grid)"))
     return nothing
 end
 
@@ -661,7 +686,7 @@ function _intersect_intervals(x::CellWindows, y::CellWindows)
 end
 
 function Base.issubset(a::CellVector, b::CellVector)
-    system(a) == system(b) && a.level == b.level || return isempty(a)
+    _same_grid(a, b) || return isempty(a)
     B = intervals(b.windows)
     j = 1
     for (lo, hi) in intervals(a.windows)
@@ -676,8 +701,11 @@ end
 # --- show ------------------------------------------------------------------
 
 Base.show(io::IO, cv::CellVector) =
-    print(io, "CellVector(", typeof(system(cv)).name.name, ", level=", cv.level,
-        ", ncells=", length(cv), ", ", nwindows(cv.windows),
-        cv.windows isa RangeWindows ? " windows)" : " indices)")
+    print(io, "CellVector(", _gridbrief(cv), ", ncells=", length(cv), ", ",
+        nwindows(cv.windows), cv.windows isa RangeWindows ? " windows)" : " indices)")
+
+# The space a collection's cells are drawn from, in the words of `show`.
+_gridbrief(cv::CellVector) = level(cv) === nothing ? nameof(typeof(cv.grid)) :
+    string(nameof(typeof(system(cv))), ", level=", level(cv))
 
 Base.show(io::IO, ::MIME"text/plain", cv::CellVector) = show(io, cv)

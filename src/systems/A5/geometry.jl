@@ -6,7 +6,7 @@
 # back. That conversion is already inside every method here, so the geometry
 # below is geodetic and `AuthalicSystem` must refuse it rather than convert a
 # second time.
-DGG.Fallbacks.publishes_geodetic_geometry(::A5System) = true
+DGG.Fallbacks.has_geodetic_geometry(::A5System) = true
 
 # Convert geographic longitude and latitude in degrees to a unit vector.
 function _unit_point(lon::Real, lat::Real)

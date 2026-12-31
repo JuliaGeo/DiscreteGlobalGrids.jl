@@ -21,7 +21,8 @@ and has no length.
 This split lets the package accept grids that no hierarchy produced — a tripolar
 ocean grid, a cubed sphere, anything whose neighbours must be derived geometrically. Such a
 grid supplies four methods and gets tree building, point location, adjacency, and geometry
-from generic fallbacks. A grid that *is* backed by a system keeps those fallbacks as a
+from GridInterface's fallbacks, and with them cell vectors, `Cells` dimensions, sweeps and
+regridding. Only the features that move between levels need a system. A grid that *is* backed by a system keeps those fallbacks as a
 floor and overrides whatever it can do faster.
 
 A grid must implement exactly four things: `ncells`, `cell_id`, `cell_boundary`, and
@@ -90,8 +91,9 @@ projections that happen to be organised the same way.
 
 The hinge of the adjacency layer is `one_ring`, which returns a cell's immediate
 neighbours. It is not exported, but every system implements it, and `neighbors` and `ring`
-are built on top. A grid without a system gets a geometric fallback that finds neighbours by
-matching shared vertices against a spatial tree.
+are built on top. A grid that writes no `one_ring` gets GridInterface's geometric neighbour
+search over its tree. A system that can compute the ring at distance `k` directly
+writes `shell!` as well; otherwise the rings come from walking one-rings outward.
 
 Adjacency is not one relation, so `Connectivity` is an explicit argument rather than a
 property of the grid. `Vertex()` and `Edge()` can differ sharply: a system may have many
@@ -247,7 +249,7 @@ and three node properties; the verbs are GridInterface's.
 
 | verb | what this package supplies |
 |---|---|
-| `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf: a `HierarchicalGridCursor` over the system's hierarchy for a level grid or a `PartialGrid`, an `IndexTree` over cell caps for a grid without a system |
+| `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf: a `HierarchicalGridCursor` over the system's hierarchy for a level grid or a `PartialGrid`, GridInterface's R-tree for a grid without a system |
 | `leaf_capacity(grid, hint)` | the leaf size an intent asks for: `ForSweeps` is 49 cells, two IGeo7 refinements above the leaf level; `ForQueries` is the one-cell tree `treeify(grid)` builds |
 | `subtree(grid, cells)` | nothing: GridInterface restricts `treeify(grid, n)` through its `MaskedCursor`, which keeps a child only while `index_span` says it may hold a member, and starts at the deepest node that alone may hold one |
 
@@ -287,12 +289,13 @@ chunk's own node in O(depth) by the generic `subtree` described above. Chunk dis
 packs the chunk extents in one R-tree per plan, O(chunks log chunks) and nothing per cell.
 
 What a package may still extend is execution, not geometry: plain GlobalRegridding functions
-with `Any` defaults. `chunkranges` and `knownempty` say how storage reads a chunk;
+with `Any` defaults. `chunkranges` and `isknownempty` say how storage reads a chunk;
 `samplerstate`, `weightsat!`, `dualcellat` and `supportradius` make a grid point-samplable;
 `chunkindex`, `candidatechunks!`, `overlappairs` and `locatecell` replace discovery;
 `destinationdims`, `dimsource`, `rebuildoutput` and the missing-value hooks label the
-result; `_asgrid` resolves a `to` or `from` spelling into a grid. This package extends
-`_asgrid`, `destinationdims` and `dimsource` in `src/regrid_targets.jl`, and Copernicus DEM
+result; `targetgrid` resolves a `to` that needs the source grid, and every other `to` or
+`from` spelling is a `GridInterface.gridify` method. This package extends
+`targetgrid`, `destinationdims` and `dimsource` in `src/regrid_targets.jl`, and Copernicus DEM
 the point-sampling hooks.
 
 Method, missing-data policy and weight storage are three orthogonal axes, each spelled as a

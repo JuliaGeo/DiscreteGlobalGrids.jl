@@ -27,14 +27,14 @@
 @inline _validity(x, missingval) = isequal(x, missingval) ? 0.0 : _validity(x)
 
 """
-    knownempty(data, ndchunk::Tuple{Vararg{AbstractUnitRange}}) -> Bool
+    isknownempty(data, ndchunk::Tuple{Vararg{AbstractUnitRange}}) -> Bool
 
 Return whether N-D storage chunk `ndchunk` contains no valid values, without
 reading it. Defaults to `false`. A `true` result permits skipping reads and
 matvecs; zeros are valid data and must not be reported empty. Backend adapters
 may specialize this hook.
 """
-knownempty(data, ndchunk::Tuple{Vararg{AbstractUnitRange}}) = false
+isknownempty(data, ndchunk::Tuple{Vararg{AbstractUnitRange}}) = false
 
 # Skip validity scans for element types that cannot hold invalid values.
 _canbeinvalid(::Type{T}) where {T} = !(T <: Real) || T <: AbstractFloat || Missing <: T
@@ -266,15 +266,15 @@ method reported, or the row sums when it reported none.
 function finalize! end
 
 """
-    usesreference(policy::AbstractMissingPolicy) -> Bool
+    has_reference(policy::AbstractMissingPolicy) -> Bool
 
 Return whether `policy` reads the accumulated reference weight. When false,
 known-empty chunks can be skipped before their weights are built. When true the
 skip is unsafe: a dropped pair's reference weight would be missing from the
 coverage [`Weighted`](@ref) blanks against, changing answers.
 """
-usesreference(::Extensive) = false
-usesreference(policy::Weighted) = policy.threshold > 0
+has_reference(::Extensive) = false
+has_reference(policy::Weighted) = policy.threshold > 0
 
 finalize!(out::AbstractVector, num::AbstractVector{Float64},
     cover::AbstractVector{Float64}, total::AbstractVector{Float64},
@@ -387,7 +387,7 @@ _otherdimsizes(data, sd) =
 # Reshape the source to `ncells × nslices` in memory order.
 function flatsource(data::AbstractArray, nsrc::Integer, nslices::Integer)
     raw = data isa DD.AbstractDimArray ? parent(data) : data
-    declareschunks(raw) && (raw = Array(raw))
+    has_chunks(raw) && (raw = Array(raw))
     return reshape(raw, Int(nsrc), Int(nslices))
 end
 

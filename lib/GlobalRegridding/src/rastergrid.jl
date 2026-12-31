@@ -9,20 +9,10 @@
 struct _UnsetRasterKeyword end
 const _UNSET_RASTER_KEYWORD = _UnsetRasterKeyword()
 
-# Compatibility adapter for the original `transform = (x, y) -> ...` contract.
-# Raster geometry calls only the one-coordinate form after construction.
-struct _TwoArgumentNativeToUnitSphere{F}
-    f::F
-end
-
-@inline (t::_TwoArgumentNativeToUnitSphere)(xy) = t.f(xy[1], xy[2])
-
 function _one_coordinate_native_to_unit_sphere(f)
     applicable(f, (0.0, 0.0)) && return f
-    applicable(f, 0.0, 0.0) && return _TwoArgumentNativeToUnitSphere(f)
     throw(ArgumentError(
-        "native_to_unit_sphere must accept one `(x, y)` coordinate; the legacy " *
-        "two-argument form `(x, y) -> ...` is also supported"))
+        "native_to_unit_sphere must accept one `(x, y)` coordinate"))
 end
 
 function _one_coordinate_unit_sphere_to_native(f)
@@ -129,8 +119,6 @@ _spherical_step_bounds_radians(t::Any, dx, dy) = throw(ArgumentError(
 # Longitude distance is bounded by Δλ; latitude distance equals Δφ.
 _spherical_step_bounds_radians(::US.UnitSphereFromGeographic, dx, dy) =
     (deg2rad(Float64(dx)), deg2rad(Float64(dy)))
-_spherical_step_bounds_radians(t::_TwoArgumentNativeToUnitSphere, dx, dy) =
-    _spherical_step_bounds_radians(t.f, dx, dy)
 
 """
     GeographicEdgeTables(xedges, yedges)
@@ -204,8 +192,7 @@ cell of the polar row meets at the pole.
     The selected pipeline is cloned for each task.
   - `unit_sphere_to_native`: transform one unit-sphere point back to native
     coordinates; `nothing` disables `cellat`.
-  - `transform`, `inverse`: compatibility spellings for the preceding two
-    keywords. A legacy two-argument forward closure is adapted at construction.
+  - `transform`, `inverse`: other names for the preceding two keywords.
   - `xperiod`, `ybounds`: native chart limits.
   - `manifold = GeometryOpsCore.Spherical()`: the sphere the raster lies on,
     returned by `best_manifold`. Its radius is the unit of length: `cell_area`
@@ -236,7 +223,7 @@ The forward chart is chosen in this order:
 
 Cells are geodesic quadrilaterals with counter-clockwise exterior rings.
 """
-struct RasterGrid{XD,YD,F,G,T} <: AbstractStructuredGrid
+struct RasterGrid{XD,YD,F,G,T}
     xdim::XD
     ydim::YD
     "cell edges along the X dimension, in lookup order, strictly monotone"
@@ -274,6 +261,9 @@ struct RasterGrid{XD,YD,F,G,T} <: AbstractStructuredGrid
     "the sphere the raster lies on; its radius is the length unit of `cell_area` and `cellsize`"
     manifold::GOCore.Spherical{Float64}
 end
+GridInterface.Structured.@structured_quadrilateral RasterGrid except = (ncells, treeify, chunks(g),
+    subtree(g, ::TileIndices), cellshape, cell_boundary, cell_corners, cell_extent, maxneighbors(g, ::Vertex),
+    has_analytic_location, cellat)
 
 const _XNAMES = (:x, :lon, :long, :longitude)
 const _YNAMES = (:y, :lat, :latitude)
@@ -351,7 +341,7 @@ function _collapsedsides(native_to_unit_sphere, xe::Vector{Float64}, ye::Vector{
     f = _task_prepared_raster_transform(native_to_unit_sphere)
     xlo, xhi = extrema(xe)
     ylo, yhi = extrema(ye)
-    onepoint(pts) = (p0 = first(pts); all(p -> GridInterface._near(p, p0), pts))
+    onepoint(pts) = (p0 = first(pts); all(p -> isapprox(p, p0; atol = 1e-12), pts))
     xlo_end = onepoint(f((xlo, y)) for y in ye)
     xhi_end = onepoint(f((xhi, y)) for y in ye)
     ylo_end = onepoint(f((x, ylo)) for x in xe)
@@ -521,7 +511,7 @@ end
 # array reads off the source it regrids.
 function _spatialchunks(data, xnum::Int, ynum::Int)
     sz = size(data)
-    if declareschunks(data)
+    if has_chunks(data)
         cs = DiskArrays.eachchunk(data)
         if cs isa DiskArrays.GridChunks
             return (collect(cs.chunks[xnum]), collect(cs.chunks[ynum]))
@@ -557,9 +547,7 @@ function _withmanifold(space::RasterGrid, m::GOCore.Spherical)
         oriented = m.oriented))
 end
 
-# A raster's cells are single rings the engine clips with its convex clipper
-# (see `intersection_area.jl`): not `GeneralCells`, whose general clipper is a
-# different (and, on the sphere, less exact) operation.
+# A raster's cells are single rings the engine clips with its convex clipper.
 GridInterface.cellshape(::RasterGrid) = GridInterface.SimpleCells()
 
 # A raster locates a point through its inverse chart (`cellat`) and names its
@@ -593,7 +581,7 @@ function facefan(space::RasterGrid, f, a, b)
     c[3] && b == nj + 1 && return Int[faceindex(space, 1, i, nj) for i in 1:ni]
     c[2] && a == ni + 1 && return Int[faceindex(space, 1, ni, j) for j in nj:-1:1]
     c[4] && a == 1 && return Int[faceindex(space, 1, 1, j) for j in 1:nj]
-    return GridInterface.Structured._fanwalk(space, f, a, b)
+    return GridInterface.Structured.structured_facefan(space, f, a, b)
 end
 
 GridInterface.maxneighbors(space::RasterGrid, ::GridInterface.Vertex) =
@@ -650,17 +638,6 @@ function localindex(space::RasterGrid, ix::Integer, iy::Integer)
         throw(BoundsError(space, (ix, iy)))
     return space.xfast ? Int(ix) + (Int(iy) - 1) * _nx(space) :
            Int(iy) + (Int(ix) - 1) * _ny(space)
-end
-
-"""
-    cellbox(space::RasterGrid, ix::Integer, iy::Integer) -> (xlo, xhi, ylo, yhi)
-
-Return the cell's ascending native-coordinate bounds.
-"""
-function cellbox(space::RasterGrid, ix::Integer, iy::Integer)
-    xlo, xhi = minmax(space.xedges[ix], space.xedges[ix+1])
-    ylo, yhi = minmax(space.yedges[iy], space.yedges[iy+1])
-    return (xlo, xhi, ylo, yhi)
 end
 
 """
@@ -730,6 +707,35 @@ function GridInterface.cell_centroid(space::RasterGrid, i::Integer)
 end
 
 """
+    GridInterface.cellsize(space::RasterGrid) -> Float64
+
+A ballpark pixel width from the pixel spacing, in the length unit of the
+raster's manifold; use `GridInterface.cell_area` to measure a pixel.
+
+A longitude/latitude raster answers `sqrt(Δλ * Δsinφ) * radius`, where `Δλ` and
+`Δsinφ` are its mean steps in longitude (radians) and in the sine of latitude:
+the side of a square with the mean pixel's area. A raster on any other chart
+answers `sqrt(a * b) * radius`, where `a` and `b` are the great-circle angles
+between the midpoints of opposite sides of its central pixel.
+"""
+GridInterface.cellsize(space::RasterGrid) =
+    _pixelangle(space.tables, space) * space.manifold.radius
+
+_pixelangle(t::GeographicEdgeTables, space::RasterGrid) =
+    sqrt(deg2rad(abs(space.xedges[end] - space.xedges[1])) * abs(t.sy[end] - t.sy[1]) /
+         ncells(space))
+
+function _pixelangle(::Nothing, space::RasterGrid)
+    f = space.native_to_unit_sphere
+    ix, iy = (_nx(space) + 1) ÷ 2, (_ny(space) + 1) ÷ 2
+    x1, x2 = space.xedges[ix], space.xedges[ix+1]
+    y1, y2 = space.yedges[iy], space.yedges[iy+1]
+    x, y = (x1 + x2) / 2, (y1 + y2) / 2
+    return sqrt(US.spherical_distance(f((x1, y)), f((x2, y))) *
+                US.spherical_distance(f((x, y1)), f((x, y2))))
+end
+
+"""
     GridInterface.cellat(space::RasterGrid, p) -> Union{Int,Nothing}
 
 The cell containing `p`, or `nothing` outside the raster. `Structured`'s axis
@@ -740,13 +746,10 @@ the floor refuses and the nearest boundary cell (or one of its neighbours)
 claims. Without an inverse chart the point is located by the lattice walk.
 """
 function GridInterface.cellat(space::RasterGrid, p)
-    space.unit_sphere_to_native === nothing &&
-        return invoke(GridInterface.cellat, Tuple{AbstractStructuredGrid,Any}, space, p)
-    m = GOCore.best_manifold(space)
-    p = GridInterface.check_point(m, p)
+    i = @inline GridInterface.Structured.structured_cellat(space, p)
+    (i !== nothing || space.unit_sphere_to_native === nothing) && return i
+    p = GridInterface.check_point(GOCore.best_manifold(space), p)
     u, v = facecoords(space, 1, p)
-    ij = facelocalindex(space, 1, u, v)
-    ij === nothing || return GridInterface.Structured._repair(m, space, 1, ij[1], ij[2], p)
     xs, ys = faceaxes(space, 1)
     k = faceindex(space, 1, _nearestcell(xs, Float64(u)), _nearestcell(ys, Float64(v)))
     GridInterface.cell_contains(space, k, p) && return k
@@ -845,7 +848,7 @@ Base.IndexStyle(::Type{<:RasterBlock}) = IndexLinear()
 end
 Base.first(t::RasterBlock) = localindex(t.space, first(t.xr), first(t.yr))
 Base.last(t::RasterBlock) = localindex(t.space, last(t.xr), last(t.yr))
-GridInterface._strictly_ascending(::RasterBlock) = true
+GridInterface.is_strictly_ascending(::RasterBlock) = true
 function Base.in(p::Integer, t::RasterBlock)
     1 <= p <= ncells(t.space) || return false
     ix, iy = cellsubscript(t.space, Int(p))
@@ -1068,7 +1071,7 @@ function blockextent(space::RasterGrid, f, irange::UnitRange{Int},
         jrange::UnitRange{Int})
     tables = space.tables
     if tables === nothing
-        return GridInterface.Structured._blockextent(GOCore.best_manifold(space),
+        return GridInterface.Structured.structured_blockextent(
             _RasterPerimeter(space), 1, irange, jrange)
     end
     xr, yr = _storageranges(space, irange, jrange)
@@ -1078,7 +1081,7 @@ end
 # The vertex source the perimeter walk reads for a curvilinear chart: the
 # raster's lattice through a task-prepared chart callable. Ephemeral, never
 # stored, never a grid of its own.
-struct _RasterPerimeter{S<:RasterGrid,F} <: AbstractStructuredGrid
+struct _RasterPerimeter{S<:RasterGrid,F}
     space::S
     native_to_unit_sphere::F
 end
@@ -1132,7 +1135,7 @@ function GridInterface.subtree(space::RasterGrid, inds::AbstractVector{<:Integer
         return _rastercursor(space, ix0:ix1, iy0:iy1)
     end
     return GridInterface.fallback_subtree(GOCore.best_manifold(space), space, inds,
-        GridInterface._capacity(space, leaf_capacity))
+        GridInterface.Trees.leaf_capacity(space, leaf_capacity))
 end
 
 """

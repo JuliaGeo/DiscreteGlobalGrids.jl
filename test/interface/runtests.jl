@@ -100,7 +100,7 @@ end
     # absent from `using`. Machinery a caller names only to talk ABOUT it.
     for n in (:EdgeCellIterator, :InnerCellIterator, :SubtreeHaloIterator,
               :SubsetHaloIterator, :HaloIndexIterator, :RegionSide,
-              :sizehint, :halo_indices, :SubsetIndexedCell,
+              :sizehint, :SubsetIndexedCell,
               :HierarchicalGridCursor, :StorageOrder, :NeighborCallbackError,
               :cap_inflation, :directioncode, :authalic_sphere,
               :StoreSnapshot, :StoreDescription, :ArrayEntry, :ChunkManifest,
@@ -330,10 +330,11 @@ end
     # there is no default manifold to fall back on.
     @test_throws ArgumentError cell_area(g, c)
     @test_throws ArgumentError cellat(g, 0.0, 0.0)
-    @test_throws ArgumentError neighbors(g, c)
-    @test_throws ArgumentError neighbors(g, c, 2; connectivity=Edge())
-    @test_throws ArgumentError ring(g, c, 1)
     @test_throws ArgumentError treeify(g)
+    # The generic adjacency looks the cell up first.
+    @test_throws MethodError neighbors(g, c)
+    @test_throws MethodError neighbors(g, c, 2; connectivity=Edge())
+    @test_throws MethodError ring(g, c, 1)
     @test_throws MethodError cell_ids(g, Intersects(nothing))
 
     # Ids that implement nothing: `level`/`rawid` are required, not defaulted.

@@ -4,9 +4,11 @@
     CandidateLocator
 
 How a weight build finds the cells of one space that a cell of the other may
-touch. A plan carries one locator and hands it to every block it builds.
+touch. The build picks one from its two grids; the `locator` keyword of
+[`plan_regrid`](@ref) forces one.
 
-  - [`TreeLocator`](@ref) descends the two grids' spatial trees. The default.
+  - [`TreeLocator`](@ref) descends the two grids' spatial trees. The default for
+    every pair of grids.
   - [`AnalyticLocator`](@ref) places points in closed form and walks cell
     neighbourhoods; it needs `GridInterface.has_analytic_location` on one side.
 
@@ -38,6 +40,9 @@ side is walked. When both do, the coarser side (fewer cells) is walked and the
 finer side supplies the seeds. Weights built with either locator are identical.
 """
 struct AnalyticLocator <: CandidateLocator end
+
+# The locator a build between two grids uses when none is forced.
+_candidatelocator(dst_space, src_space) = TreeLocator()
 
 """
     overlappairs(locator, dst_grid, dst_inds, src_grid, src_inds; threaded)
@@ -119,7 +124,7 @@ function _walk!(out, queue, seedspace, s::Int, walkspace, walkmap)
         w = queue[head]
         head += 1
         Extents.intersects(cap, _walkcap(walkspace, w)) || continue
-        localindex(walkmap, w) == 0 || push!(out, (s, w))
+        blocklocalindex(walkmap, w) == 0 || push!(out, (s, w))
         for q in GridInterface.neighbors(walkspace, w)
             Int(q) in queue || push!(queue, Int(q))
         end
@@ -164,7 +169,7 @@ function locatecell end
 
 function locatecell(::AnalyticLocator, space, inds, p::US.UnitSphericalPoint)
     i = GridInterface.cellat(space, p)
-    return i === nothing ? 0 : localindex(indexmap(inds), Int(i))
+    return i === nothing ? 0 : blocklocalindex(indexmap(inds), Int(i))
 end
 
 # Tree nodes bound their cells loosely, so every leaf the descent reaches is
@@ -177,10 +182,10 @@ function locatecell(::TreeLocator, space, inds, p::US.UnitSphericalPoint)
     undecided = 0
     for i in sort!(hits)
         verdict = _cellcontains(GridInterface.cell_geometry(space, i), p)
-        verdict === true && return localindex(imap, i)
+        verdict === true && return blocklocalindex(imap, i)
         verdict === nothing && undecided == 0 && (undecided = i)
     end
-    return undecided == 0 ? 0 : localindex(imap, undecided)
+    return undecided == 0 ? 0 : blocklocalindex(imap, undecided)
 end
 
 _nodecontains(cap::SphericalCap, p) = US._contains(cap, p)

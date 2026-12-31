@@ -100,7 +100,7 @@ end
 
 # Wrapper that forces per-point chart evaluation.
 struct OpaqueChart end
-(::OpaqueChart)(x, y) = geographic_point(x, y)
+(::OpaqueChart)(xy) = geographic_point(xy[1], xy[2])
 GR._spherical_step_bounds_radians(::OpaqueChart, dx, dy) =
     (deg2rad(Float64(dx)), deg2rad(Float64(dy)))
 
@@ -364,15 +364,14 @@ end
         yindex = GR.chunkindex(cols)
         @test GR.candidatechunks!(Int[], yindex, whole) == collect(1:nchunks(cols))
         shift = 17.0
-        shifted = (x, y) -> geographic_point(x + shift, y)
+        shifted = xy -> geographic_point(xy[1] + shift, xy[2])
         shiftedspace = RasterGrid(DD.DimArray(CountingChunked(zeros(8, 4), (2, 2)),
             (DD.X(raster_lon()), DD.Y(raster_lat()))); native_to_unit_sphere = shifted)
         shiftedindex = GR.chunkindex(shiftedspace)
-        @test shiftedspace.native_to_unit_sphere isa GR._TwoArgumentNativeToUnitSphere
-        @test shiftedspace.native_to_unit_sphere.f === shifted
-        @test cellcentroid(shiftedspace, 1) == shifted(raster_lon()[1], raster_lat()[1])
+        @test shiftedspace.native_to_unit_sphere === shifted
+        @test cellcentroid(shiftedspace, 1) == shifted((raster_lon()[1], raster_lat()[1]))
         @test GR.facevertex(shiftedspace, 1, 1, 1) ==
-              shifted(shiftedspace.xedges[1], shiftedspace.yedges[1])
+              shifted((shiftedspace.xedges[1], shiftedspace.yedges[1]))
         @test !isempty(cellring(shiftedspace, 1))
         @test GR.candidatechunks!(Int[], shiftedindex, whole) ==
               collect(1:nchunks(shiftedspace))
@@ -508,9 +507,8 @@ end
             transform = OpaqueChart(), inverse = UNIT_SPHERE_TO_GEOGRAPHIC, xperiod = 360.0,
             ybounds = (-90.0, 90.0))
         @test opaque.tables === nothing
-        @test opaque.native_to_unit_sphere isa GR._TwoArgumentNativeToUnitSphere
         @test chartspacing(opaque) == (deg2rad(45.0), deg2rad(45.0))
-        delegated = GridInterface.Structured._blockextent(GOCore.best_manifold(opaque),
+        delegated = GridInterface.Structured.structured_blockextent(
             GR._RasterPerimeter(opaque), 1, 2:7, 2:3)
         routed = GR.blockextent(opaque, 1, 2:7, 2:3)
         @test routed.point == delegated.point

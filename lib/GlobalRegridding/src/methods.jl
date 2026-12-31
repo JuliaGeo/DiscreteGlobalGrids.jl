@@ -237,13 +237,13 @@ Whether `status` says the row carries a stencil.
 @inline ismapped(status::WeightStatus) = status === WeightsMapped
 
 """
-    buildweights!(coo, method, dst_space, dst_inds, src_space, src_inds, locator = TreeLocator())
+    buildweights!(coo, method, dst_space, dst_inds, src_space, src_inds, locator = nothing)
 
 Append chunk-local weights for `dst_inds` and `src_inds`, then return `coo`.
 Builders may inspect geometry outside `src_inds`, but must emit weights only for
 sources inside it. Otherwise weights are duplicated across chunk blocks.
 
-`locator` is the plan's [`CandidateLocator`](@ref). A method that discovers
+`locator` forces a [`CandidateLocator`](@ref). A method that discovers
 candidate cells takes it; a method that does not may define the six-argument
 form alone, which the locator form falls back to.
 
@@ -264,7 +264,7 @@ function buildweights!(coo::WeightCOO, method::AbstractRegriddingMethod,
 end
 
 buildweights!(coo::WeightCOO, method::AbstractRegriddingMethod,
-    dst_space, dst_inds, src_space, src_inds, ::CandidateLocator) =
+    dst_space, dst_inds, src_space, src_inds, ::Union{Nothing,CandidateLocator}) =
     buildweights!(coo, method, dst_space, dst_inds, src_space, src_inds)
 
 """
@@ -285,35 +285,6 @@ the dependency relation stays a superset of the chunks its tiles read; a chunked
 read refuses a tile whose weights name a chunk the relation does not.
 """
 supportradius(::AbstractRegriddingMethod, ::Any) = 0.0
-
-# `build_weights!` and `support_radius` are the old names of `buildweights!`
-# and `supportradius` and forward to them, so a call of an old name answers the
-# same with a deprecation warning. Only callers are carried: a method that
-# defines an old name supplies neither hook, and the generics dispatch on the
-# new ones.
-
-"""
-    build_weights!(coo, method, dst_space, dst_inds, src_space, src_inds)
-
-Deprecated. Use [`buildweights!`](@ref), which this forwards to, so existing
-calls keep their old behaviour exactly.
-"""
-function build_weights! end
-
-@deprecate build_weights!(coo::WeightCOO, method::AbstractRegriddingMethod,
-    dst_space, dst_inds, src_space, src_inds) buildweights!(
-    coo, method, dst_space, dst_inds, src_space, src_inds) false
-
-"""
-    support_radius(method, src_grid) -> Float64
-
-Deprecated. Use [`supportradius`](@ref), which this forwards to, so existing
-calls keep their old behaviour exactly.
-"""
-function support_radius end
-
-@deprecate support_radius(method::AbstractRegriddingMethod, src_space) supportradius(
-    method, src_space) false
 
 # Missing-data policies
 

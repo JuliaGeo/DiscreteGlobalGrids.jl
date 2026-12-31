@@ -44,11 +44,11 @@ end
 
         # rank inverts select over every cell of the level.
         @test all(r -> Encodings.idrank(grid, ids[r+1]) == r, 0:(n-1))
-        @test all(x -> Encodings.idvalid(grid, x), ids)
+        @test all(x -> Encodings.isvalidid(grid, x), ids)
 
         phantoms = setdiff(structural_z7_ids(L), ids)
         @test length(phantoms) == 2 * 7^L - 2
-        @test !any(x -> Encodings.idvalid(grid, x), phantoms)
+        @test !any(x -> Encodings.isvalidid(grid, x), phantoms)
         # A phantom ranks where it sits, and is counted by nobody.
         @test all(p -> Encodings.idrank(grid, p) == searchsortedfirst(ids, p) - 1,
             phantoms)
@@ -97,9 +97,9 @@ end
     # only what is inside it.
     @test Encodings.idcount_between(grid, -3, 4) == 5
     @test Encodings.idcount_between(grid, n - 2, 10n) == 2
-    @test Encodings.idvalid(grid, n - 1)
-    @test !Encodings.idvalid(grid, n)
-    @test !Encodings.idvalid(grid, -1)
+    @test Encodings.isvalidid(grid, n - 1)
+    @test !Encodings.isvalidid(grid, n)
+    @test !Encodings.isvalidid(grid, -1)
 end
 
 @testset "encoding registry" begin
@@ -186,16 +186,16 @@ end
     runs = [201:400; 900:900; 1500:2000]
     ids = [Encodings.idselect(grid, r) for r in runs]
 
-    @test Encodings.write_eligible(Encodings.RangesEncoding(), grid, ids)
-    @test Encodings.write_eligible(Encodings.DenseEncoding(), grid, ids)
-    @test !Encodings.write_eligible(Encodings.RangesEncoding(), grid, reverse(ids))
-    @test !Encodings.write_eligible(Encodings.RangesEncoding(), grid,
+    @test Encodings.is_write_eligible(Encodings.RangesEncoding(), grid, ids)
+    @test Encodings.is_write_eligible(Encodings.DenseEncoding(), grid, ids)
+    @test !Encodings.is_write_eligible(Encodings.RangesEncoding(), grid, reverse(ids))
+    @test !Encodings.is_write_eligible(Encodings.RangesEncoding(), grid,
         sort!([ids; ids[7]]))
     # A cell from another level is not a cell of this one.
     other = Encodings.idselect(levelgrid(IGeo7System(), 3), 5)
-    @test !Encodings.write_eligible(Encodings.RangesEncoding(), grid,
+    @test !Encodings.is_write_eligible(Encodings.RangesEncoding(), grid,
         sort!([ids; other]))
-    @test Encodings.write_eligible(Encodings.DenseEncoding(), grid, reverse(ids))
+    @test Encodings.is_write_eligible(Encodings.DenseEncoding(), grid, reverse(ids))
 
     ranges = Encodings.idranges(grid, ids)
     @test size(ranges, 2) == 2

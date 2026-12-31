@@ -137,7 +137,7 @@ own closed-form formulas; the seams (a periodic longitude, collapsed poles) are
 a `RegularGrid`'s over the same lattice, and everything else — rings, extents,
 the quadtree, tiles — is derived by `GridInterface.Structured`.
 """
-struct ToyLonLatSpace{R} <: GridInterface.Structured.AbstractStructuredGrid
+struct ToyLonLatSpace{R}
     nlon::Int
     nlat::Int
     lon0::Float64
@@ -148,6 +148,7 @@ struct ToyLonLatSpace{R} <: GridInterface.Structured.AbstractStructuredGrid
     chunklat::Int
     reg::R
 end
+GridInterface.Structured.@structured_quadrilateral ToyLonLatSpace except = (chunks(g), cell_corners, maxneighbors(g, ::Vertex), cellat)
 
 function ToyLonLatSpace(nlon::Integer, nlat::Integer;
     lon::Tuple{Real,Real} = (-180.0, 180.0),
@@ -258,16 +259,15 @@ GridInterface.has_expensive_cell_geometry(::ToyLonLatSpace) = true
 # latitude band bounds it instead, so row chunks keep bounded extents.
 function GridInterface.Structured.blockextent(g::ToyLonLatSpace, f, ir::UnitRange{Int},
         jr::UnitRange{Int})
-    cap = invoke(GridInterface.Structured.blockextent,
-        Tuple{GridInterface.Structured.AbstractStructuredGrid,Any,UnitRange{Int},UnitRange{Int}},
-        g, f, ir, jr)
+    cap = GridInterface.Structured.structured_blockextent(g, f, ir, jr)
     cap.radius < Float64(pi) && return cap
     return toy_bandcap(g.lat0 + (first(jr) - 1) * dlat(g), g.lat0 + last(jr) * dlat(g),
         dlon(g))
 end
 
 # The tiles are the toy's `(longitude, latitude)` chunk sizes.
-GridInterface.chunks(g::ToyLonLatSpace) = GridInterface.chunks(g, (g.chunklon, g.chunklat))
+GridInterface.chunks(g::ToyLonLatSpace) =
+    GridInterface.Structured.lattice_chunks(g, (g.chunklon, g.chunklat))
 
 """
     cellcorners(space::ToyLonLatSpace, i::Int) -> NTuple{4,UnitSphericalPoint}

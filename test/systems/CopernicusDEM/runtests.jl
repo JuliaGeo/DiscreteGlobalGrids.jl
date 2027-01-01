@@ -134,7 +134,12 @@ function strip_at(st, sys, lat)
 end
 
 "The local index on the complete level of the post at row `J`, column `K`."
-cellof(st, J, K) = Int(CD._globalid(st, J, mod(K, 360 * CD._rowcols(st, J)))) + 1
+function cellof(st::CD.PointState{N}, J, K) where {N}
+    nc = CD._rowcols(st, J)
+    r, j = divrem(J, N)
+    q, i = divrem(mod(K, 360 * nc), nc)
+    return Int(st.rowbase[r+1] + q * nc * N + j * nc + i) + 1
+end
 
 """
 The dual cells of the strip between post rows `JA` and `JA+1` near columns `KA`
@@ -950,11 +955,9 @@ end
     @test treeify(part_end) isa DGG.TiledRasterCursor
     @test treeify(crossrow) isa DGG.TiledRasterCursor
 
-    # An id this lattice does not name has no rectangle, and keeps the generic
-    # cursor rather than throwing where `PartialGrid` promises not to.
+    # An id this lattice does not name has no rectangle, and no grid holds one.
     beyond = ncells(TWIN, 1)
-    @test treeify(PartialGrid(TWIN, 1, [LevelCell(1, beyond + k) for k in 0:3])) isa
-          DGG.HierarchicalGridCursor
+    @test_throws ArgumentError PartialGrid(TWIN, 1, [LevelCell(1, beyond + k) for k in 0:3])
 
     # ---- the leaves partition the indices, exactly once each ----------------
     # Leaves must cover each grid index exactly once.
@@ -1197,7 +1200,7 @@ end
           levelgrid(DGG.HEALPixSystem(), 2)),)
 
         reference = CR.Regridder(MANIFOLD, dst,
-            GridInterface.GridAndTree(src, DGG.HierarchicalGridCursor(src))).intersections
+            GridInterface.GridAndTree(src, DGG.Hierarchy.hierarchy_tree(src))).intersections
         @test length(reference.nzval) > 0
         for strategy in (CD.Blocked{3}(), CD.Bisected())
             blocked = CR.Regridder(MANIFOLD, dst,
@@ -1214,7 +1217,7 @@ end
          ("two twin tiles -> HEALPix 5", two_tiles, levelgrid(DGG.HEALPixSystem(), 5)))
 
         reference = CR.Regridder(MANIFOLD, dst,
-            GridInterface.GridAndTree(src, DGG.HierarchicalGridCursor(src))).intersections
+            GridInterface.GridAndTree(src, DGG.Hierarchy.hierarchy_tree(src))).intersections
         @test length(reference.nzval) > 0
         tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndTree(src, treeify(src))).intersections
         @test (label, tiled == reference) == (label, true)
@@ -1593,7 +1596,7 @@ end
         g = holding(spec)
         dst = levelgrid(DGG.HEALPixSystem(), 5)
         reference = CR.Regridder(MANIFOLD, dst,
-            GridInterface.GridAndTree(g, DGG.HierarchicalGridCursor(g))).intersections
+            GridInterface.GridAndTree(g, DGG.Hierarchy.hierarchy_tree(g))).intersections
         tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndTree(g, treeify(g))).intersections
         @test length(reference.nzval) > 0
         @test (length(spec), tiled == reference) == (length(spec), true)
@@ -1843,7 +1846,7 @@ end
         fast = CR.intersection_areas(MANIFOLD, GOCore.False(), dstgrid, srcgrid;
             dst_tree = treeify(dstgrid), src_tree = treeify(srcgrid), intersection_operator = op)
         slow = CR.intersection_areas(MANIFOLD, GOCore.False(), dstgrid, srcgrid;
-            dst_tree = DGG.HierarchicalGridCursor(dstgrid), src_tree = DGG.HierarchicalGridCursor(srcgrid),
+            dst_tree = DGG.Hierarchy.hierarchy_tree(dstgrid), src_tree = DGG.Hierarchy.hierarchy_tree(srcgrid),
             intersection_operator = op)
         @test length(fast.nzval) > 0
         @test fast == slow
@@ -2759,45 +2762,18 @@ end
     @test rims > 0
 end
 
-# The production source names its 2.5e10 pixels by a lazy vector: one entry per
-# listed tile and arithmetic for the pixel, in id order. This is that vector's
-# shape, so what the suite asserts about a sampler over it holds for the run's.
-struct LazyTilePixels{G} <: AbstractVector{DGG.LevelCell}
-    complete::G
-    starts::Vector{Int}      # first level-1 index of each tile
-    offsets::Vector{Int}     # pixels before each tile
-    n::Int
-end
-
-function LazyTilePixels(sys, tiles)
-    complete = levelgrid(sys, 1)
-    cells = sort!([CD.tilecell(sys, lat_s, lon_w) for (lat_s, lon_w) in tiles])
-    starts, offsets, acc = Int[], Int[], 0
-    for t in cells
-        r = DGG.descendant_range(sys, t, 1)
-        push!(starts, Int(first(r)))
-        push!(offsets, acc)
-        acc += length(r)
-    end
-    return LazyTilePixels(complete, starts, offsets, acc)
-end
-
-Base.size(v::LazyTilePixels) = (v.n,)
-Base.IndexStyle(::Type{<:LazyTilePixels}) = IndexLinear()
-Base.@propagate_inbounds function Base.getindex(v::LazyTilePixels, i::Int)
-    @boundscheck checkbounds(v, i)
-    k = searchsortedlast(v.offsets, i - 1)
-    return cell_id(v.complete, v.starts[k] + (i - 1 - v.offsets[k]))
-end
-DGG.Helpers.strictly_increasing(::LazyTilePixels) = true
+# A holding named by its tiles: the grid stores one index window per run of them,
+# not an index per pixel, which is what a source of 2.5e10 pixels needs.
+tileholding(sys, tiles) = DGG.PartialGrid(DGG.CellVector(
+    DGG.MultiLevelSet(sys, [CD.tilecell(sys, lat_s, lon_w) for (lat_s, lon_w) in tiles]); level=1))
 
 @testset "a sampler over a holding of tiles holds nothing" begin
     # Seven GLO-90 tiles, 7.0e6 posts: a seam, the 50-degree band edge and
-    # both pole rows. Indexing them would be 8 bytes a post, and used to be.
+    # both pole rows. Indexing them would be 8 bytes a post.
     sys = GLO90
     tiles = [(46, 10), (46, 11), (47, 10), (49, 10), (50, 10), (89, 0), (-90, 0)]
-    ids = LazyTilePixels(sys, tiles)
-    grid = DGG.PartialGrid(sys, 1, ids)
+    grid = tileholding(sys, tiles)
+    ids = DGG.cell_ids(grid)
     @test ncells(grid) == length(ids) ==
           sum(length(DGG.descendant_range(sys, CD.tilecell(sys, t...), 1)) for t in tiles)
     space = GridInterface.mockchunks(grid, DGG.Hierarchy.LevelChunks(0))
@@ -2862,20 +2838,20 @@ DGG.Helpers.strictly_increasing(::LazyTilePixels) = true
 end
 
 @testset "a post is found by its tile chunk or by the holding's ids alike" begin
-    # The same holding four ways: tiles as chunks over lazy and over listed
-    # ids, pixels as chunks (`mockchunks`; the sampler reads the grid's own tile
+    # The same holding four ways: tiles as chunks over index windows and over
+    # listed ids, pixels as chunks (`mockchunks`; the sampler reads the grid's own tile
     # windows, so the chunking changes no route), and a tile short of one pixel,
     # which sends that tile's posts to the search of the ids. All four answer
     # the complete lattice's stencil translated, entry for entry.
     sys = TWIN
     tiles = [(46, 10), (46, 11), (49, 10), (50, 10)]
     listed = tilepixels(sys, tiles)
-    lazy = LazyTilePixels(sys, tiles)
-    @test collect(lazy) == listed
+    windowed = tileholding(sys, tiles)
+    @test DGG.cell_ids(windowed) == listed
     dropped = CD.pixelcell(sys, CD.tilecell(sys, 46, 11), 7, 7)
     holey = filter(!=(dropped), listed)
     spaces = (
-        GridInterface.mockchunks(DGG.PartialGrid(sys, 1, lazy), DGG.Hierarchy.LevelChunks(0)),
+        GridInterface.mockchunks(windowed, DGG.Hierarchy.LevelChunks(0)),
         GridInterface.mockchunks(DGG.PartialGrid(sys, 1, listed), DGG.Hierarchy.LevelChunks(0)),
         GridInterface.mockchunks(DGG.PartialGrid(sys, 1, listed), DGG.Hierarchy.LevelChunks(1)),
         GridInterface.mockchunks(DGG.PartialGrid(sys, 1, holey), DGG.Hierarchy.LevelChunks(0)))

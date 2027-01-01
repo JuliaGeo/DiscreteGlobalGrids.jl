@@ -1063,11 +1063,6 @@ GridInterface.grid_extent(c::GridInterface.Subset{<:E1Subspace}) =
         asked = probe.index.queries[]
         @test collect(A) == vec(zeros(8, 4))
         @test probe.index.queries[] == asked
-
-        # And a cheap `chunkextent` agrees with the vector it is cheaper than.
-        raster = misalignedraster(16, 8, 5, 3)
-        @test [chunkextent(raster, c) for c in 1:nchunks(raster)] ==
-              chunkextents(raster)
     end
 
     @testset "`refine` reaches the plan through `plan_regrid` only" begin

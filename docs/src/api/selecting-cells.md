@@ -44,9 +44,11 @@ a mixed-level set uses hierarchy membership, which need not equal the union of
 its drawn polygons.
 
 `PartialGrid(sys, l, ids)` requires canonical, strictly ascending, unique IDs
-at the stated level. It retains `ids` by reference: later mutation can invalidate
-the region. It does not provide an owning constructor that normalizes ordinary
-unsorted input. `CellVector(sys, l, ids)` also requires strictly ascending IDs.
+at the stated level. It keeps the vector by reference and finds a cell by a search
+of it; for a region of many whole subtrees, build it from a compressed vector
+instead, as in `PartialGrid(CellVector(set; level=l))`. It does not normalize
+unsorted input. The order and the two end IDs are checked at once; an ID in
+between that the level does not hold throws when its index is first read. `CellVector(sys, l, ids)` also requires strictly ascending IDs.
 
 ```@docs
 AbstractCellVector

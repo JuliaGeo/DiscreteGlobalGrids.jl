@@ -155,8 +155,10 @@ halo_engine(sys::AuthalicSystem, c::AbstractCellID, target::Int,
     SubsetHaloIterator(subset, connectivity, engine)
 
 What [`halo`](@ref) returns, with `cells = true`, for a region that is not a
-rooted complete subtree. Construction is O(1); iteration uses an O(depth)
-frame stack and prunes with `subset_span`. Its size is unknown.
+rooted complete subtree. Over runs of cells of a sorted-subtree system,
+construction is O(1), iteration uses an O(depth) frame stack and prunes with
+`subset_span`, and the size is unknown. Over any other region the engine holds
+the collected halo.
 """
 struct SubsetHaloIterator{S,K<:Connectivity,E}
     subset::S
@@ -217,15 +219,12 @@ Base.length(it::HaloIndexIterator) = length(it.halo)
 Base.show(io::IO, it::HaloIndexIterator) =
     print(io, "HaloIndexIterator(", it.halo, ")")
 
-function Base.iterate(it::HaloIndexIterator)
-    r = iterate(it.halo)
-    r === nothing && return nothing
-    x, s = r
-    return (_halo_index(it.halo.engine, it.grid, x, s), s)
-end
+Base.iterate(it::HaloIndexIterator) = _iterate_indices(it, it.halo.engine)
+Base.iterate(it::HaloIndexIterator, state) = _iterate_indices(it, it.halo.engine, state)
 
-function Base.iterate(it::HaloIndexIterator, state)
-    r = iterate(it.halo, state)
+# An engine that holds the indices overrides this.
+@inline function _iterate_indices(it::HaloIndexIterator, _, state...)
+    r = iterate(it.halo, state...)
     r === nothing && return nothing
     x, s = r
     return (_halo_index(it.halo.engine, it.grid, x, s), s)
@@ -289,8 +288,7 @@ has no root ancestor or descendant range. Consequently, an absent interior cell
 is emitted when it touches a member.
 
 `complete` is `levelgrid(system, level)`, because subset adjacency is clipped to
-membership. Membership costs O(log(number of windows)) for [`CellVector`](@ref)
-and O(log(number of cells)) for [`PartialGrid`](@ref).
+membership. Membership costs O(log(number of windows)).
 """
 struct SubsetMembership{S,G}
     subset::S
@@ -312,35 +310,13 @@ How much of the index block `lo:hi` of the subset's own complete level the
 subset holds: `_SPAN_NONE`, `_SPAN_SOME` or `_SPAN_ALL`.
 
 The block is a node's [`descendant_range`](@ref DGG.descendant_range). Classification costs
-O(log(number of windows)) for [`CellVector`](@ref) and O(log(number of cells))
-for [`PartialGrid`](@ref), without scanning the block.
+O(log(number of windows)), without scanning the block.
 
-Both containers store cells in ascending index order, so full containment is
+Cells are stored in ascending index order, so full containment is
 decided by the endpoints plus a count: the
 stored entries between them number `hi - lo + 1` only if none is missing.
 """
 function subset_span end
-
-# Over a sorted id vector. Ids ascend with indices on
-# every system here — the same fact `_check_rooted` decides a whole vector's
-# ancestry by — so the block `lo:hi` maps to the id interval `[idlo, idhi]` and
-# one `searchsortedfirst` answers all three verdicts. The `ALL` case needs no
-# scan: the ids are strictly ascending, so `hi - lo + 1` of them between the two
-# endpoints inclusive is exactly the block with nothing missing.
-function subset_span(grid::PartialGrid, lo::Int, hi::Int)
-    ids = grid.ids
-    isempty(ids) && return _SPAN_NONE
-    idlo = cell_id(grid.complete, lo)
-    i = searchsortedfirst(ids, idlo)
-    i <= length(ids) || return _SPAN_NONE
-    idhi = cell_id(grid.complete, hi)
-    isless(idhi, @inbounds ids[i]) && return _SPAN_NONE
-    if @inbounds(ids[i]) == idlo
-        j = i + (hi - lo)
-        (j <= length(ids) && @inbounds(ids[j]) == idhi) && return _SPAN_ALL
-    end
-    return _SPAN_SOME
-end
 
 # --- the indexed test -------------------------------------------------------
 
@@ -722,13 +698,8 @@ Base.IteratorSize(::Type{<:ScanHaloEngine}) = Base.SizeUnknown()
 # Outside-ness, stated because the scan has nothing structural to lean on: it
 # meets every cell of the level, the subject's own descendants included, where
 # `_admit` would already have retired the subject subtree by integer range
-# containment. `SubsetMembership` is the one provider whose `_touches_subtree`
-# decides outside-ness itself, so it answers `true` here rather than paying for
-# the membership search twice — and it must, since a subset has no ancestor to
-# compare and a `rootlevel` below the shallowest level would throw.
-@inline _scan_outside(::Union{IndexedNeighbors,ForcedGeometry}, e, x) =
-    ancestor(e.system, x, e.rootlevel) != e.root
-@inline _scan_outside(::SubsetMembership, e, x) = true
+# containment.
+@inline _scan_outside(e, x) = ancestor(e.system, x, e.rootlevel) != e.root
 
 # The scan state already contains the index following the emitted cell.
 @inline _halo_index(::ScanHaloEngine, ::Any, ::Any, state::Int) = state - 1
@@ -738,7 +709,7 @@ function Base.iterate(e::ScanHaloEngine, p::Int)
     n = ncells(e.grid)
     while p <= n
         x = cell_id(e.grid, p)
-        if _scan_outside(e.provider, e, x) && _touches_subtree(e.provider, e, x)
+        if _scan_outside(e, x) && _touches_subtree(e.provider, e, x)
             return (x, p + 1)
         end
         p += 1
@@ -762,18 +733,6 @@ function outside_walk_engine(sys::AbstractHierarchicalGridSystem,
 end
 
 """
-    geometry_halo_engine(sys, c, target, connectivity)
-
-The generic walk forced onto [`ForcedGeometry`](@ref), whatever fast path the
-system would otherwise take. Not a public verb and not reachable from
-[`SubtreeHaloIterator`](@ref)'s keyword constructor: it exists so a test can
-build the oracle explicitly and hand it to the positional constructor.
-"""
-geometry_halo_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
-        target::Int, connectivity::Connectivity) =
-    outside_walk_engine(sys, c, target, connectivity, ForcedGeometry())
-
-"""
     subset_halo_engine(sys, subset, complete, target, connectivity)
 
 Return the outside-first engine for an arbitrary subset. It uses
@@ -782,9 +741,8 @@ range or cap. The subtree-skip fields are inert so an absent cell inside the
 subset's span can still be emitted as a halo cell. Nodes are descended only when
 the subset touches them or one of their same-level neighbours.
 
-`O(depth)` memory beyond the subset's own storage. A system with no
-[`descendant_range`](@ref DGG.descendant_range) gets [`ScanHaloEngine`](@ref), for the same reason it
-does at a subtree.
+`O(depth)` memory beyond the subset's own storage. `sys` has sorted subtrees; the
+halo of a subset of any other system is collected from its members instead.
 
 This is not a system extension point because its subject is an arbitrary
 membership predicate rather than a root cell.
@@ -794,9 +752,6 @@ function subset_halo_engine(sys::AbstractHierarchicalGridSystem, subset,
     provider = SubsetMembership(subset, complete)
     seed = first(rootcells(sys))
     nolevel = first(levels(sys)) - 1
-    has_sorted_subtrees(sys) ||
-        return ScanHaloEngine(sys, complete, seed, nolevel, target, provider,
-            connectivity)
     return OutsideWalkEngine(sys, complete, seed, nolevel, target, 1, 0,
         full_sphere_cap(), rootcells(sys), provider, connectivity)
 end

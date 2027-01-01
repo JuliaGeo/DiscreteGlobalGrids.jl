@@ -29,10 +29,12 @@ import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     lattice_decode, lattice_cell, face_orientation,
     hex_child_direction, seeded_border_engine
 import ..DiscreteGlobalGrids: Helpers
-import ..Hierarchy: MultiLevelSet, iscontained, coarsest_contained
+import ..Hierarchy
+import ..Hierarchy: MultiLevelSet, iscontained, coarsest_contained,
+    AnyHierarchyCursor, GlobalKeys, hierarchy_tree, node_indices
 import ..Fallbacks
 import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid, PartialGrid,
-    PackageGrid, SubtreeIds, _is_rooted, _placeholder_root,
+    LevelGrid, PackageGrid,
     cellkey, idkey, disc_ids, ring_ids,
     EdgeCellIterator, InnerCellIterator, collect_subtree,
     MortonCurve, quadrant_step, _SQUARE_CAP,
@@ -71,7 +73,6 @@ const Cap = GO.UnitSpherical.SphericalCap{Float64}
 # The halo is the outside face of the boundary `Fallbacks`' subtree iterators
 # walk the inside of, and it reuses that file's stack vocabulary.
 include("halo.jl")
-include("cursor.jl")
 include("treeify.jl")
 # Every cursor that derives a node extent rather than storing one reads the
 # same per-task tables.

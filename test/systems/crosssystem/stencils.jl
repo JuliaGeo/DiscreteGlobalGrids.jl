@@ -208,15 +208,15 @@ end
             @test adjacency(sub; connectivity = conn) ==
                   [neighbors(sub, p, 1; connectivity = conn) for p in 1:ncells(sub)]
         end
-        @test (EN._whole_subtree_range(sub) !== nothing) == has_sorted_subtrees(sys)
-        @test EN._whole_subtree_range(scattered(sys, leaf)) === nothing
+        @test (EN._subtree_root(sub) !== nothing) == has_sorted_subtrees(sys)
+        @test EN._subtree_root(scattered(sys, leaf)) === nothing
         # Rooted but not WHOLE: the root is there, one descendant is not, and
         # "interior" stops meaning "every neighbour is present". The generic
         # route is the only correct one, and the gate has to say so.
         root = cell_id(levelgrid(sys, base), 3)
         ids = descendants(sys, root, leaf)
         part = PartialGrid(sys, leaf, ids[1:(end-1)]; root)
-        @test EN._whole_subtree_range(part) === nothing
+        @test EN._subtree_root(part) === nothing
         @test adjacency(part) == [neighbors(part, p, 1) for p in 1:ncells(part)]
     end
 
@@ -432,8 +432,8 @@ end
         root = cell_id(levelgrid(sys, base), 3)
         blocked = descendant_grid(sys, root, leaf)
         member = PartialGrid(sys, leaf, descendants(sys, root, leaf))
-        (EN._whole_subtree_range(blocked) !== nothing &&
-         EN._whole_subtree_range(member) === nothing) || push!(paths, (syslabel(sys), :gate))
+        (EN._subtree_root(blocked) !== nothing &&
+         EN._subtree_root(member) === nothing) || push!(paths, (syslabel(sys), :gate))
         for conn in (Vertex(), Edge())
             halo_pos = collect(halo(blocked; connectivity = conn))
             adjacency(blocked, halo_pos; connectivity = conn) ==

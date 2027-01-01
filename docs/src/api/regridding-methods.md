@@ -69,14 +69,15 @@ DGGS](../tutorials/between_grids.md) compares both methods at two resolutions.
 ## Missing data
 
 `missingpolicy` decides what a destination cell holds when some of the source
-under it is missing. `Weighted(t)` divides by the valid weight and blanks a cell
-whose valid weight falls below `t` of the total.
+under it is missing. `Weighted(t)` divides by the weight of the source
+cells that have data, and blanks a cell when that weight falls below `t` of the
+total.
 
 For example, `Weighted(0.5)` marks a coastal cell missing when only 30% of
-its total weight comes from valid source values. For point interpolation,
-`Weighted(1)` requires the full interpolation weight to be valid. Use it when
+its total weight comes from source cells that have data. For point interpolation,
+`Weighted(1)` requires every sample in the stencil to have data. Use it when
 you want missing samples to leave gaps; lower thresholds allow normalization
-over the valid samples.
+over the samples that have data.
 
 The policy and conservative-method reference:
 
@@ -115,8 +116,8 @@ otherwise. A raster in is a raster out, declaring what it was handed:
 | a `Raster` declaring no `missingval` | a `Raster` declaring `NaN` | `NaN` |
 | a `DimArray`, or a bare array | the same wrapper it came in as, with no nodata to declare | `missing` when the element type holds it, `NaN` otherwise |
 
-The `missingval` keyword names the nodata of the whole regrid: invalid on the
-way in, written on the way out. Give it a value the destination element type
+The `missingval` keyword names the nodata of the whole regrid: read as
+no data on the way in, written on the way out. Give it a value the destination element type
 holds and the result stays concrete, which is what makes
 
 ```julia

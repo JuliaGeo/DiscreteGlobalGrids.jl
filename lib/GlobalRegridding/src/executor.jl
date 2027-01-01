@@ -1,55 +1,63 @@
 # Shared accumulation, finalization, and array-shaping logic.
 
-# Validity
+# Which source cells have data
 
-# `missing` and NaN are invalid by default.
-@inline _isvalid(::Missing) = false
-@inline _isvalid(x::AbstractFloat) = !isnan(x)
-@inline _isvalid(::Any) = true
+# A value is data unless it is `missing`, NaN or the nodata sentinel. `false` is
+# data: only a separate mask array reads a `Bool` as "has data".
+@inline _has_data(::Missing) = false
+@inline _has_data(x::AbstractFloat) = !isnan(x)
+@inline _has_data(::Any) = true
 
-# Invalid entries contribute zero.
+# Cells without data contribute zero.
 @inline _value(::Missing) = 0.0
 @inline _value(x::AbstractFloat) = isnan(x) ? 0.0 : Float64(x)
 @inline _value(x::Real) = Float64(x)
 
-# Valid entries contribute one to coverage; booleans act as explicit masks.
-@inline _validity(::Missing) = 0.0
-@inline _validity(x::Bool) = x ? 1.0 : 0.0
-@inline _validity(x::AbstractFloat) = isnan(x) ? 0.0 : 1.0
-@inline _validity(::Real) = 1.0
-
 # `isequal` keeps sentinel comparisons total for `missing` values.
-@inline _isvalid(x, ::Nothing) = _isvalid(x)
-@inline _isvalid(x, missingval) = _isvalid(x) && !isequal(x, missingval)
+@inline _has_data(x, ::Nothing) = _has_data(x)
+@inline _has_data(x, missingval) = _has_data(x) && !isequal(x, missingval)
 @inline _value(x, ::Nothing) = _value(x)
 @inline _value(x, missingval) = isequal(x, missingval) ? 0.0 : _value(x)
-@inline _validity(x, ::Nothing) = _validity(x)
-@inline _validity(x, missingval) = isequal(x, missingval) ? 0.0 : _validity(x)
+
+"""
+    CheckSource()
+
+The `mask` argument of [`applyblock!`](@ref) that tests each source value for
+`missing`, NaN and the nodata sentinel. A `false` value is data.
+"""
+struct CheckSource end
+
+# Whether source cell `k`, holding `x`, has data under the given mask.
+@inline _has_data_at(::CheckSource, k, x, missingval) = _has_data(x, missingval)
+@inline _has_data_at(mask::AbstractVector{Bool}, k, x, missingval) =
+    (@inbounds mask[k]) && _has_data(x, missingval)
 
 """
     isknownempty(data, ndchunk::Tuple{Vararg{AbstractUnitRange}}) -> Bool
 
-Return whether N-D storage chunk `ndchunk` contains no valid values, without
-reading it. Defaults to `false`. A `true` result permits skipping reads and
-matvecs; zeros are valid data and must not be reported empty. Backend adapters
+Return whether N-D storage chunk `ndchunk` has no data, without reading
+it. Defaults to `false`. A `true` result permits skipping reads and
+matvecs; zeros are data and must not be reported empty. Backend adapters
 may specialize this hook.
 """
 isknownempty(data, ndchunk::Tuple{Vararg{AbstractUnitRange}}) = false
 
-# Skip validity scans for element types that cannot hold invalid values.
-_canbeinvalid(::Type{T}) where {T} = !(T <: Real) || T <: AbstractFloat || Missing <: T
+# Skip the scan for element types whose every value is data.
+_can_lack_data(::Type{T}) where {T} = !(T <: Real) || T <: AbstractFloat || Missing <: T
 
 """
-    anyinvalid(src, missingval = nothing) -> Bool
+    has_data_everywhere(src, missingval = nothing) -> Bool
 
-Return whether `src` contains an invalid value. Avoid scanning when its element
-type cannot contain one and no sentinel is declared.
+Return whether every value of `src` is data: not `missing`, NaN or `missingval`.
+Nothing is scanned when the element type holds neither `missing` nor NaN and no
+sentinel is declared.
 """
-anyinvalid(src::AbstractArray) =
-    _canbeinvalid(eltype(src)) ? any(!_isvalid, src) : false
+has_data_everywhere(src::AbstractArray) =
+    _can_lack_data(eltype(src)) ? all(_has_data, src) : true
 
-anyinvalid(src::AbstractArray, ::Nothing) = anyinvalid(src)
-anyinvalid(src::AbstractArray, missingval) = any(x -> !_isvalid(x, missingval), src)
+has_data_everywhere(src::AbstractArray, ::Nothing) = has_data_everywhere(src)
+has_data_everywhere(src::AbstractArray, missingval) =
+    all(x -> _has_data(x, missingval), src)
 
 # The blank an element type carries on its own, or `nothing` where it carries
 # none: `Extensive` writes every cell, so a destination that could never be
@@ -93,18 +101,25 @@ function addreference!(ref::AbstractVector{Float64}, block::WeightBlock)
 end
 
 """
-    applyblock!(num, cover, block::WeightBlock, src, valid = nothing, ref = nothing,
+    applyblock!(num, cover, block::WeightBlock, src, mask = nothing, ref = nothing,
                 missingval = nothing)
 
-Accumulate one source chunk into weighted sums `num` and valid coverage `cover`.
-`src` follows source-chunk cell order. `valid = nothing` asserts all values are
-valid and uses `ref` when supplied; otherwise `valid` is a same-length mask or
-the source itself. `missingval` adds a nodata sentinel. This function allocates
-nothing.
+Add one source chunk to the weighted sums `num` and to `cover`, the weight of
+the source cells that have data.
+
+`src` follows source-chunk cell order. `mask` says which source cells have data:
+
+  - `nothing` asserts that all of them do, and adds `ref` to `cover` when given.
+  - [`CheckSource`](@ref)`()` tests each value of `src`. A `false` value is data.
+  - A `Bool` vector as long as `src` holds `true` for each cell that counts.
+    `missing`, NaN and sentinel values of `src` are still left out.
+
+`missingval` is the nodata sentinel. Throws `DimensionMismatch` when the lengths
+do not match the block. Allocates nothing.
 """
 function applyblock!(num::AbstractVector{Float64}, cover::AbstractVector{Float64},
     block::WeightBlock, src::AbstractVector,
-    valid::Union{Nothing,AbstractVector} = nothing,
+    mask::Union{Nothing,CheckSource,AbstractVector{Bool}} = nothing,
     ref::Union{Nothing,AbstractVector{Float64}} = nothing,
     missingval = nothing)
     W = block.weights
@@ -114,7 +129,7 @@ function applyblock!(num::AbstractVector{Float64}, cover::AbstractVector{Float64
         "$(length(num)) and $(length(cover))"))
     size(W, 2) == length(src) || throw(DimensionMismatch(
         "block expects $(size(W, 2)) source cells, got $(length(src))"))
-    if valid === nothing
+    if mask === nothing
         _accumulate!(num, W, src, missingval)
         if ref === nothing
             addreference!(cover, block)
@@ -124,12 +139,18 @@ function applyblock!(num::AbstractVector{Float64}, cover::AbstractVector{Float64
             end
         end
     else
-        Base.require_one_based_indexing(valid)
-        length(valid) == length(src) || throw(DimensionMismatch(
-            "validity mask has $(length(valid)) entries, source has $(length(src))"))
-        _accumulate!(num, cover, W, src, valid, missingval)
+        _checkmask(mask, src)
+        _accumulate!(num, cover, W, src, mask, missingval)
     end
     return num
+end
+
+_checkmask(::CheckSource, src) = nothing
+function _checkmask(mask::AbstractVector{Bool}, src)
+    Base.require_one_based_indexing(mask)
+    length(mask) == length(src) || throw(DimensionMismatch(
+        "has-data mask has $(length(mask)) entries, source has $(length(src))"))
+    return nothing
 end
 
 # Very sparse blocks locate columns from nonzeros; denser blocks scan columns.
@@ -139,7 +160,7 @@ end
 # Locate the column owning nonzero index `p`.
 @inline _columnof(cols::Vector{Int}, p::Int) = searchsortedlast(cols, p)
 
-# Accumulate values when all entries are valid.
+# Accumulate values when every source cell has data.
 function _accumulate!(num::AbstractVector{Float64}, W::SparseMatrixCSC,
     src::AbstractVector, missingval = nothing)
     rows = SparseArrays.rowvals(W)
@@ -187,7 +208,7 @@ end
 
 # Accumulate values and coverage in one pass.
 function _accumulate!(num::AbstractVector{Float64}, cover::AbstractVector{Float64},
-    W::SparseMatrixCSC, src::AbstractVector, valid::AbstractVector, missingval = nothing)
+    W::SparseMatrixCSC, src::AbstractVector, mask, missingval = nothing)
     rows = SparseArrays.rowvals(W)
     vals = SparseArrays.nonzeros(W)
     cols = SparseArrays.getcolptr(W)
@@ -197,14 +218,14 @@ function _accumulate!(num::AbstractVector{Float64}, cover::AbstractVector{Float6
         @inbounds while p <= nz
             k = _columnof(cols, p)
             p2 = cols[k+1] - 1
-            x = _value(src[k], missingval)
-            m = _validity(valid[k], missingval)
-            if !(iszero(x) && iszero(m))
+            s = src[k]
+            if _has_data_at(mask, k, s, missingval)
+                x = _value(s)
                 for q in p:p2
                     j = rows[q]
                     v = vals[q]
                     num[j] += v * x
-                    cover[j] += v * m
+                    cover[j] += v
                 end
             end
             p = p2 + 1
@@ -214,29 +235,29 @@ function _accumulate!(num::AbstractVector{Float64}, cover::AbstractVector{Float6
     @inbounds for k in axes(W, 2)
         p1, p2 = cols[k], cols[k+1] - 1
         p1 > p2 && continue
-        x = _value(src[k], missingval)
-        m = _validity(valid[k], missingval)
-        (iszero(x) && iszero(m)) && continue
+        s = src[k]
+        _has_data_at(mask, k, s, missingval) || continue
+        x = _value(s)
         for p in p1:p2
             j = rows[p]
             v = vals[p]
             num[j] += v * x
-            cover[j] += v * m
+            cover[j] += v
         end
     end
     return num
 end
 
 function _accumulate!(num::AbstractVector{Float64}, cover::AbstractVector{Float64},
-    W::AbstractMatrix, src::AbstractVector, valid::AbstractVector, missingval = nothing)
+    W::AbstractMatrix, src::AbstractVector, mask, missingval = nothing)
     @inbounds for k in axes(W, 2)
-        x = _value(src[k], missingval)
-        m = _validity(valid[k], missingval)
-        (iszero(x) && iszero(m)) && continue
+        s = src[k]
+        _has_data_at(mask, k, s, missingval) || continue
+        x = _value(s)
         for j in axes(W, 1)
             v = W[j, k]
             num[j] += v * x
-            cover[j] += v * m
+            cover[j] += v
         end
     end
     return num
@@ -249,8 +270,8 @@ end
 
 Finalize one destination chunk after all source blocks have accumulated.
 
-`num` is the weighted sum with invalid sources contributing zero, `cover` the
-weight of the sources that were valid, and `total` the reference weight the
+`num` is the weighted sum over the source cells that have data, `cover` the
+weight of those cells, and `total` the reference weight the
 applied blocks accumulated ([`addreference!`](@ref)) — the denominator the
 method reported, or the row sums when it reported none.
 
@@ -258,7 +279,7 @@ method reported, or the row sums when it reported none.
   - [`Weighted`](@ref)`(t)`: `num / cover`, blank where `cover ≤ 0` or
     `cover < t · total`.
 
-`Weighted` always normalizes by valid coverage and applies its threshold against
+`Weighted` always normalizes by `cover` and applies its threshold against
 `total`. `missingval` is the sentinel blanked cells receive, and defaults to
 `missing` when `out` holds it and NaN otherwise ([`outputmissingval`](@ref)).
 `Extensive` returns raw sums and never blanks.
@@ -513,7 +534,8 @@ function applyplan!(out::AbstractMatrix, plan::DirectPlan, src::AbstractMatrix,
         fill!(num, 0.0)
         fill!(cover, 0.0)
         x = view(src, :, s)
-        applyblock!(num, cover, block, x, anyinvalid(x, mv) ? x : nothing, ref, mv)
+        applyblock!(num, cover, block, x,
+            has_data_everywhere(x, mv) ? nothing : CheckSource(), ref, mv)
         finalize!(view(out, :, s), num, cover, ref, policy, missingval)
     end
     return out

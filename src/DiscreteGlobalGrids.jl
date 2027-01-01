@@ -110,7 +110,7 @@ import GridInterface: ncells, cell_id, cell_boundary, cell_corners, cell_centroi
 # it). Its verbs are imported, extended and re-exported exactly like
 # GridInterface's.
 include("Hierarchy.jl")
-using .Hierarchy: MultiLevelSet, iscontained, coarsest_contained
+using .Hierarchy: MultiLevelSet, iscontained, coarsest_contained, node_cell
 import .Hierarchy: AbstractHierarchicalGridSystem, level, system,
     levels, levelgrid, rootcells, children, descendant_extent, ancestor,
     descendant_range, has_sorted_subtrees, has_congruent_refinement, cell_ids
@@ -141,6 +141,7 @@ using GlobalRegridding: Conservative, NearestCell, DirectNearest,
     TreeLocator, AnalyticLocator
 
 include("Helpers/Helpers.jl")
+include("forwarding.jl")
 
 # GeometryOps adapters stay outside the dependency-free `Helpers` module.
 include("core/manifolds.jl")
@@ -159,7 +160,7 @@ using .Fallbacks: HierarchicalLevelGrid, PartialGrid, AuthalicGrid, AuthalicSyst
     PackageGrid,
     EdgeCellIterator, InnerCellIterator
 
-using .Engine: HierarchicalGridCursor, TiledRasterCursor, node_cell,
+using .Engine: TiledRasterCursor,
     level_ranges,
     CellVector, cellset, covering, covering_indices, predicate_indices,
     CentroidIn, QueryPredicate,
@@ -370,7 +371,6 @@ public RegionSide
 # The inexact size estimate `Base.IteratorSize` has no slot for.
 public sizehint
 public SubsetIndexedCell
-public HierarchicalGridCursor
 # The cell a cursor node stands for; `nothing` at the synthetic root.
 public node_cell
 public TiledRasterCursor

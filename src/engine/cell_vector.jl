@@ -10,20 +10,26 @@
 
 # Parallel vectors allow both searches to use `searchsortedfirst` without
 # deriving range endpoints for each lookup.
-struct RangeWindows
+struct RangeWindows <: AbstractVector{Int}
     starts::Vector{Int}
     stops::Vector{Int}
     offsets::Vector{Int}     # offsets[j] = cells in windows 1:j
 end
 
-struct IndexWindows
+struct IndexWindows <: AbstractVector{Int}
     indices::Vector{Int}   # sorted, strictly ascending
 end
 
 const CellWindows = Union{RangeWindows,IndexWindows}
 
-Base.length(w::RangeWindows) = isempty(w.offsets) ? 0 : @inbounds w.offsets[end]
-Base.length(w::IndexWindows) = length(w.indices)
+Base.size(w::RangeWindows) = (isempty(w.offsets) ? 0 : @inbounds(w.offsets[end]),)
+Base.size(w::IndexWindows) = size(w.indices)
+Base.IndexStyle(::Type{<:CellWindows}) = Base.IndexLinear()
+Base.@propagate_inbounds function Base.getindex(w::CellWindows, k::Int)
+    @boundscheck checkbounds(w, k)
+    return leafindex(w, k)
+end
+GridInterface.is_strictly_ascending(::CellWindows) = true
 
 nwindows(w::RangeWindows) = length(w.starts)
 nwindows(w::IndexWindows) = length(w.indices)
@@ -76,6 +82,14 @@ leafindices(w::CellWindows) = (leafindex(w, k) for k in 1:length(w))
     @inbounds first_local = first_base + first_global - w.starts[first_run] + 1
     @inbounds last_local = last_base + last_global - w.starts[last_run] + 1
     return (first_local, last_local)
+end
+
+# A search of the windows in place of one over the indices they stand for.
+Base.searchsortedfirst(w::IndexWindows, p::Integer) = searchsortedfirst(w.indices, p)
+function Base.searchsortedfirst(w::RangeWindows, p::Integer)
+    j = searchsortedfirst(w.stops, p)
+    base = j == 1 ? 0 : @inbounds w.offsets[j-1]
+    return j > length(w.stops) ? base + 1 : base + max(0, Int(p) - @inbounds(w.starts[j])) + 1
 end
 
 @inline function subset_window_bounds(w::IndexWindows, lo::Int, hi::Int)
@@ -249,19 +263,12 @@ struct CellVector{ID,W<:CellWindows,G,B} <: AbstractCellVector{ID}
     backing::B               # what it was built from, or `nothing` when derived
 end
 
-@inline subset_window_bounds(cv::CellVector, lo::Int, hi::Int) =
-    subset_window_bounds(cv.windows, lo, hi)
-
-# A compressed `CellVector` already stores complete-grid index runs.  Consult
-# those runs directly during cursor descent: generic `searchsorted*` over the
-# logical vector makes every comparison pay a second binary search plus cell-ID
-# decoding.
-@inline function _partial_child_window(
-        ids::CellVector, complete, range, first_index::Int, last_index::Int)
-    lo, hi = subset_window_bounds(ids, Int(first(range)), Int(last(range)))
-    lo = max(lo, first_index)
-    hi = min(hi, last_index)
-    return hi < lo ? (first_index, first_index - 1) : (lo, hi)
+# A `CellVector` stores complete-grid index runs. Tree descent reads them
+# directly: a generic `searchsorted*` over the logical vector would pay a second
+# binary search per comparison.
+@inline function Hierarchy._key_window(w::CellWindows, sys, ref::Int, r, lo::Int, hi::Int)
+    a, b = subset_window_bounds(w, Int(first(r)), Int(last(r)))
+    return (max(a, lo), min(b, hi))
 end
 
 function CellVector(windows::CellWindows, grid, backing)
@@ -318,6 +325,18 @@ CellVector(sys::AbstractHierarchicalGridSystem, l::Integer, ids::AbstractVector)
 CellVector(cv::CellVector) = cv
 
 CellVector(s::GridInterface.Subset) = CellVector(parent(s))[parentindices(s)]
+CellVector(grid::PartialGrid) = CellVector(_cell_windows(grid.cells), parent(grid), grid)
+
+# The windows of a subset's indices, which are its own when it was built from some.
+_cell_windows(cells::CellWindows) = cells
+_cell_windows(cells::AbstractUnitRange{Int}) = _range_windows((cells,))
+_cell_windows(cells::AbstractVector{Int}) = _windows(convert(Vector{Int}, cells))
+
+# What `PartialGrid(sys, level, cv)` stores.
+function _level_indices(complete, cv::CellVector)
+    _same_grid(cv, complete) || throw(ArgumentError("$cv is not a vector of cells of $complete"))
+    return cv.windows
+end
 
 # A complete level occupies indices `1:ncells`; proper subsets are resolved
 # cell by cell.
@@ -326,18 +345,6 @@ function _grid_windows(grid, complete)
     n == ncells(complete) && return _range_windows((1:n,))
     return _windows(_grid_indices(grid, complete))
 end
-
-# A rooted, sorted subtree maps directly to one index window.
-function _grid_windows(grid::PartialGrid{<:Any,<:SubtreeIds}, complete)
-    ids = grid.ids
-    ids.n == 0 && return _empty_windows()
-    return _range_windows((ids.first:(ids.first+ids.n-1),))
-end
-
-# Reuse the windows when converting a `CellVector`-backed `PartialGrid` back to
-# a vector.
-_grid_windows(grid::PartialGrid{<:Any,<:CellVector}, complete) =
-    grid.ids.windows
 
 function _grid_indices(grid, complete)
     out = Vector{Int}(undef, ncells(grid))
@@ -408,11 +415,12 @@ function _subset(cv::CellVector, idx::AbstractArray{<:Integer})
 end
 
 # Ascending leaf-grid indices imply ascending canonical ids.
-Helpers.strictly_increasing(::CellVector) = true
 
 # Whether two collections index one complete grid, so that their windows compare.
 _same_grid(a, b) = level(a) === nothing ? a.grid == b.grid :
                    system(a) == system(b) && level(a) == level(b)
+
+_same_grid(cv::CellVector, complete::LevelGrid) = cv.grid == complete
 
 # One grid and equal logical windows imply elementwise equality.
 Base.:(==)(a::CellVector, b::CellVector) = _same_grid(a, b) && a.windows == b.windows
@@ -459,6 +467,13 @@ cellset(cv::CellVector) = _origin(cv, cv.backing)
 _origin(::CellVector, backing) = backing
 _origin(cv::CellVector, ::Nothing) = GridInterface.gridify(cv)
 
+# A subset's storage is carved out of a complete level, so its global index is
+# that level's — the number two different subsets of one level agree on.
+function globalindex(cv::CellVector, c::CellName)
+    i = globalindex(cv.grid, c)
+    return i === nothing || windowindex(cv.windows, i) === nothing ? nothing : i
+end
+
 """
     localindex(cv::CellVector, c) -> Union{Int,Nothing}
 
@@ -467,10 +482,6 @@ it — including when `c` is at another level. The inverse of `cv[k]`, and the
 half of the bijection every selection ends at. A point's local index is
 [`cellat`](@ref)`(cv, p)`.
 """
-# A subset's storage is carved out of a complete level, so its global index is
-# that level's — the number two different subsets of one level agree on.
-globalindex(cv::CellVector, c::CellName) = globalindex(cv.grid, c)
-
 localindex(cv::CellVector, c::AbstractCellID) = _windowed_index(cv, c)
 localindex(cv::CellVector, c::Integer) = _windowed_index(cv, c)
 
@@ -509,21 +520,16 @@ subset_span(cv::CellVector, lo::Int, hi::Int) = span_windows(cv.windows, lo, hi)
 """
     PartialGrid(cv::CellVector) -> PartialGrid
 
-Return a grid whose index `k` is `cv[k]`. Construction is O(1) and keeps the
-ids lazy, so data indexed by the vector needs no permutation.
+The grid whose index `k` is `cv[k]`, so data indexed by the vector needs no
+permutation. It is O(1): the grid stores the vector's own windows.
 
-A vector built from a rooted `PartialGrid` returns that grid, preserving its
-root and bucket size. Other vectors return an unrooted grid because their
-windows do not identify an ancestor.
+A vector built from a `PartialGrid` returns that grid, root included. Other
+vectors return an unrooted grid because their windows do not identify an
+ancestor.
 """
 PartialGrid(cv::CellVector) = _partial_grid(cv, cv.backing)
-
-# Preserve a rooted backing grid. Rebuild unrooted grids around the compressed
-# vector so membership continues to use its windows.
-_partial_grid(cv::CellVector, pg::PartialGrid) =
-    _is_rooted(pg) ? pg : PartialGrid(system(cv), level(cv), _bare(cv, pg))
-_partial_grid(cv::CellVector, backing) =
-    PartialGrid(system(cv), level(cv), _bare(cv, backing))
+_partial_grid(::CellVector, grid::PartialGrid) = grid
+_partial_grid(cv::CellVector, backing) = GridInterface.Subset(cv.grid, cv.windows)
 
 """
     GridInterface.gridify(cv::CellVector) -> grid
@@ -540,15 +546,11 @@ end
 # Every global index the windows hold, ascending.
 _leaf_indices(w::CellWindows) = Int[p for (lo, hi) in intervals(w) for p in lo:hi]
 
-# Delegate membership to the compressed vector to avoid decoding one id per
-# binary-search probe. Spell the system parameter with its declared bound to
-# keep this method more specific than the general `PartialGrid` method.
-localindex(grid::PartialGrid{<:AbstractHierarchicalGridSystem,<:CellVector},
-    c::AbstractCellID) = localindex(grid.ids, c)
-
-# Preserve an already bare vector; otherwise drop its backing.
-_bare(cv::CellVector, backing) = CellVector(cv.windows, cv.grid, nothing)
-_bare(cv::CellVector, ::Nothing) = cv
+# One search of the windows, where GridInterface's would be a search and a read.
+function localindex(grid::PartialGrid{<:Any,<:CellWindows}, c::AbstractCellID)
+    i = localindex(parent(grid), c)
+    return i === nothing ? nothing : windowindex(grid.cells, i)
+end
 
 # --- selecting a region ----------------------------------------------------
 

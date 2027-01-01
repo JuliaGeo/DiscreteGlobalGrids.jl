@@ -1,118 +1,115 @@
-# A `PartialGrid` is a sorted subset of one system level. Grid indices match
-# indices in its id vector. Rooted subsets start tree descent at their root.
+# A region of one level: a `GridInterface.Subset` of a level grid. GridInterface
+# answers traits, location and geometry by index for it. The methods here are the
+# ones that take a typed id, which GridInterface's subsets have no form for, and
+# the ones that a subset built from ids answers without an index.
+
+# The complete level grids this package builds.
+const LevelGrid = Union{HierarchicalLevelGrid,AuthalicGrid{<:HierarchicalLevelGrid}}
 
 """
-    SubtreeIds(grid, first, n) <: AbstractVector
+    PartialGrid(sys, level, ids; root = nothing)
 
-Lazy ids for `n` consecutive indices of a complete level grid. This provides
-`O(1)` construction for rooted subsets in sorted-subtree systems.
+A subset of `levelgrid(sys, level)`: the `GridInterface.Subset` of that level
+grid, which `GridInterface.subset(levelgrid(sys, level), indices)` and
+`chunks(levelgrid(sys, level))` also return.
+
+`ids` are strictly ascending ids at `level`, stored by reference: naming a cell
+and finding one are a read and a search of `ids`, and [`parentindices`](@ref)
+resolves an id to its index in the complete level when it is read. The order and
+the two end ids are checked on construction; an id between them that the level
+does not hold throws an `ArgumentError` when its index is read. A
+[`CellVector`](@ref) is taken over as it is, windows and all.
+
+`root` declares a cell that every member descends from. Trees start at it, and a
+region that is the whole subtree of its root has its halo and border walked by
+the system's own engine. [`descendant_grid`](@ref) is the constructor for a whole
+subtree.
 """
-struct SubtreeIds{G,ID} <: AbstractVector{ID}
+const PartialGrid{G<:LevelGrid,V<:AbstractVector{Int},R} = GridInterface.Subset{G,V,R}
+
+function PartialGrid(sys::AbstractHierarchicalGridSystem, l::Integer, ids::AbstractVector;
+        root=nothing)
+    complete = levelgrid(sys, Int(l))
+    cells = _level_indices(complete, ids)
+    root === nothing || _check_root(sys, root, Int(l), cells)
+    return GridInterface.Subset(complete, cells; root)
+end
+
+"""
+    IdIndices(ids, grid) <: AbstractVector{Int}
+
+The indices in the complete level `grid` of the strictly ascending `ids`, each
+resolved when it is read. Ids ascend with their indices, so a search for an index
+is one for its id.
+"""
+struct IdIndices{ID,I<:AbstractVector{ID},G<:LevelGrid} <: AbstractVector{Int}
+    ids::I
     grid::G
-    first::Int
-    n::Int
 end
 
-function SubtreeIds(grid, first::Integer, n::Integer)
-    ID = typeof(cell_id(grid, Int(first)))
-    return SubtreeIds{typeof(grid),ID}(grid, Int(first), Int(n))
+Base.size(w::IdIndices) = size(w.ids)
+Base.IndexStyle(::Type{<:IdIndices}) = Base.IndexLinear()
+Base.@propagate_inbounds function Base.getindex(w::IdIndices, k::Int)
+    c = w.ids[k]
+    i = localindex(w.grid, c)
+    i === nothing && _throw_not_held(w.grid, c)
+    return i
+end
+GridInterface.is_strictly_ascending(w::IdIndices) = Helpers.strictly_increasing(w.ids)
+
+function Base.searchsortedfirst(w::IdIndices, i::Integer, lo::T, hi::T,
+        o::Base.Order.ForwardOrdering) where {T<:Integer}
+    i < 1 && return lo
+    i > ncells(w.grid) && return hi + one(T)
+    return searchsortedfirst(w.ids, cell_id(w.grid, Int(i)), lo, hi, o)
+end
+function Base.searchsortedlast(w::IdIndices, i::Integer, lo::T, hi::T,
+        o::Base.Order.ForwardOrdering) where {T<:Integer}
+    i < 1 && return lo - one(T)
+    i > ncells(w.grid) && return hi
+    return searchsortedlast(w.ids, cell_id(w.grid, Int(i)), lo, hi, o)
 end
 
-Base.size(v::SubtreeIds) = (v.n,)
-Base.IndexStyle(::Type{<:SubtreeIds}) = Base.IndexLinear()
+@noinline _throw_not_held(grid, c) = throw(ArgumentError(
+    "$c is not a level-$(level(grid)) cell of $(nameof(typeof(system(grid))))"))
 
-# The check is written out rather than left to Base: a `getindex(::T, ::Int)`
-# defined directly is the whole method, so without it an index past the end
-# resolves an id from the NEXT subtree instead of throwing — and `PartialGrid`'s
-# `cell_id`, which the index contract says bounds-checks, is this call.
-Base.@propagate_inbounds function Base.getindex(v::SubtreeIds, i::Int)
-    @boundscheck checkbounds(v, i)
-    return cell_id(v.grid, v.first + i - 1)
+function _level_indices(complete, ids)
+    sys = system(complete)
+    ID = first(cellidtypes(sys))
+    eltype(ids) === ID || throw(ArgumentError(
+        "ids must be a $ID vector for $(typeof(sys)), got eltype $(eltype(ids))"))
+    return IdIndices(ids, complete)
 end
 
-# Indices of a complete level grid ascend in canonical id order, so the O(n)
-# verification `PartialGrid` runs on an arbitrary vector has nothing to find.
-Helpers.strictly_increasing(::SubtreeIds) = true
-
-"""
-    PartialGrid(sys, level, ids; bucket_size = 0, root = nothing)
-
-A subset of `levelgrid(sys, level)`. `ids` must be strictly ascending canonical
-ids at `level` and is stored by reference without copying or reordering.
-
-[`descendant_grid`](@ref) is the constructor for the subtree case, and the one spelling
-of it.
-
-# Keywords
-
-  - `bucket_size` stops descent at that many stored cells; `0` reaches cells.
-  - `root` declares a common ancestor and starts descent there.
-
-# What is checked
-
-Validation covers the level, id type, strict ascent, endpoint levels, and rooted
-endpoint ancestry. For sorted subtrees, endpoint checks cover the entire vector.
-
-Interior ids are not individually validated; a bad one surfaces at the first
-geometry call that decodes it.
-"""
-struct PartialGrid{S<:AbstractHierarchicalGridSystem,V<:AbstractVector,ID,G}
-    system::S
-    level::Int
-    ids::V
-    complete::G          # `levelgrid(sys, level)`, for geometry and id bounds
-    bucket_size::Int
-    root_level::Int      # `< first(levels(sys))` means "not rooted"
-    root_id::ID          # meaningless, and never read, when not rooted
-
-    function PartialGrid(sys::AbstractHierarchicalGridSystem, lvl::Integer,
-            ids::AbstractVector; bucket_size::Integer=0, root=nothing)
-        l = Int(lvl)
-        # `levelgrid` is the level validator, and its result is the grid every
-        # geometry call below delegates to, so it is asked once and kept.
-        complete = levelgrid(sys, l)
-        ID = first(cellidtypes(sys))
-        eltype(ids) === ID || throw(ArgumentError(
-            "ids must be a $ID vector for $(typeof(sys)), got eltype $(eltype(ids))"))
-        Int(bucket_size) >= 0 || throw(ArgumentError("bucket_size must be non-negative"))
-        Helpers.strictly_increasing(ids) ||
-            throw(ArgumentError("ids must be strictly ascending"))
-        if !isempty(ids)
-            (level(first(ids)) == l && level(last(ids)) == l) || throw(ArgumentError(
-                "ids must all be level-$l cells, got levels " *
-                "$(level(first(ids))) and $(level(last(ids))) at the endpoints"))
-        end
-        root_level = first(levels(sys)) - 1
-        root_id = _placeholder_root(sys)
-        if root !== nothing
-            # Validate before the root becomes the cursor's concrete id type.
-            root isa ID || throw(ArgumentError(
-                "root must be a $ID for $(typeof(sys)), got $(typeof(root))"))
-            root_level = level(root)
-            root_level <= l || throw(ArgumentError(
-                "root cell is at level $root_level, deeper than the grid's level $l"))
-            root_id = root
-            isempty(ids) || _check_rooted(sys, complete, ids, root, l)
-        end
-        return new{typeof(sys),typeof(ids),typeof(root_id),typeof(complete)}(
-            sys, l, ids, complete, Int(bucket_size), root_level, root_id)
+function _check_root(sys, root, l::Int, cells)
+    ID = first(cellidtypes(sys))
+    root isa ID || throw(ArgumentError(
+        "root must be a $ID for $(typeof(sys)), got $(typeof(root))"))
+    level(root) <= l || throw(ArgumentError(
+        "root cell is at level $(level(root)), deeper than the grid's level $l"))
+    isempty(cells) && return nothing
+    under = if has_sorted_subtrees(sys)
+        r = descendant_range(sys, root, l)
+        first(cells) in r && last(cells) in r
+    else
+        all(c -> ancestor(sys, c, level(root)) == root, _member_ids(sys, l, cells))
     end
+    under || throw(ArgumentError("ids must all be descendants of the root cell $root"))
+    return nothing
 end
 
-function descendant_grid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
-        l::Integer; bucket_size::Integer=0)
+_member_ids(sys, l, cells) = (cell_id(sys, l, i) for i in cells)
+_member_ids(sys, l, cells::IdIndices) = cells.ids
+
+function descendant_grid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer)
     target = Int(l)
     target >= level(c) || throw(ArgumentError(
         "descendant_grid level $target is above the root cell's own level $(level(c))"))
-    if has_sorted_subtrees(sys)
-        range = descendant_range(sys, c, target)
-        ids = SubtreeIds(levelgrid(sys, target), first(range), length(range))
-        return PartialGrid(sys, target, ids; bucket_size, root=c)
-    end
-    return PartialGrid(sys, target, descendants(sys, c, target); bucket_size, root=c)
+    complete = levelgrid(sys, target)
+    cells = has_sorted_subtrees(sys) ? descendant_range(sys, c, target) :
+            _level_indices(complete, descendants(sys, c, target))
+    return GridInterface.Subset(complete, cells; root=c)
 end
-
-_placeholder_root(sys::AbstractHierarchicalGridSystem) = first(rootcells(sys))
 
 # `AuthalicGrid`'s wrappability check.
 _check_wrappable(::PartialGrid) = throw(ArgumentError(
@@ -120,108 +117,54 @@ _check_wrappable(::PartialGrid) = throw(ArgumentError(
 A subset is a property of the id set and the warp is a property of the system, and \
 only that order keeps the tree cursor's index windows correct."))
 
-function _check_rooted(sys, complete, ids, root, l)
-    if has_sorted_subtrees(sys)
-        # The sorted endpoints bound every id, so two comparisons decide the
-        # whole vector — and they decide it completely, not as a guard.
-        range = descendant_range(sys, root, l)
-        lo = cell_id(complete, first(range))
-        hi = cell_id(complete, last(range))
-        (!isless(first(ids), lo) && !isless(hi, last(ids))) || throw(ArgumentError(
-            "ids must all be descendants of the root cell $root"))
-    else
-        rl = level(root)
-        (ancestor(sys, first(ids), rl) == root && ancestor(sys, last(ids), rl) == root) ||
-            throw(ArgumentError("ids must all be descendants of the root cell $root"))
-    end
-    return nothing
+# --- by typed id ------------------------------------------------------------
+
+# A subset changes membership, never geometry: the complete level is the
+# authority on every cell, with the system's exact areas and caps.
+for f in (:cell_boundary, :cell_corners, :cell_centroid, :cell_geometry, :cell_area,
+        :cell_extent)
+    @eval $f(grid::PartialGrid, c::AbstractCellID) = $f(parent(grid), c)
 end
 
-# --- the base grid interface ----------------------------------------------
+# --- of a subset built from ids -----------------------------------------------
 
-ncells(grid::PartialGrid) = length(grid.ids)
-cell_id(grid::PartialGrid, i::Int) = grid.ids[i]
-system(grid::PartialGrid) = grid.system
-level(grid::PartialGrid) = grid.level
+const IdGrid = PartialGrid{<:LevelGrid,<:IdIndices}
 
-# To GridInterface a `PartialGrid` is a subset of its complete level: its
-# `globalindex` answers are indices in `parent(grid)`, which is what the
-# `GlobalIndex()` forms and the subset laws read.
-gridrelation(::PartialGrid) = GridInterface.ParentGrid()
-Base.parent(grid::PartialGrid) = grid.complete
-cell_boundary(grid::PartialGrid, c::AbstractCellID) = cell_boundary(grid.complete, c)
-cell_corners(grid::PartialGrid, c::AbstractCellID) = cell_corners(grid.complete, c)
-cell_centroid(grid::PartialGrid, c::AbstractCellID) = cell_centroid(grid.complete, c)
+@inline function cell_id(grid::IdGrid, i::Integer)
+    ids = grid.cells.ids
+    checkbounds(Bool, ids, i) || _throw_bounds(grid, i)
+    return @inbounds ids[i]
+end
+@noinline _throw_bounds(grid, i) = throw(BoundsError(grid, i))
 
-# A subset changes membership, never cell geometry. Forward the cap hook as
-# well as the public geometry hooks so a system's analytical implementation is
-# not lost merely because its level is stored as a `PartialGrid`.
-cell_extent(grid::PartialGrid, c::AbstractCellID) =
-    cell_extent(grid.complete, c)
+function localindex(grid::IdGrid, c::AbstractCellID)
+    target = _canonical(parent(grid), c)
+    target === nothing && return nothing
+    ids = grid.cells.ids
+    i = searchsortedfirst(ids, target)
+    return i <= length(ids) && @inbounds(ids[i]) == target ? i : nothing
+end
 
-# Forwarded, not derived. The generic `cell_area` is the ring's polygon area,
-# right only where the ring IS the cell: HEALPix and ISEA4R have curvilinear
-# edges and override it on their level grid with the exact `4pi/ncells`. A
-# subset changes which cells exist, never their geometry, so the complete grid
-# is the authority.
-cell_area(grid::PartialGrid, c::AbstractCellID) = cell_area(grid.complete, c)
+for f in (:cell_boundary, :cell_corners, :cell_centroid, :cell_geometry, :cell_area,
+        :cell_extent)
+    @eval $f(grid::IdGrid, i::Integer) = $f(parent(grid), cell_id(grid, i))
+end
 
-# Membership as a predicate, which is what the subset law in `neighbors`'
-# contract is written with: `filter(in(sub), ring(complete, c, k))` has to RUN,
-# and Base's fallback would need a grid to be iterable. `CellVector` carries the
-# same method for the same reason.
+# --- membership and bounds ------------------------------------------------------
+
+# Membership as a predicate, so that `filter(in(sub), ring(complete, c, k))`, the
+# subset law of `neighbors`, runs.
 Base.in(c::AbstractCellID, grid::PartialGrid) = localindex(grid, c) !== nothing
 
-# The ids are sorted, so the O(n) generic scan is two comparisons here.
-function localindex(grid::PartialGrid, c::AbstractCellID)
-    target = _canonical(grid, c)
-    target === nothing && return nothing
-    i = searchsortedfirst(grid.ids, target)
-    (i <= length(grid.ids) && grid.ids[i] == target) || return nothing
-    return i
-end
-
-# A subset's storage is carved out of the complete level, so its global index
-# is the complete grid's — not its own local index into `ids`.
-globalindex(grid::PartialGrid, c::AbstractCellID) = globalindex(grid.complete, c)
-
-"""
-    cellat(grid::PartialGrid, p::UnitSphericalPoint) -> Union{Int,Nothing}
-    cellat(grid::PartialGrid, lon::Real, lat::Real)
-
-The index **in `grid`** of the cell containing the point, or `nothing` when the
-point falls outside the cells the subset holds. The `(lon, lat)` overload takes
-degrees.
-
-  - Same contract as [`cellat`](@ref) on a grid, restricted to the subset: a
-    point inside the complete level but outside this subset answers `nothing`
-    rather than naming a cell that is not here.
-  - Where the complete level declares [`has_analytic_location`](@ref), the answer is the
-    complete level's own, kept when it is a member: no tree is built and no
-    boundary polygon is tested. Coverage is then exactly the complete level's
-    verdict restricted to `ids`, so **a point the complete level assigns to a
-    non-member cell is outside coverage even when it lies on the boundary of a
-    member cell** — the two share that boundary and the complete level's tie
-    rule decides it. That set of points has measure zero.
-  - Any other system keeps the generic search over the subset's own cells.
-"""
-# One search on the complete level, then the membership test that produces the
-# subset's own index.
-function cellat(grid::PartialGrid, p::GO.UnitSphericalPoint)
-    GridInterface.has_analytic_location(grid) ||
-        return invoke(cellat, Tuple{Any,Any}, grid, p)
-    i = cellat(grid.complete, p)
-    i === nothing && return nothing
-    return localindex(grid, cell_id(grid.complete, i))
-end
-
-_is_rooted(grid::PartialGrid) = grid.root_level >= first(levels(grid.system))
+# The k-disc bound is the system's own, which GridInterface's sum over rings
+# may exceed.
+maxneighbors(grid::PartialGrid, k::Integer, connectivity::Connectivity=Vertex()) =
+    maxneighbors(parent(grid), k, connectivity)
 
 function Base.show(io::IO, grid::PartialGrid)
-    print(io, "PartialGrid(", typeof(grid.system).name.name, ", level=", grid.level,
+    print(io, "PartialGrid(", nameof(typeof(system(grid))), ", level=", level(grid),
         ", ncells=", ncells(grid))
-    _is_rooted(grid) && print(io, ", root=", grid.root_id)
-    grid.bucket_size > 0 && print(io, ", bucket_size=", grid.bucket_size)
+    grid.root === nothing || print(io, ", root=", grid.root)
     print(io, ")")
 end
 

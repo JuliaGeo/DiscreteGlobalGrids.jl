@@ -103,11 +103,12 @@ raster, has a `GridInterface.gridify` method.
 3. A plan applies these weights to each field or time slice. Eager plans store
    one sparse weight block. Lazy plans build and cache blocks as needed.
 
-The default `Weighted(0.5)` policy returns means normalized by valid source
-weight. It marks results as missing when valid weight falls below 50% of the
-source-covered weight, or no valid weight remains. `missing`, `NaN`, and declared
-nodata values do not contribute. `Extensive()` returns unnormalized weighted
-sums; with `Conservative()`, these represent integrals over valid source coverage.
+The default `Weighted(0.5)` policy returns means normalized by the weight
+of the source cells that have data. It marks results as missing when that weight
+falls below 50% of the source-covered weight, or is zero. `missing`, `NaN`, and
+declared nodata values do not contribute. `Extensive()` returns unnormalized weighted
+sums; with `Conservative()`, these represent integrals over the source
+cells that have data.
 
 Chunked sources default to lazy execution; set `lazy = true` to request it
 explicitly. A chunk dependency graph identifies which source chunks each

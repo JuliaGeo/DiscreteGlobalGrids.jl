@@ -278,7 +278,7 @@ function descendant_range(sys::H3System, c::H3Cell, l::Integer)
         "descendant level $target is past maxlevel $MAX_RESOLUTION"))
     grid = levelgrid(sys, target)
     # The `l == level(c)` case is the cell's own one-element range: window
-    # descent in `HierarchicalGridCursor` asks for it at the level above the
+    # descent in `HierarchyCursor` asks for it at the level above the
     # leaves and must not get an exception.
     if target == lc
         p = globalindex(grid, c)

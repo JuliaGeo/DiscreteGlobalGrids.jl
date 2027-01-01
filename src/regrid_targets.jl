@@ -69,8 +69,16 @@ same whichever `sampling` the method asks for. Being the grid's only axis, it
 is the whole of the destination's shape, and a regrid needs no reshape to put a
 result on it.
 """
-GR.destinationdims(grid::Union{PackageGrid,GridInterface.Subset{<:PackageGrid}},
+GR.destinationdims(grid::Union{HierarchicalLevelGrid,GridInterface.Subset{<:PackageGrid}},
     ::DD.Lookups.Sampling) = (Cells(CellLookup(CellVector(grid))),)
+GR.destinationdims(grid::AuthalicGrid, ::DD.Lookups.Sampling) =
+    (Cells(CellLookup(CellVector(grid))),)
+
+# `GlobalRegridding` samples a wrapper through the grid it wraps, which here
+# would interpolate between authalic sites: the warped grid is sampled itself.
+GR.samplerstate(method::GR.AbstractRegriddingMethod, grid::AuthalicGrid) =
+    invoke(GR.samplerstate, Tuple{GR.AbstractRegriddingMethod,Any}, method, grid)
+GR._chartgrid(grid::AuthalicGrid) = grid
 
 # `CR.Regridder(dst, src)` on a grid of this package reads it as the
 # GridInterface grid it is (`ncells`, `cell_geometry`, `cell_area`) and sweeps

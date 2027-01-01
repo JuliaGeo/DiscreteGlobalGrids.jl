@@ -2,7 +2,8 @@
 # The region verbs.
 #
 # A region is a subset of one complete level — `PartialGrid`, `CellVector`,
-# `CellLookup` — or a complete level itself. `halo` walks what is outside it,
+# `CellLookup` — or a complete level itself, whose outside and border are empty
+# (`src/gridinterface.jl`). `halo` walks what is outside it,
 # `border` and `interior` split what is inside. All three are lazy and serial;
 # `adjacency` is the cached, threaded product.
 #
@@ -11,34 +12,41 @@
 # it is named by the region's own local index.
 # ---------------------------------------------------------------------------
 
-const Region = Union{PackageGrid,CellVector}
 
 # ===========================================================================
 # The outside
 # ===========================================================================
 
-Base.@constprop :aggressive function halo(region::Region;
-        connectivity::Connectivity = Vertex(), cells::Bool = false)
-    walk = _halo_walk(region, connectivity)
-    return cells ? walk : HaloIndexIterator(walk, _halo_grid(walk))
+for R in (:PartialGrid, :CellVector)
+    @eval Base.@constprop :aggressive function halo(region::$R;
+            connectivity::Connectivity = Vertex(), cells::Bool = false)
+        walk = _halo_walk(region, connectivity)
+        return cells ? walk : HaloIndexIterator(walk, _halo_grid(walk))
+    end
 end
 
-# A rooted grid holding a complete subtree keeps its system's specialization;
-# everything else takes the outside-first walk against membership.
+# A whole subtree keeps its system's specialization; every other region is a
+# vector of windows.
 function _halo_walk(pg::PartialGrid, connectivity::Connectivity)
-    _whole_subtree_range(pg) === nothing ||
-        return SubtreeHaloIterator(pg.system, pg.root_id, pg.level; connectivity)
-    return SubsetHaloIterator(pg, connectivity, subset_halo_engine(pg.system, pg,
-        pg.complete, pg.level, connectivity))
+    root = _subtree_root(pg)
+    root === nothing && return _halo_walk(CellVector(pg), connectivity)
+    return SubtreeHaloIterator(system(pg), root, level(pg); connectivity)
 end
 
-# A `CellVector` stores windows but no root ancestor, so it always walks; its
-# membership is the window search, `O(log #windows)`. A grid with no hierarchy
-# to walk collects its members' outside neighbours.
+# Runs of consecutive cells are walked from the outside in, in O(depth) memory.
+# Cells stored one index each are few and scattered, and a walk would descend
+# towards every one: their outside neighbours are collected instead, as they are
+# where there is no sorted hierarchy to walk.
+_halo_walk(cv::CellVector{<:Any,RangeWindows}, connectivity::Connectivity) =
+    SubsetHaloIterator(cv, connectivity,
+        level(cv) !== nothing && has_sorted_subtrees(system(cv)) ?
+        subset_halo_engine(system(cv), cv, cv.grid, level(cv), connectivity) :
+        _collected_halo(cv, connectivity))
 _halo_walk(cv::CellVector, connectivity::Connectivity) =
-    SubsetHaloIterator(cv, connectivity, level(cv) === nothing ?
-        CollectedHaloEngine(cv.grid, halo(cv.grid, _leaf_indices(cv.windows); connectivity)) :
-        subset_halo_engine(system(cv), cv, cv.grid, level(cv), connectivity))
+    SubsetHaloIterator(cv, connectivity, _collected_halo(cv, connectivity))
+
+_collected_halo(cv::CellVector, connectivity::Connectivity) =
+    CollectedHaloEngine(cv.grid, halo(cv.grid, cv.windows, 1; connectivity))
 
 struct CollectedHaloEngine{G}
     grid::G
@@ -50,10 +58,8 @@ Base.length(e::CollectedHaloEngine) = length(e.indices)
 Base.eltype(::Type{CollectedHaloEngine{G}}) where {G} = Base.promote_op(cell_id, G, Int)
 Base.iterate(e::CollectedHaloEngine, k::Int=1) =
     k > length(e.indices) ? nothing : (cell_id(e.grid, e.indices[k]), k + 1)
-_halo_index(e::CollectedHaloEngine, grid, c, k::Int) = e.indices[k-1]
-
-_halo_walk(grid::PackageGrid, connectivity::Connectivity) =
-    _halo_walk(CellVector(grid), connectivity)
+_iterate_indices(::HaloIndexIterator, e::CollectedHaloEngine, state...) =
+    iterate(e.indices, state...)
 
 # Used by `adjacency`, where the keyword `halo` shadows this verb.
 _halo_indices(region, connectivity::Connectivity) =
@@ -163,15 +169,18 @@ Base.show(io::IO, e::ScanSideEngine{CV,K,SHORT}) where {CV,K,SHORT} =
 
 # --- the verbs --------------------------------------------------------------
 
-Base.@constprop :aggressive border(region::Region;
-        connectivity::Connectivity = Vertex(), cells::Bool = false) =
-    _region_side(region, connectivity, cells, Val(true))
+for R in (:PartialGrid, :CellVector)
+    @eval begin
+        Base.@constprop :aggressive border(region::$R;
+                connectivity::Connectivity = Vertex(), cells::Bool = false) =
+            _region_side(region, connectivity, cells, Val(true))
+        Base.@constprop :aggressive interior(region::$R;
+                connectivity::Connectivity = Vertex(), cells::Bool = false) =
+            _region_side(region, connectivity, cells, Val(false))
+    end
+end
 
-Base.@constprop :aggressive interior(region::Region;
-        connectivity::Connectivity = Vertex(), cells::Bool = false) =
-    _region_side(region, connectivity, cells, Val(false))
-
-function _region_side(region::Region, connectivity::Connectivity, cells::Bool,
+function _region_side(region, connectivity::Connectivity, cells::Bool,
         short::Val)
     engine = _side_engine(region, connectivity, short)
     return cells ? RegionSide{typeof(engine),_celltype(region)}(engine) :
@@ -179,27 +188,46 @@ function _region_side(region::Region, connectivity::Connectivity, cells::Bool,
 end
 
 _celltype(cv::CellVector) = eltype(cv)
-_celltype(grid::PackageGrid) = first(cellidtypes(grid))
+_celltype(grid::PartialGrid) = first(cellidtypes(grid))
 
 function _side_engine(pg::PartialGrid, connectivity::Connectivity, ::Val{true})
-    r = _whole_subtree_range(pg)
-    r === nothing && return _scan_side(CellVector(pg), connectivity, Val(true))
-    return SubtreeSideEngine(EdgeCellIterator(pg.system, pg.root_id, pg.level;
-        connectivity), pg.complete, first(r))
+    root = _subtree_root(pg)
+    root === nothing && return _scan_side(CellVector(pg), connectivity, Val(true))
+    return SubtreeSideEngine(EdgeCellIterator(system(pg), root, level(pg);
+        connectivity), parent(pg), first(pg.cells))
 end
 
 function _side_engine(pg::PartialGrid, connectivity::Connectivity, ::Val{false})
-    r = _whole_subtree_range(pg)
-    r === nothing && return _scan_side(CellVector(pg), connectivity, Val(false))
-    return SubtreeSideEngine(InnerCellIterator(pg.system, pg.root_id, pg.level;
-        connectivity), pg.complete, first(r))
+    root = _subtree_root(pg)
+    root === nothing && return _scan_side(CellVector(pg), connectivity, Val(false))
+    return SubtreeSideEngine(InnerCellIterator(system(pg), root, level(pg);
+        connectivity), parent(pg), first(pg.cells))
 end
 
 _side_engine(cv::CellVector, connectivity::Connectivity, short::Val) =
     _scan_side(cv, connectivity, short)
 
-_side_engine(grid::PackageGrid, connectivity::Connectivity, short::Val) =
-    _scan_side(CellVector(grid), connectivity, short)
+# ===========================================================================
+# By indices of the complete level
+# ===========================================================================
+
+# GridInterface's primitive forms, for a run of indices: the region's own
+# engines, where the generic methods look at every member.
+function halo(grid::HierarchicalLevelGrid, cells::AbstractUnitRange{<:Integer}, k::Integer=1;
+        connectivity::Connectivity=Vertex())
+    k == 0 && return Int[]
+    k == 1 && return collect(Int,
+        halo(GridInterface.Subset(grid, UnitRange{Int}(cells)); connectivity))
+    # Only the border touches what is outside.
+    edge = cells[border(grid, cells; connectivity)]
+    outside = filter!(!in(cells), halo(grid, edge, 1; connectivity))
+    # Outside the run, what is within `k` of it is within `k - 1` of its first ring.
+    rest = filter!(!in(cells), halo(grid, outside, k - 1; connectivity))
+    return sort!(append!(outside, rest))
+end
+border(grid::HierarchicalLevelGrid, cells::AbstractUnitRange{<:Integer};
+    connectivity::Connectivity=Vertex()) =
+    collect(Int, border(GridInterface.Subset(grid, UnitRange{Int}(cells)); connectivity))
 
 # ===========================================================================
 # The cheap estimate

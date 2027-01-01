@@ -548,7 +548,7 @@ end
 @testset "cursor: window mode" begin
     grid = levelgrid(SORTED, 3)
     tree = treeify(grid)
-    @test tree isa DGG.HierarchicalGridCursor
+    @test tree isa DGG.Hierarchy.HierarchyCursor
     @test STI.isspatialtree(typeof(tree))
     @test STI.node_extent_is_expensive(typeof(tree))
     @test STI.split_weight(tree) == ncells(grid)
@@ -557,11 +557,12 @@ end
     # The tree's leaves are exactly the grid's indices, once each.
     @test leaf_indices(tree) == collect(1:ncells(grid))
 
-    # Constant type through descent, and windows that partition their parent.
+    # Constant type below the root, and windows that partition their parent.
+    cells1 = first(STI.getchild(tree))
     nodes = 0
     walk(tree) do node
         nodes += 1
-        @test typeof(node) === typeof(tree)
+        node.level < 0 || @test typeof(node) === typeof(cells1)
         STI.isleaf(node) && return
         window = EN.node_indices(node)
         covered = Int[]
@@ -604,11 +605,11 @@ end
 @testset "cursor: selection mode" begin
     sorted = treeify(levelgrid(SORTED, 2))
     unsorted = treeify(levelgrid(UNSORTED, 2))
-    @test unsorted isa DGG.HierarchicalGridCursor
+    @test sorted isa DGG.Hierarchy.HierarchyCursor
+    @test unsorted isa DGG.Hierarchy.SelectionCursor
     # Without `descendant_range` the cursor has to carry an explicit selection,
     # and at the root that selection is the whole grid, in index order.
-    @test sorted.selection === nothing
-    @test unsorted.selection == collect(1:ncells(levelgrid(UNSORTED, 2)))
+    @test unsorted.sel == collect(1:ncells(levelgrid(UNSORTED, 2)))
 
     # The two modes must agree on everything a traversal can observe.
     @test leaf_indices(unsorted) == leaf_indices(sorted)
@@ -662,13 +663,44 @@ end
     @test cell_centroid(grid, ids[1]) == cell_centroid(levelgrid(SORTED, 2), ids[1])
     @test occursin("PartialGrid", sprint(show, grid))
 
+    # A grid of ids searches as the indices it stands for do.
+    indices = GridInterface.parentindices(grid)
+    plain = collect(indices)
+    @test plain == [localindex(levelgrid(SORTED, 2), c) for c in ids]
+    for i in -1:ncells(levelgrid(SORTED, 2))+1, r in (1:6, 2:4, 3:2)
+        @test searchsortedfirst(indices, i) == searchsortedfirst(plain, i)
+        @test searchsortedlast(indices, i) == searchsortedlast(plain, i)
+        args = (first(r), last(r), Base.Order.Forward)
+        @test searchsortedfirst(indices, i, args...) == searchsortedfirst(plain, i, args...)
+        @test searchsortedlast(indices, i, args...) == searchsortedlast(plain, i, args...)
+    end
+    @test_throws BoundsError cell_id(grid, 0)
+    @test_throws BoundsError cell_id(grid, 7)
+
+    # A cell the region does not hold has no index in it, local or global, by any
+    # of the region's types.
+    for region in (grid, CellVector(grid), PartialGrid(CellVector(grid)))
+        @test globalindex(region, LevelCell(2, 8)) == plain[3]
+        @test globalindex(region, LevelCell(2, 9)) === nothing
+        @test globalindex(region, LevelCell(3, 8)) === nothing
+    end
+
     # --- validation --------------------------------------------------------
     @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(2, 5), LevelCell(2, 3)])
     @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(2, 5), LevelCell(2, 5)])
     @test_throws ArgumentError PartialGrid(SORTED, 2, [OctantCell(1)])
     @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(3, 5)])
     @test_throws ArgumentError PartialGrid(SORTED, 9, ids)
-    @test_throws ArgumentError PartialGrid(SORTED, 2, ids; bucket_size=-1)
+    # An end id the level does not hold is refused at once, one in between when its
+    # index is read.
+    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(2, 3), LevelCell(2, 10^6)])
+    igeo7, Z7 = DGG.IGeo7System(), DGG.IGeo7.Z7Cell
+    # Digit 2 is deleted below the pentagon of base cell 0.
+    deleted = Z7(2 * DGG.rawid(Z7("0001")) - DGG.rawid(Z7("0000")))
+    @test localindex(levelgrid(igeo7, 2), deleted) === nothing
+    between = PartialGrid(igeo7, 2, [Z7("0001"), deleted, Z7("0003")])
+    @test localindex(between, Z7("0003")) == 3
+    @test_throws ArgumentError collect(GridInterface.parentindices(between))
     # ... and root membership, which is what keeps a chunk's descent windowed.
     @test_throws ArgumentError PartialGrid(SORTED, 2, ids; root=LevelCell(0, 0))
     @test PartialGrid(SORTED, 2, [LevelCell(2, i) for i in 0:3];
@@ -678,13 +710,22 @@ end
     # --- the subtree constructor: lazy where the system allows it ----------
     sub = descendant_grid(SORTED, LevelCell(1, 5), 4)
     @test ncells(sub) == RADIX^3
-    @test sub.ids isa EN.SubtreeIds
-    @test collect(sub.ids) == descendants(SORTED, LevelCell(1, 5), 4)
+    @test GridInterface.parentindices(sub) isa UnitRange{Int}
+    @test cell_ids(sub) == descendants(SORTED, LevelCell(1, 5), 4)
     @test cell_id(sub, 1) === LevelCell(4, 5 * 64)
 
     materialised = descendant_grid(UNSORTED, LevelCell(1, 5), 4)
-    @test materialised.ids isa Vector
-    @test collect(materialised.ids) == collect(sub.ids)
+    @test GridInterface.parentindices(materialised) ==
+          [localindex(levelgrid(UNSORTED, 4), c) for c in cell_ids(materialised)]
+    @test cell_ids(materialised) == cell_ids(sub)
+
+    # GridInterface's own subsets and chunks of a level grid are this type.
+    complete = levelgrid(SORTED, 4)
+    @test GridInterface.subset(complete, [3, 9]) isa PartialGrid
+    chunk = first(GridInterface.chunks(complete, 1))
+    @test chunk isa PartialGrid
+    @test chunk.root === LevelCell(1, 0)
+    @test collect(halo(chunk)) == collect(halo(descendant_grid(SORTED, LevelCell(1, 0), 4)))
 
     # The subtree level cannot be above the root's own.
     @test_throws ArgumentError descendant_grid(SORTED, LevelCell(2, 5), 1)
@@ -695,7 +736,7 @@ end
     ids = [LevelCell(4, i) for i in (0, 1, 2, 300, 1000, 2047)]
     grid = PartialGrid(SORTED, 4, ids)
     tree = treeify(grid)
-    @test tree isa DGG.HierarchicalGridCursor
+    @test tree isa DGG.Hierarchy.HierarchyCursor
     @test STI.split_weight(tree) == 6
     @test leaf_indices(tree) == collect(1:6)
 
@@ -732,14 +773,14 @@ end
     rooted = treeify(chunk)
     @test rooted.level == 1
     @test rooted.id === LevelCell(1, 5)
-    @test rooted.complete_subtree
+    @test rooted.shift != DGG.Hierarchy.NOSHIFT   # every descendant is stored
     @test leaf_indices(rooted) == collect(1:ncells(chunk))
     walk(rooted) do node
-        @test node.complete_subtree
+        @test node.shift == rooted.shift
     end
 
     # Bucketed descent stops early and scans.
-    bucketed = treeify(descendant_grid(SORTED, LevelCell(1, 5), 4; bucket_size=16))
+    bucketed = treeify(descendant_grid(SORTED, LevelCell(1, 5), 4), 16)
     @test leaf_indices(bucketed) == collect(1:ncells(chunk))
     leaves = 0
     walk(bucketed) do node
@@ -750,7 +791,7 @@ end
     # The selection-mode cursor over the same subset agrees.
     unsorted_ids = [LevelCell(4, i) for i in (0, 1, 2, 300, 1000, 2047)]
     unsorted = treeify(PartialGrid(UNSORTED, 4, unsorted_ids))
-    @test unsorted.selection isa Vector{Int}
+    @test unsorted isa DGG.Hierarchy.SelectionCursor
     @test leaf_indices(unsorted) == collect(1:6)
 end
 

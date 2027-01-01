@@ -306,7 +306,7 @@ state_size(it) = Base.summarysize(it)
     # the system ships.
     forced_geometry_halo(sys, c, l, conn) = DGG.collect_subtree(
         DGG.SubtreeHaloIterator(sys, c, Int(l), conn,
-            DGG.Engine.geometry_halo_engine(sys, c, Int(l), conn)))
+            DGG.Engine.outside_walk_engine(sys, c, Int(l), conn, DGG.Engine.ForcedGeometry())))
 
 
     @testset "forced geometry at depth zero" begin
@@ -993,7 +993,7 @@ state_size(it) = Base.summarysize(it)
         @test hcells(cv) isa DGG.Engine.SubsetHaloIterator
 
         # The same cells with the root forgotten must give the same answer.
-        loose = PartialGrid(sys, l, collect(pg.ids))
+        loose = PartialGrid(sys, l, collect(DGG.cell_ids(pg)))
         @test hcells(loose) isa DGG.Engine.SubsetHaloIterator
         @test collect(hcells(loose)) == expected
 
@@ -1006,7 +1006,7 @@ state_size(it) = Base.summarysize(it)
         holes = (inner[1:1], inner, eager_border(sys, c, l)[1:min(3, end)])
         for removed in holes
             isempty(removed) && continue
-            ids = filter(!in(Set(removed)), collect(pg.ids))
+            ids = filter(!in(Set(removed)), collect(DGG.cell_ids(pg)))
             holed = PartialGrid(sys, l, ids)
             for conn in (Vertex(), Edge())
                 want = holed_halo_oracle(sys, c, l, removed, conn, geom[conn])
@@ -1099,6 +1099,7 @@ state_size(it) = Base.summarysize(it)
          :SquareBandNativeCheck) : nameof(typeof(e))
 
     ALL_ENGINE_TAGS = Set((:RingHaloEngine, :OutsideWalkEngine, :ScanHaloEngine,
+        :CollectedHaloEngine,
         :SquareBandNoCheck, :SquareBandNativeCheck, :HexChildHaloEngine,
         :HexArcHaloEngine))
 
@@ -1149,7 +1150,7 @@ state_size(it) = Base.summarysize(it)
         for sys in systems()
             l = min(2, last(levels(sys)))
             c = cell_id(levelgrid(sys, 0), 1)
-            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c, l).ids))
+            loose = PartialGrid(sys, l, collect(DGG.cell_ids(descendant_grid(sys, c, l))))
             check_prefix(hcells(loose))
             check_prefix(hcells(CellVector(loose)))
         end
@@ -1182,7 +1183,7 @@ state_size(it) = Base.summarysize(it)
             l = min(2, mx)
             check_eltype(sys, generic_iterator(sys, c0, l))          # walk, or scan
             pg = descendant_grid(sys, c0, l)
-            loose = PartialGrid(sys, l, collect(pg.ids))
+            loose = PartialGrid(sys, l, collect(DGG.cell_ids(pg)))
             check_eltype(sys, hcells(pg))
             check_eltype(sys, hcells(loose))
             check_eltype(sys, hcells(CellVector(loose)))
@@ -1235,7 +1236,7 @@ state_size(it) = Base.summarysize(it)
             end
             l = min(2, mx)
             check_count(generic_iterator(sys, c0, l))
-            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(DGG.cell_ids(descendant_grid(sys, c0, l))))
             check_count(hcells(loose))
             check_count(hcells(CellVector(loose)))
         end
@@ -1246,7 +1247,7 @@ state_size(it) = Base.summarysize(it)
                 check_count(SubtreeHaloIterator(sys, inface_root(sys, 2, l), l))
             end
         end
-        @test counted == Set((:RingHaloEngine, :SquareBandNoCheck))
+        @test counted == Set((:RingHaloEngine, :SquareBandNoCheck, :CollectedHaloEngine))
         @test refusing == Set((:OutsideWalkEngine, :ScanHaloEngine,
             :SquareBandNativeCheck, :HexChildHaloEngine, :HexArcHaloEngine))
     end
@@ -1294,7 +1295,7 @@ state_size(it) = Base.summarysize(it)
             end
             l = min(2, mx)
             check_indices(levelgrid(sys, l), generic_iterator(sys, c0, l))
-            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(DGG.cell_ids(descendant_grid(sys, c0, l))))
             check_indices(levelgrid(sys, l), hcells(loose))
             check_indices(levelgrid(sys, l), hcells(CellVector(loose)))
         end
@@ -1380,7 +1381,7 @@ state_size(it) = Base.summarysize(it)
             l = min(2, last(levels(sys)))
             c0 = cell_id(levelgrid(sys, 0), 1)
             @test sizehint(generic_iterator(sys, c0, l)) === nothing
-            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(DGG.cell_ids(descendant_grid(sys, c0, l))))
             @test sizehint(hcells(loose)) === nothing
             @test sizehint(hcells(CellVector(loose))) === nothing
         end
@@ -1451,7 +1452,7 @@ state_size(it) = Base.summarysize(it)
             c0 = cell_id(levelgrid(sys, 0), 1)
             check_batches(SubtreeHaloIterator(sys, c0, l))
             check_batches(generic_iterator(sys, c0, l))
-            loose = PartialGrid(sys, l, collect(descendant_grid(sys, c0, l).ids))
+            loose = PartialGrid(sys, l, collect(DGG.cell_ids(descendant_grid(sys, c0, l))))
             check_batches(hcells(loose))
         end
         for sys in SQUARE_SYSTEMS
@@ -1602,33 +1603,36 @@ state_size(it) = Base.summarysize(it)
 
     SUBSET_QUESTION_TOTALS = Dict(
         :IGeo7System => 4622, :H3System => 6005, :HEALPixSystem => 2143,
-        :A5System => 28010, :S2System => 1572, :ISEA4RSystem => 1865)
+        :S2System => 1572, :ISEA4RSystem => 1865)
 
-    @testset "the subset walk is lazy, and its construction is O(1)" begin
+    # Of a region stored as runs, on a system with sorted subtrees; the halo of any
+    # other is collected when it is asked for.
+    @testset "the walk around a run is lazy, and its state is O(1)" begin
         for sys in systems()
+            hassortedsubtrees(sys) || continue
             mx = last(levels(sys))
             ctor = (grid = Int[], vector = Int[])
             sizes = Int[]
             for l in unique((1, min(4, mx)))
                 c = cell_id(levelgrid(sys, 0), 1)
-                loose = PartialGrid(sys, l, collect(descendant_grid(sys, c, l).ids))
+                loose = PartialGrid(sys, l, collect(DGG.cell_ids(descendant_grid(sys, c, l))))
                 push!(sizes, ncells(loose))
                 for (built, sub) in ((ctor.grid, loose),
                         (ctor.vector, CellVector(loose)))
-                    # The walk's own state, netting out the subset it reads.
-                    push!(built, state_size(hcells(sub)) - Base.summarysize(sub))
+                    # Netting out the grid the walk's `cellset` refers to.
+                    push!(built, state_size(hcells(sub)) - Base.summarysize(loose))
                 end
             end
             # The larger subset has over ten times as many members.
             @test last(sizes) >= 10 * first(sizes)
-            # The walk's own state remains independent of member count.
+            # The walk's state, its windows included, is independent of member count.
             @test maximum(ctor.grid) - minimum(ctor.grid) <= 64
             @test maximum(ctor.vector) - minimum(ctor.vector) <= 64
             # Check traversal work on the larger subset.
             deep = min(4, mx)
             root = cell_id(levelgrid(sys, 0), 1)
             cv = CellVector(PartialGrid(sys, deep,
-                collect(descendant_grid(sys, root, deep).ids)))
+                collect(DGG.cell_ids(descendant_grid(sys, root, deep)))))
             complete = levelgrid(sys, deep)
             lazy = CountingSubset(cv)
             lp, lc, lh = counted_walk(
@@ -1728,17 +1732,19 @@ state_size(it) = Base.summarysize(it)
                       collect(SubtreeHaloIterator(sys, c, 1 + d; connectivity = conn))
             end
         end
-        # `ScanHaloEngine` is chosen only when `has_sorted_subtrees` is false,
-        # and the systems in that state may all be geodetic already — A5 is, and
-        # is the only one today — in which case nothing wrapped can reach it.
+        # `ScanHaloEngine` and, for a whole subtree's cells, `CollectedHaloEngine`
+        # are chosen only when `has_sorted_subtrees` is false, and the systems in
+        # that state may all be geodetic already — A5 is, and is the only one today
+        # — in which case nothing wrapped can reach them.
         @test seen == (any(!hassortedsubtrees, forsystems(authalic = true)) ?
-                       ALL_ENGINE_TAGS : setdiff(ALL_ENGINE_TAGS, [:ScanHaloEngine]))
+                       ALL_ENGINE_TAGS :
+                       setdiff(ALL_ENGINE_TAGS, [:ScanHaloEngine, :CollectedHaloEngine]))
         for sys in forsystems(authalic = true)
             wrapped = DGG.AuthalicSystem(sys)
             l = min(2, last(levels(sys)))
             c = cell_id(levelgrid(sys, 0), 1)
             pg = descendant_grid(wrapped, c, l)
-            loose = PartialGrid(wrapped, l, collect(pg.ids))
+            loose = PartialGrid(wrapped, l, collect(DGG.cell_ids(pg)))
             expected = eager_halo(sys, c, l)
             @test hcells(pg) isa (DGG.has_sorted_subtrees(sys) ? SubtreeHaloIterator :
                                 DGG.Engine.SubsetHaloIterator)

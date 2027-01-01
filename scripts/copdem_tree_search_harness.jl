@@ -177,7 +177,7 @@ function print_workload(spaces, source_tree, destination_tree, tree_build)
     println("  source tree:       ", nameof(typeof(source_tree)))
     cursor = destination_cursor(destination_tree)
     println("  destination tree:  ", nameof(typeof(destination_tree)),
-        " (bucket ", cursor.bucket_size, ")")
+        " (bucket ", cursor.bucket, ")")
     println("  destination caps:  derived per leaf visit")
     sample_entries = STI.child_indices_extents(first_leaf(destination_tree))
     println("  leaf entries:      ", nameof(typeof(sample_entries)),
@@ -207,7 +207,7 @@ function print_multi_workload(spaces, source_tree, destination_tree, tree_build)
         length(source_tree.tree.tiles), " packed tiles")
     cursor = destination_cursor(destination_tree)
     println("  destination tree:  ", nameof(typeof(destination_tree)),
-        " (bucket ", cursor.bucket_size, ")")
+        " (bucket ", cursor.bucket, ")")
     println("  destination caps:  derived per leaf visit")
     sample_entries = STI.child_indices_extents(first_leaf(destination_tree))
     @printf("  leaf payload:      %.2f KiB traversal-owned, no retained cache\n",
@@ -285,8 +285,8 @@ end
 
 "Change only the analytical destination leaf size; no cap vector is built."
 function destination_tree_with_bucket(spaces, destination_tree, bucket_size)
-    return DGG.HierarchicalGridCursor(
-        spaces.destination_grid; bucket_size = bucket_size)
+    return DGG.Hierarchy.hierarchy_tree(
+        spaces.destination_grid; bucket = bucket_size)
 end
 
 function sweep_buckets!(pairs, spaces, source_tree, destination_tree,

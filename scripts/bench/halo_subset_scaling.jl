@@ -61,9 +61,9 @@ for l in 5:10
     h = length(collect(halo(pg)))
     mg = best(() -> collect(halo(pg)))
     mv = best(() -> collect(halo(cv)))
-    push!(ns, length(pg.ids)); push!(halos, h); push!(tg, mg); push!(tv, mv)
+    push!(ns, ncells(pg)); push!(halos, h); push!(tg, mg); push!(tv, mv)
     @printf("%4d %10d %8d %10.3f %8.1f %10.3f %8.1f\n",
-        l, length(pg.ids), h, mg, mg / control, mv, mv / control)
+        l, ncells(pg), h, mg, mg / control, mv, mv / control)
 end
 
 slope(x, y) = ((n = length(x); mx = sum(log, x) / n; my = sum(log, y) / n);
@@ -77,7 +77,7 @@ println("(a walk sized by the input reads ~1.0 and ~2.0; one sized by the")
 println(" answer reads ~0.5 and ~1.0 — the halo of a block is its perimeter.")
 println(" The two containers differ by their membership search: a `CellVector`")
 println(" keeps a holed subtree as two windows, so its search is O(1) here,")
-println(" while a `PartialGrid` binary-searches an id vector that is growing.)")
+println(" while a `PartialGrid` binary-searches an index vector that is growing.)")
 
 # Scattered subsets have no compact boundary to follow.
 # A subset scattered uniformly over the whole sphere has a halo of the same

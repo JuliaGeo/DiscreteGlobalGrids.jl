@@ -42,7 +42,7 @@ matched(dstsys, chunk) = argmin(
                  DGG.cell_area(DGG.levelgrid(SYS, 1), DGG.cell_id(chunk, 1)))),
     DGG.levels(dstsys))
 
-const TREES = ("generic `HierarchicalGridCursor`" => g -> DGG.HierarchicalGridCursor(g),
+const TREES = ("generic `HierarchyCursor`" => g -> DGG.Hierarchy.hierarchy_tree(g),
     "`Blocked{3}` — 9 children a node" => g -> CD.BlockCursor(g; strategy=CD.Blocked{3}()),
     "`Blocked{2}` — 4 children a node" => g -> CD.BlockCursor(g; strategy=CD.Blocked{2}()),
     "`Bisected`   — 2 children a node" => g -> CD.BlockCursor(g; strategy=CD.Bisected()))

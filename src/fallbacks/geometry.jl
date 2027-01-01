@@ -183,7 +183,7 @@ end
 # contract is in the interface docstring). The ring carries whatever
 # `closed_ring` gives it, so a system with an inline boundary gets an `isbits`
 # polygon.
-cell_geometry(grid::PackageGrid, c::AbstractCellID) =
+cell_geometry(grid::HierarchicalLevelGrid, c::AbstractCellID) =
     _cell_polygon(cell_boundary(grid, c))
 
 _cell_polygon(boundary) = GI.Polygon(_ring_list(GI.LinearRing(closed_ring(boundary))))
@@ -191,10 +191,9 @@ _cell_polygon(boundary) = GI.Polygon(_ring_list(GI.LinearRing(closed_ring(bounda
 # `[ring]` would wrap a ring that is itself inline in a one-element heap vector.
 _ring_list(ring::T) where {T} = Helpers.SmallList{1,T}(1, (ring,))
 
-cell_corners(grid::PackageGrid, c::AbstractCellID) = cell_boundary(grid, c)
 cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) = cell_boundary(sys, c)
 
-cell_area(grid::PackageGrid, c::AbstractCellID) =
+cell_area(grid::HierarchicalLevelGrid, c::AbstractCellID) =
     Float64(GO.area(GOCore.best_manifold(grid), cell_geometry(grid, c)))
 
 # ===========================================================================
@@ -317,7 +316,7 @@ Points, boundaries and extents are on the unit sphere on every manifold. A
 system's own `cell_area` method multiplies its solid angle by
 [`area_scale`](@ref DiscreteGlobalGrids.Fallbacks.area_scale)`(grid)`.
 """
-GOCore.best_manifold(grid::PackageGrid) = GOCore.best_manifold(system(grid))
+GOCore.best_manifold(grid::HierarchicalLevelGrid) = GOCore.best_manifold(system(grid))
 
 """
     area_scale(grid) -> Float64

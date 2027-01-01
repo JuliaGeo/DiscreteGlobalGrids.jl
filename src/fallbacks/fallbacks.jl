@@ -43,7 +43,7 @@ import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     border_engine, interior_engine, halo_engine,
     lattice_decode, lattice_cell, face_orientation,
     hex_child_direction, seeded_border_engine
-import ..DiscreteGlobalGrids: Helpers
+import ..DiscreteGlobalGrids: Helpers, Wrapper, forward_verbs!
 
 import GeometryOps as GO
 import GeometryOpsCore as GOCore
@@ -52,7 +52,7 @@ import Extents
 import GridInterface: DE9IM
 import GeometryOps: SpatialTreeInterface as STI
 import GridInterface
-import GridInterface: gridrelation
+import GridInterface: gridrelation, chunks, vertex_point, VertexKey
 # Only for the `getindex` tie-break in `cell_vector.jl`: a neighbour list is one
 # of SmallCollections' vectors, and indexing a cell vector by one is otherwise
 # ambiguous against that package's own method.
@@ -67,8 +67,8 @@ const Cap = GO.UnitSpherical.SphericalCap{Float64}
 
 # The grid types come first: the generic methods dispatch on them.
 include("level_grid.jl")
-include("partial_grid.jl")
 include("authalic_grid.jl")
+include("partial_grid.jl")
 include("package_grid.jl")
 include("caps.jl")
 include("geometry.jl")

@@ -284,7 +284,6 @@ end
         # Geometry queries never read raster values.
         celltree(space)
         chunkextents(space)
-        chunkextent(space, 1)
         GR.chunkindex(space)
         foreach(i -> getcell(space, i), 1:ncells(space))
         @test parent_x.reads == 0
@@ -391,7 +390,7 @@ end
 
         # The cursor is a GridInterface quadtree over the raster itself.
         tree = celltree(space)
-        @test (length(tree.irange), length(tree.jrange)) == GR.rastersize(space)
+        @test (length(tree.irange), length(tree.jrange)) == length.(DD.dims(space))
         @test tree.grid === space
 
         # Split weights are the node's own window: children partition the parent.

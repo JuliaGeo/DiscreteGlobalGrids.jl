@@ -819,15 +819,9 @@ const DualIndices = SmallVector{MAX_DUAL_NODES,Int}
 const DualNodes = SmallVector{MAX_DUAL_NODES,NTuple{2,Float64}}
 const DualRing = SmallVector{MAX_DUAL_RING,NTuple{2,Float64}}
 
-"""
-    GridDualCell
-
-The [`DualCell`](@ref) a conforming grid answers: fixed capacity in both its
-source indices and its chart coordinates, so locating one reaches no heap.
-"""
-const GridDualCell = DualCell{DualIndices,DualNodes}
-
-# The answer where no dual cell holds the point. Its status says why.
+# The answer where no dual cell holds the point, of the one type a conforming
+# grid answers: fixed capacity in its source indices and its chart coordinates, so
+# locating one reaches no heap. Its status says why.
 const NO_GRID_DUALCELL = DualCell(DualIndices(), DualNodes(), MeanValue)
 
 const _DualSampler = Sampler{<:Any,<:AbstractVector,<:DualState}

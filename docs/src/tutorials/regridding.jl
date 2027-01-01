@@ -88,13 +88,13 @@ fig
 
 # ## Choose what a coastal cell holds
 #
-# A coastal cell can overlap both valid land values and missing ocean values.
-# The default `Weighted(0.5)` averages the valid contribution and requires at
-# least half of the total weight to be valid. A cell below that threshold gets
-# a missing value.
+# A coastal cell can overlap both land cells that have data and ocean cells that
+# do not. The default `Weighted(0.5)` averages the source cells that have data
+# and requires them to hold at least half of the total weight. A cell below that
+# threshold gets a missing value.
 #
 # Lowering the threshold keeps more coastal cells. Raising it asks for more
-# complete coverage. Compare the number of valid January cells:
+# complete coverage. Compare the number of January cells that have data:
 
 covered(t) = count(!ismissing, DGG.regrid(soil; to = grid,
     missingpolicy = DGG.Weighted(t))[:, 1])
@@ -155,7 +155,7 @@ nothing #hide
 
 back = DGG.regrid(monthly; to = soil, from = grid)
 
-# Compare the original and returned values where both are valid. These plain
+# Compare the original and returned values where both have data. These plain
 # means are a useful check of the change in the field; they do not test area
 # conservation, because longitude/latitude pixels have unequal areas. The
 # round trip also retains the smoothing introduced by regridding.

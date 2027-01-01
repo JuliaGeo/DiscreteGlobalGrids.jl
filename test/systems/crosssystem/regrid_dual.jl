@@ -138,7 +138,7 @@ querybytes(row, smp, p) =
         @test GR.chartat(smp, p) === (0.0, 0.0)
 
         # Both entry points infer concretely, so nothing on the hot path boxes.
-        @test (@inferred GR.dualcellat(smp, p)) isa GR.GridDualCell
+        @test (@inferred GR.dualcellat(smp, p)) isa typeof(GR.NO_GRID_DUALCELL)
         row = GR.WeightRow()
         @test (@inferred GR.weightsat!(row, smp, p)) === GR.WeightsMapped
     end
@@ -378,7 +378,7 @@ querybytes(row, smp, p) =
         smp = GR.sampler(GR.BarycentricPoint(), sub)
         # Topology is read on the complete level, so a ring is never one cell
         # short where the subtree ends.
-        @test smp.state.topo === sub.complete
+        @test smp.state.topo === parent(sub)
         row = GR.WeightRow()
         border = Set(DGG.border(sub))
         rims = Int[]

@@ -164,7 +164,7 @@ const CLEAN = (0, "")
         @test DGG.rawid(c) isa UInt64
         @test I.z7_string(c) == "0941054"
         @test Z7Cell(I.z7_string(c)) === c
-        @test Z7Cell(I.z7_from_hex(I.z7_hex(c))) === c
+        @test Z7Cell(parse(UInt64, I.z7_hex(c); base=16)) === c
         @test I.z7_hex(c; prefix=true) == "0x" * I.z7_hex(c)
         @test length(I.z7_hex(c)) == 16
 
@@ -847,15 +847,14 @@ const CLEAN = (0, "")
         # This is the MOC boundary-node path: no cell boundary or retained cap cache.
         root = DGG.cell_id(DGG.levelgrid(S, 10), 1000)
         ids = collect(Iterators.take(DGG.descendants(S, root, 13), 49))
-        sparse = DGG.treeify(DGG.PartialGrid(S, 13, ids;
-            root, bucket_size = length(ids)))
+        sparse = DGG.treeify(DGG.PartialGrid(S, 13, ids; root), length(ids))
         @test GO.SpatialTreeInterface.isleaf(sparse)
         extent = @inferred GO.SpatialTreeInterface.node_extent(sparse)
         @test all(ids) do c
-            cap = DGG.cell_extent(sparse.grid, c)
+            cap = DGG.cell_extent(sparse.fr.grid, c)
             US.spherical_distance(extent.point, cap.point) + cap.radius <= extent.radius &&
                 all(p -> DGG.Fallbacks.cap_contains(extent, p),
-                    DGG.cell_boundary(sparse.grid, c))
+                    DGG.cell_boundary(sparse.fr.grid, c))
         end
         GO.SpatialTreeInterface.node_extent(sparse)
         @test @allocated(GO.SpatialTreeInterface.node_extent(sparse)) == 0 broken =
@@ -867,12 +866,12 @@ const CLEAN = (0, "")
         # entries themselves are built into a heap vector once per visit.
         full_root = first(DGG.children(S, root))
         full_ids = collect(DGG.descendants(S, full_root, 13))
-        full = DGG.treeify(DGG.PartialGrid(S, 13, full_ids;
-            root = full_root, bucket_size = length(full_ids)))
-        @test full.complete_subtree
+        full = DGG.treeify(DGG.PartialGrid(S, 13, full_ids; root = full_root),
+            length(full_ids))
+        @test full.shift != DGG.Hierarchy.NOSHIFT
         full_entries = GO.SpatialTreeInterface.child_indices_extents(full)
         @test first.(full_entries) == collect(eachindex(full_ids))
-        @test last.(full_entries) == DGG.cell_extent.(Ref(full.grid), full_ids)
+        @test last.(full_entries) == DGG.cell_extent.(Ref(full.fr.grid), full_ids)
         @test full_entries isa Vector
 
         # the published corner rings tile the sphere exactly: adjacent cells
@@ -988,7 +987,7 @@ const CLEAN = (0, "")
     @testset "13. tree and query integration" begin
         g = DGG.levelgrid(S, 3)
         tree = DGG.treeify(g)
-        @test tree isa DGG.HierarchicalGridCursor
+        @test tree isa DGG.Hierarchy.HierarchyCursor
 
         cap = US.SphericalCap(GO.UnitSphericalPoint(0.0, 0.0, 1.0), 0.15)
         hits = DGG.cell_ids(g, Intersects(cap))

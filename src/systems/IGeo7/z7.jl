@@ -52,7 +52,7 @@ text; [`Base.showerror`](@ref) constructs the message lazily.
 
 Reasons: `:base_range`, `:bad_padding`, `:invalid_index`, `:deleted_digit`,
 `:digit_level`, `:child_digit`, `:no_children`, `:no_parent`, `:parent_res`,
-`:bad_length`, `:bad_base_char`, `:bad_digit_char`, `:bad_hex`,
+`:bad_length`, `:bad_base_char`, `:bad_digit_char`,
 `:res20_geometry`, `:resolution_range`, `:descendant_res`,
 `:no_child_geometry`.
 
@@ -119,9 +119,6 @@ function Base.showerror(io::IO, e::InvalidZ7Error)
     elseif r === :bad_digit_char
         print(io, "invalid Z7 string \"", e.input, "\": digit ", e.got, " is '",
             Char(e.limit), "'; Z7 string digits must be in 0:6 (7 is the padding sentinel)")
-    elseif r === :bad_hex
-        print(io, "invalid Z7 hex \"", e.input,
-            "\": expected 16 hexadecimal characters, optionally prefixed with \"0x\"")
     elseif r === :res20_geometry
         print(io, "Z7 index ", _z7_hex(e.value), " is at resolution ", Z7_MAX_RESOLUTION,
             ", which has no geometry (MAX_RESOLUTION = ", e.limit,
@@ -458,23 +455,3 @@ function z7_to_hex(z7::UInt64; prefix::Bool=false)
     return prefix ? "0x" * text : text
 end
 z7_to_hex(z7::Unsigned; kwargs...) = z7_to_hex(UInt64(z7); kwargs...)
-
-"""
-    z7_from_hex(text) -> UInt64
-
-Parse the 16-character hexadecimal form, with an optional `"0x"` / `"0X"`
-prefix, and validate the result with `is_valid_z7` **[contract]**. Throws
-[`InvalidZ7Error`](@ref) (`:bad_hex`, `:invalid_index`).
-"""
-function z7_from_hex(text::AbstractString)
-    body = (startswith(text, "0x") || startswith(text, "0X")) ? SubString(text, 3) : text
-    # `length` + `isxdigit` rather than trusting `tryparse`, which tolerates
-    # surrounding whitespace and would silently accept a short index.
-    (length(body) == 16 && all(isxdigit, body)) ||
-        throw(InvalidZ7Error(:bad_hex, zero(UInt64), 0, 16, String(text)))
-    z7 = tryparse(UInt64, body; base=16)
-    z7 === nothing && throw(InvalidZ7Error(:bad_hex, zero(UInt64), 0, 16, String(text)))
-    is_valid_z7(z7) ||
-        throw(InvalidZ7Error(:invalid_index, z7, 0, 0, String(text)))
-    return z7
-end

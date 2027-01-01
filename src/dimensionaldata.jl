@@ -29,8 +29,8 @@ import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem, CellName,
     levelgrid, cellidtypes, has_sorted_subtrees, descendants, query,
     neighbors, ring, neighborcount, Connectivity, Vertex, maxneighbors,
     halo, border, interior, adjacency, DE9IMPredicate, QueryPredicate
-import ..DiscreteGlobalGrids: Helpers
-import ..DiscreteGlobalGrids.Engine: PartialGrid, SubtreeIds,
+import ..DiscreteGlobalGrids: Helpers, Wrapper, forward_verbs!, region
+import ..DiscreteGlobalGrids.Engine: PartialGrid,
     MultiLevelSet, level_ranges
 # Core collection operations delegated to `CellVector`.
 import ..DiscreteGlobalGrids.Engine: CellVector, cellset, covering,
@@ -236,6 +236,30 @@ end
 
 # --- what the lookup is, in this package's own vocabulary ------------------
 
+# The lookup adds no cells and changes no adjacency, so these verbs are its cell
+# vector's. Neighbourhood results carry that vector's indices, which are the
+# lookup's own.
+const _LocalCell = Union{AbstractCellID,SubsetIndexedCell}
+
+forward_verbs!(@__MODULE__, AbstractCellLookup, parent,
+    cellset => ((Wrapper,),),
+    system => ((Wrapper,),),
+    level => ((Wrapper,),),
+    region => ((Wrapper,),),
+    localindex => ((Wrapper, _LocalCell), (Wrapper, Integer)),
+    globalindex => ((Wrapper, Union{CellName,SubsetIndexedCell}),),
+    maxneighbors => ((Wrapper,), (Wrapper, Connectivity)),
+    neighbors => ((Wrapper,), (Wrapper, _LocalCell), (Wrapper, _LocalCell, Integer),
+        (Wrapper, Int), (Wrapper, Int, Integer)),
+    ring => ((Wrapper, _LocalCell, Integer), (Wrapper, Int, Integer)),
+    neighborcount => ((Wrapper, AbstractCellID), (Wrapper, SubsetIndexedCell)),
+    halo => ((Wrapper,),),
+    border => ((Wrapper,),),
+    interior => ((Wrapper,),),
+    adjacency => ((Wrapper,), (Wrapper, AbstractVector{<:Integer})),
+    mapneighbors => ((Any, Wrapper), (Any, Wrapper, AbstractVector)),
+    foreachneighbors => ((Any, Wrapper), (Any, Wrapper, AbstractVector)))
+
 """
     cellset(lk::AbstractCellLookup)
 
@@ -245,27 +269,21 @@ Return the [`MultiLevelSet`](@ref) or grid used to construct the lookup.
 A subset produced by indexing or selection reports its [`PartialGrid`](@ref), as
 does a lookup over a stored axis, which was constructed from no set at all.
 """
-cellset(lk::AbstractCellLookup) = cellset(parent(lk))
+cellset(lk::AbstractCellLookup)
 
 """
     system(lk::AbstractCellLookup)
 
 The grid system the lookup's cells are named in.
 """
-system(lk::AbstractCellLookup) = system(parent(lk))
-
-# `CellLookup` neither adds cells nor changes adjacency; it carries the same
-# static degree bound as its compressed vector.
-maxneighbors(lk::AbstractCellLookup, connectivity::Connectivity) =
-    maxneighbors(parent(lk), connectivity)
-maxneighbors(lk::AbstractCellLookup) = maxneighbors(lk, Vertex())
+system(lk::AbstractCellLookup)
 
 """
     level(lk::AbstractCellLookup) -> Int
 
 The one level every cell in the lookup sits at.
 """
-level(lk::AbstractCellLookup) = level(parent(lk))
+level(lk::AbstractCellLookup)
 
 """
     localindex(lk::AbstractCellLookup, c) -> Union{Int,Nothing}
@@ -274,9 +292,7 @@ Index of cell `c` in the lookup, or `nothing` when the lookup does not hold
 it — including when `c` is at another level. The inverse of `lk[k]`, and the
 half of the bijection every selector ends at.
 """
-localindex(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell}) = localindex(parent(lk), c)
-localindex(lk::AbstractCellLookup, c::Integer) = localindex(parent(lk), c)
-globalindex(lk::AbstractCellLookup, c::Union{CellName,SubsetIndexedCell}) = globalindex(parent(lk), c)
+localindex(lk::AbstractCellLookup, c)
 
 """
     neighbors(lk::AbstractCellLookup, c, k = 1; connectivity = Vertex())
@@ -293,56 +309,16 @@ clipped to lookup membership, and the lookup is a region for the four region
 verbs: [`halo`](@ref) walks outside it, [`border`](@ref) and [`interior`](@ref)
 split what is inside, and [`adjacency`](@ref) tables the lot.
 """
-neighbors(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell}, k::Integer=1;
-    connectivity::Connectivity=Vertex()) =
-    neighbors(parent(lk), c, k; connectivity)
-
-ring(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell}, k::Integer;
-    connectivity::Connectivity=Vertex()) = ring(parent(lk), c, k; connectivity)
-
-@inline neighbors(lk::AbstractCellLookup, p::Int, k::Integer=1;
-    connectivity::Connectivity=Vertex()) =
-    neighbors(parent(lk), p, k; connectivity)
-
-ring(lk::AbstractCellLookup, p::Int, k::Integer;
-    connectivity::Connectivity=Vertex()) = ring(parent(lk), p, k; connectivity)
-
-neighborcount(lk::AbstractCellLookup, c::AbstractCellID;
-    connectivity::Connectivity=Vertex()) = neighborcount(parent(lk), c; connectivity)
-neighborcount(lk::AbstractCellLookup, h::SubsetIndexedCell;
-    connectivity::Connectivity=Vertex()) = neighborcount(parent(lk), h; connectivity)
-
-halo(lk::AbstractCellLookup; kw...) = halo(parent(lk); kw...)
-border(lk::AbstractCellLookup; kw...) = border(parent(lk); kw...)
-interior(lk::AbstractCellLookup; kw...) = interior(parent(lk); kw...)
-adjacency(lk::AbstractCellLookup; kw...) = adjacency(parent(lk); kw...)
-adjacency(lk::AbstractCellLookup, halo_indices::AbstractVector{<:Integer}; kw...) =
-    adjacency(parent(lk), halo_indices; kw...)
-
-# Indexed handles use the parent vector's indices.
-neighbors(lk::AbstractCellLookup; connectivity::Connectivity=Vertex(),
-        neighborhood=Disc(1)) =
-    neighbors(parent(lk); connectivity, neighborhood)
-
-# Delegate neighbourhood sweeps to the parent vector.
-mapneighbors(f, lk::AbstractCellLookup; kw...) = mapneighbors(f, parent(lk); kw...)
-mapneighbors(f, lk::AbstractCellLookup, data::AbstractVector; kw...) =
-    mapneighbors(f, parent(lk), data; kw...)
-foreachneighbors(f, lk::AbstractCellLookup; kw...) =
-    foreachneighbors(f, parent(lk); kw...)
-foreachneighbors(f, lk::AbstractCellLookup, data::AbstractVector; kw...) =
-    foreachneighbors(f, parent(lk), data; kw...)
+neighbors(lk::AbstractCellLookup, c, k)
 
 """
     PartialGrid(lk::AbstractCellLookup) -> PartialGrid
 
 The lookup read as a grid: index `k` of the grid is index `k` of the
 lookup, so a `Regridder` built on it lines up with a cube over the lookup's
-axis without a permutation. O(1) — the ids stay lazy.
+axis without a permutation. O(1): the grid stores the lookup's own windows.
 """
 PartialGrid(lk::AbstractCellLookup) = PartialGrid(parent(lk))
-
-DGG.region(lk::AbstractCellLookup) = DGG.region(parent(lk))
 
 # --- DimensionalData plumbing ----------------------------------------------
 

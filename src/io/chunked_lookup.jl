@@ -34,7 +34,7 @@ import ..DiscreteGlobalGrids: AbstractCellID, AbstractCellVector,
     CellLookup, Covering, covering_indices, predicate_indices, DE9IMPredicate, QueryPredicate,
     PartialGrid, cellset, covering, maxneighbors,
     neighbors, ring, neighborcount, halo, border, interior, adjacency,
-    mapneighbors, foreachneighbors, region
+    mapneighbors, foreachneighbors, region, Wrapper, forward_verbs!
 # The window constructors the conversion below builds a `CellVector` out of.
 # They are `Engine`'s internals rather than package surface: nothing outside the
 # region machinery has a reason to name a window.
@@ -250,17 +250,17 @@ axisindex(axis::ChunkedCellVector, id::Integer) =
 DGG.system(axis::ChunkedCellVector) = system(axis.grid)
 DGG.level(axis::ChunkedCellVector) = level(axis.grid)
 
+# The axis holds a subset of its level, so the global index is the level's — the
+# number that stays valid when the cell is carried to another axis.
+DGG.globalindex(axis::ChunkedCellVector, c::AbstractCellID) =
+    localindex(axis, c) === nothing ? nothing : DGG.globalindex(axis.grid, c)
+
 """
     localindex(axis::ChunkedCellVector, c::AbstractCellID) -> Union{Int,Nothing}
 
 The index of a typed cell id in the axis, or `nothing` when the axis does not
 hold it — including when `c` is at another level.
 """
-# The axis holds a subset of its level, so the global index is the level's — the
-# number that stays valid when the cell is carried to another axis.
-DGG.globalindex(axis::ChunkedCellVector, c::AbstractCellID) =
-    DGG.globalindex(axis.grid, c)
-
 function DGG.localindex(axis::ChunkedCellVector, c::AbstractCellID)
     level(c) == level(axis.grid) || return nothing
     return axisindex(axis, convert(idtype(axis.grid), rawid(c)))
@@ -732,49 +732,22 @@ end
 # walk, one adjacency table and one neighbourhood sweep in the package.
 
 DGG.PartialGrid(axis::ChunkedCellVector) = PartialGrid(region(axis))
-cellset(axis::ChunkedCellVector) = cellset(region(axis))
-windows(axis::ChunkedCellVector) = windows(region(axis))
 
-DGG.maxneighbors(axis::ChunkedCellVector, connectivity::DGG.Connectivity) =
-    maxneighbors(region(axis), connectivity)
-DGG.maxneighbors(axis::ChunkedCellVector) = maxneighbors(axis, DGG.Vertex())
-
-DGG.neighbors(axis::ChunkedCellVector, c::AbstractCellID, k::Integer=1;
-    connectivity::DGG.Connectivity=DGG.Vertex()) =
-    neighbors(region(axis), c, k; connectivity)
-DGG.neighbors(axis::ChunkedCellVector, p::Int, k::Integer=1;
-    connectivity::DGG.Connectivity=DGG.Vertex()) =
-    neighbors(region(axis), p, k; connectivity)
-DGG.neighbors(axis::ChunkedCellVector;
-    connectivity::DGG.Connectivity=DGG.Vertex(), neighborhood=DGG.Disc(1)) =
-    neighbors(region(axis); connectivity, neighborhood)
-DGG.ring(axis::ChunkedCellVector, c::AbstractCellID, k::Integer;
-    connectivity::DGG.Connectivity=DGG.Vertex()) =
-    ring(region(axis), c, k; connectivity)
-DGG.ring(axis::ChunkedCellVector, p::Int, k::Integer;
-    connectivity::DGG.Connectivity=DGG.Vertex()) =
-    ring(region(axis), p, k; connectivity)
-DGG.neighborcount(axis::ChunkedCellVector, c::AbstractCellID;
-    connectivity::DGG.Connectivity=DGG.Vertex()) =
-    neighborcount(region(axis), c; connectivity)
-
-DGG.halo(axis::ChunkedCellVector; kw...) = halo(region(axis); kw...)
-DGG.border(axis::ChunkedCellVector; kw...) = border(region(axis); kw...)
-DGG.interior(axis::ChunkedCellVector; kw...) = interior(region(axis); kw...)
-DGG.adjacency(axis::ChunkedCellVector; kw...) = adjacency(region(axis); kw...)
-DGG.adjacency(axis::ChunkedCellVector, halo_indices::AbstractVector{<:Integer}; kw...) =
-    adjacency(region(axis), halo_indices; kw...)
-
-mapneighbors(f::F, axis::ChunkedCellVector; kw...) where {F} =
-    mapneighbors(f, region(axis); kw...)
-mapneighbors(f::F, axis::ChunkedCellVector, data::AbstractVector; kw...) where {F} =
-    mapneighbors(f, region(axis), data; kw...)
-foreachneighbors(f::F, axis::ChunkedCellVector; kw...) where {F} =
-    foreachneighbors(f, region(axis); kw...)
-foreachneighbors(f::F, axis::ChunkedCellVector, data::AbstractVector;
-    kw...) where {F} = foreachneighbors(f, region(axis), data; kw...)
-
-covering(axis::ChunkedCellVector, target) = covering(region(axis), target)
+forward_verbs!(@__MODULE__, ChunkedCellVector, region,
+    cellset => ((Wrapper,),),
+    windows => ((Wrapper,),),
+    maxneighbors => ((Wrapper,), (Wrapper, DGG.Connectivity)),
+    neighbors => ((Wrapper,), (Wrapper, AbstractCellID), (Wrapper, AbstractCellID, Integer),
+        (Wrapper, Int), (Wrapper, Int, Integer)),
+    ring => ((Wrapper, AbstractCellID, Integer), (Wrapper, Int, Integer)),
+    neighborcount => ((Wrapper, AbstractCellID),),
+    halo => ((Wrapper,),),
+    border => ((Wrapper,),),
+    interior => ((Wrapper,),),
+    adjacency => ((Wrapper,), (Wrapper, AbstractVector{<:Integer})),
+    mapneighbors => ((Any, Wrapper), (Any, Wrapper, AbstractVector)),
+    foreachneighbors => ((Any, Wrapper), (Any, Wrapper, AbstractVector)),
+    covering => ((Wrapper, Any),))
 
 # ===========================================================================
 # Region selection

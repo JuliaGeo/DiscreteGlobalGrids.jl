@@ -86,7 +86,7 @@ GR.dimsource(::DD.Lookups.Lookup{T6Cell}) = T6Grid()
         a = regrid(small; to = dst, method = Conservative())
         b = regrid(padded; to = dst, method = Conservative())
 
-        # Invalid padding does not affect fully valid interior cells.
+        # Padding without data does not affect interior cells fully over data.
         inner = findall(i -> abs(t6_lat(dst, i)) <= 45, 1:ncells(dst))
         @test !isempty(inner)
         @test !any(isnan, b[inner])
@@ -97,7 +97,7 @@ GR.dimsource(::DD.Lookups.Lookup{T6Cell}) = T6Grid()
         @test !isempty(polar)
         @test all(isnan, b[polar])
 
-        # Point stencils renormalize after one sample site becomes invalid.
+        # Point stencils renormalize after one sample site loses its data.
         constant = t6_raster((lon, lat) -> 5.0,
             t6_centres(-180, 180, 36), t6_centres(-90, 90, 18))
         constant[10, 9] = NaN
@@ -603,7 +603,7 @@ end
     @test hasdualcells(hp) && hasdualcells(i7)
     @test !hascellchart(hp)
     @test GR.samplerstate(BarycentricPoint(), hp) isa GR.DualState
-    @test subtree(hp, ownedindices(hp, 2)) isa GridInterface.MaskedCursor{<:DGG.HierarchicalGridCursor}
+    @test subtree(hp, ownedindices(hp, 2)) isa GridInterface.MaskedCursor{<:DGG.Hierarchy.HierarchyCursor}
     @test GridInterface.mockchunks(hp, DGG.Hierarchy.LevelChunks(1)) |> nchunks ==
           DGG.ncells(DGG.levelgrid(DGG.HEALPixSystem(), 1))
     t7_suite("HEALPix L3 ← IGeo7 L2", hp, i7; analytic = true)

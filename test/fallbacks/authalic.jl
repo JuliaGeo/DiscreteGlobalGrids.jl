@@ -1,8 +1,8 @@
 # Tests for the ellipsoid wrapper in `src/fallbacks/authalic_grid.jl`:
 #
-#   1. Bounds. `authalic_shift` and `authalic_stretch` are derived
-#      analytically from the series coefficients, so they are checked against a
-#      dense sweep of the transform they claim to bound — and against the
+#   1. Bound. `authalic_stretch` is derived analytically from the series
+#      coefficients, so it is checked against a dense sweep of the transform it
+#      claims to bound — and against the
 #      Lipschitz property itself, measured on point pairs rather than restated
 #      from the derivation.
 #   2. FORWARDING. Everything that is not geometry must come through the wrapper
@@ -28,6 +28,7 @@ module AuthalicWrapperTests
 using Test
 using DiscreteGlobalGrids
 import DiscreteGlobalGrids as DGG
+import GridInterface
 const FB = DGG.Fallbacks
 const H = DGG.Helpers
 import GeoInterface as GI
@@ -60,34 +61,27 @@ spread(grid, n::Int) = [cell_id(grid, i) for i in 1:max(1, ncells(grid) ÷ n):nc
 @testset "authalic wrapper" begin
 
 # ===========================================================================
-# 1. The bounds
+# 1. The bound
 # ===========================================================================
 
-@testset "authalic_shift / authalic_stretch bound the transform" begin
-    shift = FB.authalic_shift(WGS84)
+@testset "authalic_stretch bounds the transform" begin
     stretch = FB.authalic_stretch(WGS84)
 
-    # The familiar WGS84 figures: 0.1284 deg of latitude, 0.45% of stretch.
-    @test rad2deg(shift) ≈ 0.128463 atol = 1e-6
+    # The familiar WGS84 figure: 0.45% of stretch.
     @test stretch - 1 ≈ 4.48998e-3 rtol = 1e-5
 
-    # Swept maxima of the two quantities the derivation bounds: the latitude
-    # displacement, and both singular values of dPhi = diag(cos φ/cos ξ, φ').
-    worst_shift = 0.0
+    # Swept maxima of what the derivation bounds: both singular values of dPhi = diag(cos φ/cos ξ, φ').
     worst_north = 0.0
     worst_east = 0.0
     steps = 20_000
     for k in 0:steps
         ξ = -pi / 2 + pi * k / steps
         φ = H.authalic_to_geodetic(WGS84, ξ)
-        worst_shift = max(worst_shift, abs(φ - ξ))
         h = 1e-6
         worst_north = max(worst_north,
             (H.authalic_to_geodetic(WGS84, ξ + h) - H.authalic_to_geodetic(WGS84, ξ - h)) / 2h)
         abs(cos(ξ)) > 1e-6 && (worst_east = max(worst_east, cos(φ) / cos(ξ)))
     end
-    @test worst_shift <= shift
-    @test worst_shift > 0.99 * shift         # and the bound is not slack
     @test worst_north <= stretch
     @test worst_north > 0.999 * stretch      # attained at the equator, where cos(2jξ) = 1
     @test worst_east <= stretch
@@ -110,7 +104,6 @@ spread(grid, n::Int) = [cell_id(grid, i) for i in 1:max(1, ncells(grid) ÷ n):nc
 
     # The degenerate (spherical) transform is the identity, exactly.
     sphere = H.AuthalicTransform(GO.Spherical(; radius=1.0))
-    @test FB.authalic_shift(sphere) == 0
     @test FB.authalic_stretch(sphere) == 1
 end
 
@@ -140,6 +133,36 @@ end
 # ===========================================================================
 # 2. Forwarding
 # ===========================================================================
+
+# GridInterface forwards every verb in `WRAPPED_VERBS` to the wrapped grid unless
+# the wrapper has its own method, and a geometric verb that forwards answers in
+# the unwarped frame without an error. So each verb is sorted here by hand: a
+# verb GridInterface adds fails this testset until it is put in one of the lists.
+@testset "every forwarded verb is one the warp does not change" begin
+    forwarded = (:ncells, :best_manifold, :cellidtypes, :cell_id, :localindex, :globalindex,
+        :gridrelation, :parentindices, :cellshape, :edgekind, :tessellation, :isglobal,
+        :cellsize, :has_expensive_cell_geometry, :leaf_capacity, :has_analytic_location,
+        :has_analytic_neighbors, :maxneighbors, :maxring, :neighbors, :ring, :halo, :border,
+        :interior, :conformity, :has_analytic_vertices, :has_analytic_vertex_numbering,
+        :nvertices, :cell_vertices, :cell_vertex_keys, :vertex_cells, :vertex_isopen,
+        :vertex_key, :vertex_index, :vertex_numbering)
+    own = (:cell_boundary, :cell_geometry, :cell_corners, :cell_centroid, :cell_area,
+        :cell_extent, :cell_contains, :treeify, :subtree, :grid_extent, :cellat, :cellsat,
+        :query, :dual, :vertex_point, :vertex_table, :vertexat, :chunks, :chunkat)
+    # The declared winding is the wrapped grid's; the order it is measured in is not.
+    mixed = (:winding,)
+
+    firstslot(m) = Base.unwrap_unionall(m.sig).parameters[2]
+    for G in (typeof(levelgrid(SYS, 2)), typeof(AuthalicGrid(levelgrid(IGeo7System(), 2))))
+        for (f, Ts) in GridInterface.WRAPPED_VERBS
+            f in mixed && continue
+            m = which(getproperty(GridInterface, f), Tuple{G, Ts...})
+            isforwarded = firstslot(m) === GridInterface.AbstractWrappedGrid
+            @test (f, Ts, isforwarded) == (f, Ts, f in forwarded)
+            @test xor(f in forwarded, f in own)
+        end
+    end
+end
 
 @testset "ids, indices and hierarchy forward unchanged" begin
     for l in 0:4

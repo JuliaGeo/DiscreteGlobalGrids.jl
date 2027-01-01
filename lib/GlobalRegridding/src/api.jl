@@ -62,11 +62,11 @@ it and `NaN` otherwise.
   - `locator`: a `CandidateLocator` to force on the weight build; `nothing`
     picks one from the two grids. The weights do not depend on it.
   - `missingpolicy`: [`Weighted`](@ref) means or [`Extensive`](@ref) sums.
-  - `missingval`: the nodata sentinel of the regrid — invalid in the source, and
-    written into blanked destination cells. Left out, the source's comes from
-    `sourcemissingval(data)` and the destination's from
+  - `missingval`: the nodata sentinel of the regrid: a source cell holding it has
+    no data, and it is written into blanked destination cells. Left out, the
+    source's comes from `sourcemissingval(data)` and the destination's from
     `outputmissingval(data)`, a raster's own `missingval`. `missing`
-    and `NaN` are always invalid whatever it is. Give it a value the destination
+    and `NaN` never count as data, whatever it is. Give it a value the destination
     element type holds and the result stays concrete: `missingval = NaN` regrids
     a `Union{Missing,Float64}` raster into a `Float64` one.
   - `lazy`: compute on demand (`LazyRegridArray`); defaults to chunked sources.
@@ -107,8 +107,8 @@ end
 regrid(data, plan::AbstractRegriddingPlan; missingval = outputmissingval(data)) =
     error("$(typeof(plan).name.name) defines no `regrid` application")
 
-# The source half of a `missingval`. `missing` is invalid wherever it appears, so
-# declaring it as a sentinel would only cost `anyinvalid` a scan it can skip.
+# The source half of a `missingval`. `missing` is never data, so declaring it as a
+# sentinel would only cost `has_data_everywhere` a scan it can skip.
 _sourcesentinel(missingval) = missingval
 _sourcesentinel(::Missing) = nothing
 

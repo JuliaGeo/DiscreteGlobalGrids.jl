@@ -119,8 +119,8 @@ naive(cv; connectivity = Vertex()) =
         cv = CellVector(pg)
         back = PartialGrid(cv)
         @test back === pg
-        @test EN._is_rooted(back)
-        @test !EN._is_rooted(PartialGrid(cv[1:(length(cv)-1)]))
+        @test back.root !== nothing
+        @test PartialGrid(cv[1:(length(cv)-1)]).root === nothing
         @test adjacency(cv) == adjacency(pg)
     end
 end

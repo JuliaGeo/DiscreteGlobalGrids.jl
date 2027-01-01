@@ -16,7 +16,7 @@
         chunks = (16, 4))
     dn_field = collect(reshape(1.0:32.0, 8, 4))
 
-    # A source carrying both invalid kinds: NaN and a nodata sentinel.
+    # A source with both kinds of cell without data: NaN and a nodata sentinel.
     dn_poisoned = copy(dn_field)
     dn_poisoned[1:7:end] .= NaN
     dn_poisoned[3:11:end] .= -9999.0
@@ -143,5 +143,29 @@
         @test dn_same(dn_lazy(DirectNearest(), withmissing),
             dn_lazy(NearestCell(), withmissing))
         @test count(ismissing, dn_eager(DirectNearest(), withmissing)) > 0
+    end
+
+    @testset "Bool sources: `false` is data" begin
+        bools = [isodd(i + j) for i in 1:8, j in 1:4]
+        withmissing = Array{Union{Missing,Bool}}(bools)
+        withmissing[2:5:end] .= missing
+        for data in (bools, BitMatrix(bools), withmissing),
+            policy in (Weighted(0.5), Extensive())
+            # The same source as numbers fixes the expected answer.
+            expected = dn_eager(DirectNearest(),
+                map(x -> ismissing(x) ? missing : Float64(x), data); policy)
+            for method in (DirectNearest(), NearestCell())
+                @test dn_same(dn_eager(method, data; policy), expected)
+                @test dn_same(dn_lazy(method, data; policy), expected)
+            end
+        end
+        @test count(isequal(0.0), dn_eager(NearestCell(), withmissing)) > 0
+        @test count(isequal(0.0), dn_eager(NearestCell(), bools)) > 0
+
+        # A sentinel the source never holds forces the per-value test.
+        for method in (DirectNearest(), NearestCell())
+            @test dn_same(dn_eager(method, bools; missingval = -9999.0),
+                dn_eager(method, Float64.(bools); missingval = -9999.0))
+        end
     end
 end

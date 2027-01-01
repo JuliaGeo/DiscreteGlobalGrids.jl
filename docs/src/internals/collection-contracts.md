@@ -33,7 +33,7 @@ collection operations to this type.
   - a [`MultiLevelSet`](@ref), the compressed coverage, optionally
     re-expanded to a deeper `level` than the set's own reference level;
   - a grid — `levelgrid(sys, l)` or any other complete GridInterface grid, which
-    is one window; or a [`PartialGrid`](@ref) or `GridInterface.Subset`, which is
+    is one window; or a [`PartialGrid`](@ref), the `GridInterface.Subset` of a level grid, which is
     that subset's indices (one window when the subset is a subtree, the explicit
     list when it is scattered);
   - `sys, level, ids` — an explicit **strictly ascending** id vector, validated

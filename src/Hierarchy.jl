@@ -17,14 +17,13 @@ adds for its own level-grid type, which is how this package wires its grids:
     GridInterface.chunks(g::MyLevelGrid, l::Integer) = Hierarchy.hierarchy_chunks(g, l)
     GridInterface.subset_extent(::MyLevelGrid, s::GridInterface.Subset) = Hierarchy.hierarchy_extent(s)
 
-(a provider with its own tree keeps its `treeify`; this package's level grids
-do). [`MultiLevelSet`](@ref) and the wrappers GridInterface owns are wired
+(a provider with its own tree keeps its `treeify`). [`MultiLevelSet`](@ref) and the wrappers GridInterface owns are wired
 here.
 """
 module Hierarchy
 
 import GridInterface
-import GridInterface: AbstractWrappedGrid, Extents, GOC, RangeCat, STI, SphericalCap,
+import GridInterface: AbstractWrappedGrid, Extents, GOC, RangeCat, STI, SphericalCap, UnitSphericalPoint,
     split_weight, subtree_indices, best_manifold, fallback_cellat, fallback_subtree, ncells
 import GridInterface.Indices: AbstractCellID, GridRelation, NoParent, cell_id, cellidtypes, globalindex,
     gridrelation, localindex, parentindices
@@ -45,7 +44,7 @@ include("hierarchy/multilevel.jl")
 export level, system, ParentSystem
 export AbstractHierarchicalGridSystem, issystem, levels, rootcells, children, levelgrid
 export has_sorted_subtrees, descendant_range, descendant_extent, has_congruent_refinement, ancestor
-export RootTree, root_tree, HierarchyCursor, SelectionCursor, hierarchy_tree
+export RootTree, root_tree, HierarchyCursor, SelectionCursor, hierarchy_tree, node_cell, node_indices
 export hierarchy_chunks, LevelChunks, hierarchy_extent
 export cell_ids
 export MultiLevelSet, expand_to_reference, aggregation_pairs, iscontained, coarsest_contained

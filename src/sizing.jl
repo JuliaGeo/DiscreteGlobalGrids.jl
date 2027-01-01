@@ -28,8 +28,6 @@ See also [`levelfor`](@ref), which asks the question the other way round.
 cellsize
 
 cellsize(grid::HierarchicalLevelGrid) = sqrt(4π / ncells(grid)) * _radius(grid)
-cellsize(grid::PartialGrid) = cellsize(grid.complete)
-cellsize(grid::AuthalicGrid) = cellsize(grid.grid)
 cellsize(s::GridInterface.Subset{<:PackageGrid}) = cellsize(parent(s))
 cellsize(cv::CellVector) = cellsize(cv.grid)
 cellsize(cv::AbstractCellVector) = cellsize(system(cv), level(cv))

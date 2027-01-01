@@ -353,14 +353,6 @@ _nx(space::RasterGrid) = length(space.xedges) - 1
 _ny(space::RasterGrid) = length(space.yedges) - 1
 
 """
-    rastersize(space::RasterGrid) -> (n1, n2)
-
-Return spatial slice shape in array dimension order. `vec` follows cell indices.
-"""
-rastersize(space::RasterGrid) =
-    space.xfast ? (_nx(space), _ny(space)) : (_ny(space), _nx(space))
-
-"""
     DimensionalData.dims(space::RasterGrid)
 
 Return spatial dimensions in array order — the order the space was

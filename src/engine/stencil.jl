@@ -67,13 +67,13 @@ end
 Base.@constprop :aggressive function neighbors(pg::PartialGrid, c::AbstractCellID, k::Integer = 1;
         connectivity::Connectivity = Vertex())
     _member_or_throw(pg, c)
-    return _clip(pg, disc_ids(pg.complete, c, Int(k), connectivity))
+    return _clip(pg, disc_ids(parent(pg), c, Int(k), connectivity))
 end
 
 Base.@constprop :aggressive function ring(pg::PartialGrid, c::AbstractCellID, k::Integer;
         connectivity::Connectivity = Vertex())
     _member_or_throw(pg, c)
-    return _clip(pg, ring_ids(pg.complete, c, Int(k), connectivity))
+    return _clip(pg, ring_ids(parent(pg), c, Int(k), connectivity))
 end
 
 Base.@constprop :aggressive function neighbors(cv::CellVector, c::AbstractCellID, k::Integer = 1;
@@ -197,23 +197,22 @@ end
 # at `k == 1`, a view of the system's heap answer beyond), so a caller that
 # names `k` gets the one concrete type, and one that does not gets the small
 # union split at the call site instead of a boxed return.
-Base.@constprop :aggressive @inline neighbors(grid::PackageGrid, p::Int, k::Integer = 1;
+Base.@constprop :aggressive @inline neighbors(grid::HierarchicalLevelGrid, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
     _indices(grid, neighbors(grid, cell_id(grid, p), Int(k); connectivity))
 
-Base.@constprop :aggressive @inline ring(grid::PackageGrid, p::Int, k::Integer;
+Base.@constprop :aggressive @inline ring(grid::HierarchicalLevelGrid, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
     _ring_indices(grid, grid, cell_id(grid, p), Int(k), connectivity)
 
-# The authalic wrapper keeps the wrapped grid's indices and its adjacency, so
-# its index forms are the wrapped grid's — whichever of the routes here that is.
+# The authalic wrapper's index forms are the wrapped grid's. GridInterface's
+# forward does not propagate a constant `k`, which the answer's type follows.
 Base.@constprop :aggressive @inline neighbors(grid::AuthalicGrid, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
-    neighbors(grid.grid, p, k; connectivity)
-
+    neighbors(parent(grid), p, k; connectivity)
 Base.@constprop :aggressive @inline ring(grid::AuthalicGrid, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
-    ring(grid.grid, p, k; connectivity)
+    ring(parent(grid), p, k; connectivity)
 
 # The id selector on a complete level, `neighbors(grid, p, CellID{T}())`, in the grid's
 # canonical scheme: the system's one-ring is already those ids, so it is handed
@@ -226,12 +225,6 @@ function neighbors(grid::HierarchicalLevelGrid, p::Int, sel::CellID{T};
         Tuple{Any,Integer,CellID{T}}, grid, p, sel; connectivity)
     return neighbors(grid, cell_id(grid, p), 1; connectivity)
 end
-
-# The wrapper names the same cells by the same ids, so it keeps the route above
-# rather than demoting the selector to the generic method.
-neighbors(grid::AuthalicGrid, p::Int, sel::CellID{T};
-        connectivity::Connectivity = Vertex()) where {T<:AbstractCellID} =
-    neighbors(grid.grid, p, sel; connectivity)
 
 # The one-ring is `neighbors(grid, c, 1)` by contract (ring 1 is the whole
 # disc) and arrives in the system's fixed-capacity `SmallVector`, which the
@@ -246,11 +239,11 @@ end
 
 @inline neighbors(pg::PartialGrid, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
-    _indices(pg, disc_ids(pg.complete, cell_id(pg, p), Int(k), connectivity))
+    _indices(pg, disc_ids(parent(pg), cell_id(pg, p), Int(k), connectivity))
 
 ring(pg::PartialGrid, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
-    _ring_indices(pg, pg.complete, cell_id(pg, p), Int(k), connectivity)
+    _ring_indices(pg, parent(pg), cell_id(pg, p), Int(k), connectivity)
 
 @inline neighbors(cv::CellVector, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
@@ -260,18 +253,26 @@ ring(cv::CellVector, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
     _ring_indices(cv, cv.grid, cv[p], Int(k), connectivity)
 
-# The subtree's index block, or `nothing` when this grid is not one. The
-# count decides it: the ids are validated ascending and inside the root's range,
-# so holding as many of them as the range is long means holding all of it.
+# The cell whose whole subtree this grid is, or `nothing`: the declared root when
+# the grid holds as many cells as it has descendants, else the cell an unrooted
+# run of indices turns out to be the descendants of.
 #
 # This is the one predicate `halo`, `border`, `interior` and `adjacency` all
 # branch on, read from one function so that "is a subtree" cannot come to mean
 # two things.
-function _whole_subtree_range(pg::PartialGrid)
-    _is_rooted(pg) || return nothing
-    has_sorted_subtrees(pg.system) || return nothing
-    r = descendant_range(pg.system, pg.root_id, pg.level)
-    return length(r) == ncells(pg) ? r : nothing
+function _subtree_root(pg::PartialGrid)
+    sys, l = system(pg), level(pg)
+    (isempty(pg.cells) || !has_sorted_subtrees(sys)) && return nothing
+    if pg.root !== nothing
+        return length(descendant_range(sys, pg.root, l)) == ncells(pg) ? pg.root : nothing
+    end
+    pg.cells isa AbstractUnitRange || return nothing
+    c = cell_id(pg, 1)
+    for k in first(levels(sys)):l
+        root = ancestor(sys, c, k)
+        descendant_range(sys, root, l) == pg.cells && return root
+    end
+    return nothing
 end
 
 # ===========================================================================

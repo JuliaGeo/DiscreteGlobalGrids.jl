@@ -125,7 +125,8 @@ cells punched out of its middle. `border` and `interior` split what is inside. `
 tables every one-ring at once.
 
 The first three are lazy iterators, serial, and use memory proportional to tree depth rather
-than to the answer. `adjacency` is materialised and threaded, and it is the one
+than to the answer, except that the halo of scattered cells is collected when it is asked
+for. `adjacency` is materialised and threaded, and it is the one
 that keeps its halo. Its CSR rows support three layouts: out-of-region members can be dropped,
 marked in place with a zero, or addressed into a `[region; halo]` buffer. The two
 full-width shapes preserve slot index against the canonical ring, so a slot number is a
@@ -155,8 +156,9 @@ cell vector into the compressed one; it is the identity on `CellVector` and a me
 conversion on the stored twin, so the region machinery has exactly one implementation of
 each walk.
 
-`PartialGrid` is the grid-shaped sibling: a sorted identifier vector plus the complete level
-grid it forwards geometry to. It is a grid, so data can be laid out against its local
+`PartialGrid` is the grid-shaped sibling: GridInterface's `Subset` of a level grid, which is
+the complete level grid plus the ascending indices of the members, which a grid built from
+ids resolves from them as they are read. It is a grid, so data can be laid out against its local
 indices, and it is a region, so the four verbs accept it.
 
 ## Mixed-level sets
@@ -252,7 +254,7 @@ and three node properties; the verbs are GridInterface's.
 
 | verb | what this package supplies |
 |---|---|
-| `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf: a `HierarchicalGridCursor` over the system's hierarchy for a level grid or a `PartialGrid`, GridInterface's R-tree for a grid without a system |
+| `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf: a `HierarchyCursor` over the system's hierarchy (a `SelectionCursor` without sorted subtrees) for a level grid or a `PartialGrid`, GridInterface's R-tree for a grid without a system |
 | `leaf_capacity(grid, hint)` | the leaf size an intent asks for: `ForSweeps` is 49 cells, two IGeo7 refinements above the leaf level; `ForQueries` is the one-cell tree `treeify(grid)` builds |
 | `subtree(grid, cells)` | nothing: GridInterface restricts `treeify(grid, n)` through its `MaskedCursor`, which keeps a child only while `index_span` says it may hold a member, and starts at the deepest node that alone may hold one |
 

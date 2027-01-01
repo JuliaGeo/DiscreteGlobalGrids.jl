@@ -5,18 +5,8 @@
 # misregistration.
 
 # ===========================================================================
-# The two bounds the wrapper is built on
+# The bound the wrapper is built on
 # ===========================================================================
-
-# Explicitly fixes the wrapped grid's potentially ambiguous manifold semantics.
-"""
-    authalic_shift(t::Helpers.AuthalicTransform) -> Float64
-
-Upper bound in radians on the authalic-to-geodetic displacement,
-`max_ξ |φ(ξ) - ξ|`, computed as `Σ|C'_j|` for
-`φ(ξ) = ξ + Σ C'_j sin(2jξ)`. For WGS84 the bound is `2.2421e-3` radians.
-"""
-authalic_shift(t::Helpers.AuthalicTransform) = sum(abs ∘ Float64, t.inv)
 
 """
     authalic_stretch(t::Helpers.AuthalicTransform) -> Float64
@@ -27,9 +17,9 @@ the great-circle distance. It equals `1 + Σ 2j|C'_j|` (`1 + 4.4886e-3` for
 WGS84), obtained by bounding the north and east components of the warp
 differential. It is exactly `1` when `e² = 0`.
 
-Multiplicative rather than additive is what keeps it usable: inflating by
-[`authalic_shift`](@ref) instead puts a 0.13° floor under every node extent,
-which swamps the cell itself from about level 8 down.
+Multiplicative rather than additive is what keeps it usable: inflating by the
+largest displacement instead puts a 0.13° floor under every node extent, which
+swamps the cell itself from about level 8 down.
 """
 function authalic_stretch(t::Helpers.AuthalicTransform)
     total = 0.0
@@ -93,6 +83,8 @@ base grid's own `cell_area` when the base system is built on
 `authalic_sphere(ellipsoid)`, on which an equal-area system's areas are the
 ellipsoid's.
 
+The unit of length is the wrapped grid's: the wrapper changes latitude, not scale.
+
 Wrapping an `AuthalicGrid` throws; use `parent(grid)` before changing ellipsoid.
 
 A [`PartialGrid`](@ref DiscreteGlobalGrids.Fallbacks.PartialGrid) is also
@@ -106,7 +98,7 @@ warping it would convert a second time.
 
 See also [`AuthalicSystem`](@ref).
 """
-struct AuthalicGrid{G,T<:AbstractFloat}
+struct AuthalicGrid{G,T<:AbstractFloat} <: GridInterface.AbstractWrappedGrid
     grid::G
     transform::Helpers.AuthalicTransform{T}
 
@@ -177,39 +169,79 @@ Return the wrapped grid or system in authalic coordinates.
 """
 Base.parent(grid::AuthalicGrid) = grid.grid
 
-# --- the base grid interface ----------------------------------------------
+# --- what the wrapper changes ----------------------------------------------
 #
-# Identity forwards; geometry warps. Nothing here reorders or filters, so the
-# `cell_id`/`localindex` bijection is the base grid's, unchanged.
+# GridInterface forwards every verb in its `WRAPPED_VERBS` to `parent(grid)`:
+# ids, indices, adjacency, traits and vertex identity are the wrapped grid's.
+# The methods below are the verbs whose answer is a point, or is read off one.
+# A verb that is neither forwarded rightly nor overridden would silently answer
+# in authalic latitude, so `test/fallbacks/authalic.jl` sorts all of
+# `WRAPPED_VERBS` into the two kinds.
 
-ncells(grid::AuthalicGrid) = ncells(grid.grid)
-cell_id(grid::AuthalicGrid, i::Int) = cell_id(grid.grid, i)
-localindex(grid::AuthalicGrid, c::AbstractCellID) = localindex(grid.grid, c)
-localindex(grid::AuthalicGrid, c::Integer) = localindex(grid.grid, c)
-globalindex(grid::AuthalicGrid, c::AbstractCellID) = globalindex(grid.grid, c)
-level(grid::AuthalicGrid) = level(grid.grid)
-
+# A wrapped level grid is a level grid of the wrapped system.
 function system(grid::AuthalicGrid)
     sys = system(grid.grid)
     sys === nothing && return nothing
     return AuthalicSystem(sys, grid.transform)
 end
 
+_warped(grid::AuthalicGrid, points) = map(p -> geodetic_point(grid.transform, p), points)
+
 # `map` rather than a comprehension: a system that returns a static vector of
 # vertices keeps returning one, so a warped boundary allocates exactly where the
-# unwarped one did.
-cell_boundary(grid::AuthalicGrid, c::AbstractCellID) =
-    map(p -> geodetic_point(grid.transform, p), cell_boundary(grid.grid, c))
-
-cell_centroid(grid::AuthalicGrid, c::AbstractCellID) =
-    geodetic_point(grid.transform, cell_centroid(grid.grid, c))
-
-cell_corners(grid::AuthalicGrid, c::AbstractCellID) =
-    map(p -> geodetic_point(grid.transform, p), cell_corners(grid.grid, c))
+# unwarped one did. By index and by id alike, since a grid of another package
+# need not name its cells with typed ids.
+for I in (:Integer, :AbstractCellID)
+    @eval begin
+        cell_boundary(grid::AuthalicGrid, c::$I) = _warped(grid, cell_boundary(grid.grid, c))
+        cell_corners(grid::AuthalicGrid, c::$I) = _warped(grid, cell_corners(grid.grid, c))
+        cell_centroid(grid::AuthalicGrid, c::$I) =
+            geodetic_point(grid.transform, cell_centroid(grid.grid, c))
+        cell_geometry(grid::AuthalicGrid, c::$I) = _cell_polygon(cell_boundary(grid, c))
+        cell_area(grid::AuthalicGrid, c::$I) =
+            Float64(GO.area(GOCore.best_manifold(grid), cell_geometry(grid, c)))
+    end
+end
 
 # The tight boundary-derived cap, so that a wrapped grid without a closed-form
 # cap pays nothing for a looser generic bound.
 cell_extent(grid::AuthalicGrid, c::AbstractCellID) = points_cap(cell_boundary(grid, c))
+cell_extent(grid::AuthalicGrid, i::Integer) = level(grid) === nothing ?
+    points_cap(cell_boundary(grid, i)) : cell_extent(grid, cell_id(grid, Int(i)))
+
+# A vertex is combinatorial, so its key and number are the wrapped grid's; its
+# point is that grid's through the same warp as `cell_corners`.
+vertex_point(grid::AuthalicGrid, v::Integer) =
+    geodetic_point(grid.transform, vertex_point(grid.grid, v))
+vertex_point(grid::AuthalicGrid, key::VertexKey) =
+    geodetic_point(grid.transform, vertex_point(grid.grid, key))
+
+# The one input-side warp: the caller's point is in the geodetic frame this grid
+# publishes, and the grid underneath speaks authalic. The wrapper keeps the
+# wrapped grid's indices, so the answer passes through.
+cellat(grid::AuthalicGrid, p::GO.UnitSphericalPoint) =
+    cellat(grid.grid, authalic_point(grid.transform, p))
+
+# GridInterface's own methods, run on the warped cells.
+for (f, Ts) in ((:cell_contains, (Integer, Any)), (:cellat, (Any,)), (:cellsat, (Any,)),
+        (:subtree, (AbstractVector{<:Integer},)), (:subtree, (GridInterface.Subset,)),
+        (:grid_extent, ()), (:chunkat, (Integer,)),
+        (:dual, ()), (:vertex_table, ()), (:vertexat, (Any,)))
+    args = [Symbol(:a, k) for k in eachindex(Ts)]
+    sig = [:($a::$T) for (a, T) in zip(args, Ts)]
+    @eval GridInterface.$f(grid::AuthalicGrid, $(sig...); kw...) =
+        invoke(GridInterface.$f, Tuple{Any,$(Ts...)}, grid, $(args...); kw...)
+end
+GridInterface.cell_boundary!(buf::AbstractVector, grid::AuthalicGrid, i::Integer) =
+    invoke(GridInterface.cell_boundary!, Tuple{AbstractVector,Any,Integer}, buf, grid, i)
+
+# A partition is the wrapped grid's, into subsets of this one.
+chunks(grid::AuthalicGrid, spec) = [GridInterface.Subset(grid, GridInterface.parentindices(c))
+                                    for c in chunks(grid.grid, spec)]
+
+# The warped cells sit on no lattice the wrapped grid can answer for.
+GridInterface.Structured.islattice(::AuthalicGrid) = false
+GridInterface.Structured.is_structured_quadrilateral_grid(::AuthalicGrid) = false
 
 # A closed-form base cap can stay closed-form through the latitude warp. The
 # centre is transformed exactly as the cell centroid is, while the angular
@@ -229,30 +261,14 @@ function _stretched_cell_cap(grid::AuthalicGrid, c::AbstractCellID)
         geodetic_point(grid.transform, cap.point), nextfloat(radius))
 end
 
-# The one input-side warp: the caller's point is in the geodetic frame this grid
-# publishes, and the grid underneath speaks authalic. The wrapper keeps the
-# wrapped grid's indices, so the answer passes through.
-cellat(grid::AuthalicGrid, p::GO.UnitSphericalPoint) =
-    cellat(grid.grid, authalic_point(grid.transform, p))
-
-# A monotone latitude warp preserves adjacency and winding.
+# A monotone latitude warp preserves adjacency, degree and winding.
 disc_ids(grid::AuthalicGrid, c, k, connectivity) = disc_ids(grid.grid, c, k, connectivity)
 ring_ids(grid::AuthalicGrid, c, k, connectivity) = ring_ids(grid.grid, c, k, connectivity)
-
-# The latitude warp also preserves degree.
 neighborcount(grid::AuthalicGrid, c::AbstractCellID;
     connectivity::Connectivity=Vertex()) =
     neighborcount(grid.grid, c; connectivity)
-
-"""
-    GeometryOpsCore.best_manifold(grid::AuthalicGrid) -> GO.Spherical
-
-Return the wrapped grid's manifold: the wrapper changes latitude, not
-coordinate scale, so the unit of length is the one the wrapped system was built
-with. For areas on the ellipsoid's authalic sphere, build the wrapped system on
-`authalic_sphere(ellipsoid)`.
-"""
-GOCore.best_manifold(grid::AuthalicGrid) = GOCore.best_manifold(grid.grid)
+winding(grid::AuthalicGrid, connectivity::Connectivity) = level(grid) === nothing ?
+    winding(grid.grid, connectivity) : winding(system(grid), connectivity)
 
 function Base.show(io::IO, grid::AuthalicGrid)
     print(io, "AuthalicGrid(", grid.grid, ", e² = ",
@@ -308,35 +324,24 @@ has_geodetic_geometry(::AuthalicGrid) = true
 
 Base.parent(sys::AuthalicSystem) = sys.system
 
-# The wrapper changes latitude, not scale: the unit of length is the wrapped system's.
-GOCore.best_manifold(sys::AuthalicSystem) = GOCore.best_manifold(sys.system)
-
-# --- forwarded, because ids are not geometry -------------------------------
-
-cellidtypes(sys::AuthalicSystem) = cellidtypes(sys.system)
-levels(sys::AuthalicSystem) = levels(sys.system)
-rootcells(sys::AuthalicSystem) = rootcells(sys.system)
-children(sys::AuthalicSystem, c::AbstractCellID) = children(sys.system, c)
-Base.parent(sys::AuthalicSystem, c::AbstractCellID) = Base.parent(sys.system, c)
-has_sorted_subtrees(sys::AuthalicSystem) = has_sorted_subtrees(sys.system)
-# The warp is a bijection of the sphere applied to shared vertices, so cells
-# that tiled their parent still do.
-has_congruent_refinement(sys::AuthalicSystem) = has_congruent_refinement(sys.system)
-# The wrapper's own `cellat` warps the point and forwards, so it locates
-# directly exactly when the system underneath does.
-maxneighbors(sys::AuthalicSystem, connectivity::Connectivity) =
-    maxneighbors(sys.system, connectivity)
-ancestor(sys::AuthalicSystem, c::AbstractCellID, l::Integer) =
-    ancestor(sys.system, c, l)
-descendants(sys::AuthalicSystem, c::AbstractCellID, l::Integer) =
-    descendants(sys.system, c, l)
-descendant_range(sys::AuthalicSystem, c::AbstractCellID, l::Integer) =
-    descendant_range(sys.system, c, l)
-convertid(::Type{T}, sys::AuthalicSystem, c::AbstractCellID) where {T<:AbstractCellID} =
-    convertid(T, sys.system, c)
-
-# The warp preserves refinement geometry; `descendant_extent` is overridden below.
-cap_inflation(sys::AuthalicSystem) = cap_inflation(sys.system)
+# Ids and hierarchy are not geometry, so they are the wrapped system's. So is the
+# unit of length: the wrapper changes latitude, not scale. Refinement stays
+# congruent because the warp is a bijection applied to shared vertices.
+forward_verbs!(@__MODULE__, AuthalicSystem, parent,
+    GOCore.best_manifold => ((Wrapper,),),
+    cellidtypes => ((Wrapper,),),
+    levels => ((Wrapper,),),
+    rootcells => ((Wrapper,),),
+    children => ((Wrapper, AbstractCellID),),
+    parent => ((Wrapper, AbstractCellID),),
+    ancestor => ((Wrapper, AbstractCellID, Integer),),
+    descendants => ((Wrapper, AbstractCellID, Integer),),
+    descendant_range => ((Wrapper, AbstractCellID, Integer),),
+    convertid => ((Type{<:AbstractCellID}, Wrapper, AbstractCellID),),
+    maxneighbors => ((Wrapper, Connectivity),),
+    has_sorted_subtrees => ((Wrapper,),),
+    has_congruent_refinement => ((Wrapper,),),
+    cap_inflation => ((Wrapper,),))
 
 levelgrid(sys::AuthalicSystem, l::Integer) =
     AuthalicGrid(levelgrid(sys.system, l), sys.transform)

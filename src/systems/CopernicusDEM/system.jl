@@ -2,6 +2,8 @@
 
 # Complete level grids use global ordinal order.
 const CopernicusDEMLevelGrid{N} = DGG.HierarchicalLevelGrid{CopernicusDEMSystem{N}}
+# A subset of one of them, such as the tiles an archive has.
+const CopernicusDEMHolding{N} = DGG.PartialGrid{CopernicusDEMLevelGrid{N}}
 
 # ===========================================================================
 # System interface
@@ -452,3 +454,19 @@ end
 # Cells are lon/lat rectangles whose parallels are small circles: one simple ring, not promised convex.
 GridInterface.cellshape(::CopernicusDEMLevelGrid) = GridInterface.SimpleCells()
 GridInterface.edgekind(::CopernicusDEMLevelGrid) = GridInterface.CurvedEdges()
+
+# A tile has about a million pixels one level below it, so a walk of the hierarchy
+# prunes nothing near it. Only the pixels on the tile's rim have a neighbour
+# outside it, and the rim is read off the raster's shape.
+function DGG.halo_engine(sys::CopernicusDEMSystem, c::DGG.LevelCell, target::Int,
+        connectivity::DGG.Connectivity)
+    tile = DGG.descendant_range(sys, c, target)
+    nrows = length(tile) == 1 ? 1 : Int(lat_intervals(sys))
+    ncols = length(tile) ÷ nrows
+    rim = [i for row in 1:nrows
+             for i in first(tile) .+ (row - 1) * ncols .+
+                 (row in (1, nrows) ? (0:ncols-1) : (0:ncols-1:ncols-1))]
+    grid = DGG.levelgrid(sys, target)
+    return DGG.Engine.CollectedHaloEngine(grid,
+        filter!(!in(tile), DGG.halo(grid, rim; connectivity)))
+end

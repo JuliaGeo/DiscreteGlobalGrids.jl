@@ -93,8 +93,8 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
         # A chunk of a grid is the grid's own cursor restricted to the chunk,
         # rooted at the chunk's node, with the sweep leaf size.
         chunktree = GR._subtree(space, GR._ownedindices(space, 2))
-        @test chunktree isa GridInterface.MaskedCursor{<:DGG.HierarchicalGridCursor}
-        @test chunktree.node.bucket_size == GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
+        @test chunktree isa GridInterface.MaskedCursor{<:DGG.Hierarchy.HierarchyCursor}
+        @test chunktree.node.bucket == GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
         @test chunktree.cells === GR._ownedindices(space, 2)
         @test GOCore.best_manifold(space) == GOCore.best_manifold(SRC)
         i = DGG.ncells(space) ÷ 2
@@ -104,7 +104,7 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
         # two-step form — locate, then look the located cell up — at points
         # inside a cell, on a cell's boundary, and off the collection
         # altogether. `cellat` on the grid is the same question.
-        let complete = grid isa DGG.PartialGrid ? grid.complete : grid,
+        let complete = grid isa DGG.PartialGrid ? parent(grid) : grid,
             twostep = function (p)
                 j = DGG.cellat(complete, p)
                 return j === nothing ? nothing : DGG.localindex(grid, DGG.cell_id(complete, j))
@@ -193,7 +193,7 @@ end
         ch = GridInterface.chunks(space)
         ids = typeof(first(ch).root)[]
         ranges = AbstractVector{Int}[]
-        frontier!(ids, ranges, DGG.HierarchicalGridCursor(grid; bucket_size = 0), 2)
+        frontier!(ids, ranges, DGG.Hierarchy.hierarchy_tree(grid), 2)
         @test ids == [c.root for c in ch]
         @test ranges == [GridInterface.parentindices(c) for c in ch]
         @test GR._nchunks(space) == length(ids)
@@ -206,7 +206,7 @@ end
     root = first(DGG.rootcells(cop))
     copgrid = DGG.descendant_grid(cop, root, 1)
     copspace = bylevel(copgrid, 1)
-    @test !(DGG.treeify(copgrid) isa DGG.HierarchicalGridCursor)
+    @test !(DGG.treeify(copgrid) isa DGG.Hierarchy.HierarchyCursor)
     @test GR.candidatechunks!(Int[], GR.chunkindex(copspace),
               DGG.Fallbacks.full_sphere_cap()) == collect(1:GR._nchunks(copspace))
 end
@@ -533,14 +533,14 @@ end
         # The whole space's tree is the grid's own sweep cursor, with the sweep
         # leaf size; a leaf's entries are built once per visit, as a vector.
         tree = GR._subtree(space, 1:DGG.ncells(grid))
-        @test tree isa DGG.HierarchicalGridCursor
-        @test tree.grid === grid
-        @test tree.bucket_size == GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
+        @test tree isa DGG.Hierarchy.HierarchyCursor
+        @test tree.fr.grid === grid
+        @test tree.bucket == GridInterface.leaf_capacity(grid, GridInterface.ForSweeps())
 
         leaf = firstleaf(tree)
         entries = STI.child_indices_extents(leaf)
         @test entries isa Vector
-        @test 1 < length(entries) <= tree.bucket_size
+        @test 1 < length(entries) <= tree.bucket
         for (index, cap) in entries
             c = DGG.cell_id(grid, index)
             @test all(p -> DGG.Fallbacks.cap_contains(cap, p),
@@ -556,7 +556,7 @@ end
     authcap = DGG.cell_extent(auth, c)
     @test authcap.point == DGG.cell_centroid(auth, c)
     @test authcap.radius == nextfloat(
-        DGG.Fallbacks.authalic_stretch(auth.complete.transform) * basecap.radius)
+        DGG.Fallbacks.authalic_stretch(parent(auth).transform) * basecap.radius)
 end
 
 @testset "chunk trees give the whole grid's weights" begin
@@ -574,11 +574,11 @@ end
         # The whole grid's sweep tree is the cursor `ForSweeps` names, built in
         # O(1); the one-cell cursor is the finest tree. Neither keeps a cap.
         sweep = GR._subtree(space, 1:n)
-        @test sweep isa DGG.HierarchicalGridCursor
-        @test sweep.bucket_size == GridInterface.leaf_capacity(space, GridInterface.ForSweeps())
+        @test sweep isa DGG.Hierarchy.HierarchyCursor
+        @test sweep.bucket == GridInterface.leaf_capacity(space, GridInterface.ForSweeps())
         @test GR._celltree(space) == sweep
         bare = DGG.treeify(space, 1)
-        @test bare.bucket_size == 1
+        @test bare.bucket == 1
         # The leaf size changes no weight.
         reference = areas(space, bare)
         @test areas(space, sweep) == reference
@@ -605,16 +605,16 @@ end
 
     n = DGG.ncells(GRID)
     sweep = GR._subtree(GRID, 1:n)
-    @test sweep.bucket_size == GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps())
+    @test sweep.bucket == GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps())
     # The leaves really did grow, and they still name every cell exactly once.
     ls = leaves(sweep)
     @test maximum(length, ls) > 1
-    @test all(length(l) <= sweep.bucket_size for l in ls)
+    @test all(length(l) <= sweep.bucket for l in ls)
     @test sort!([i for l in ls for (i, _) in l]) == 1:n
 
     # The grid's own `treeify` is the one-cell cursor.
     bare = DGG.treeify(GRID)
-    @test bare.bucket_size == 0
+    @test bare.bucket == 1
     @test length(leaves(bare)) == n
 
     # A system without sorted subtrees has no window cursor; a chunk of it
@@ -622,15 +622,15 @@ end
     a5 = DGG.levelgrid(DGG.A5System(), 1)
     a5inds = 1:(DGG.ncells(a5) ÷ 2)
     a5tree = GR._subtree(a5, a5inds)
-    @test a5tree isa GridInterface.MaskedCursor{<:DGG.Engine.SelectionCursor}
+    @test a5tree isa GridInterface.MaskedCursor{<:DGG.Hierarchy.SelectionCursor}
     @test sort!(GridInterface.subtree_indices(a5tree)) == collect(a5inds)
 
     # A rooted chunk of a level grid is the grid's own cursor restricted to the
     # chunk and rooted at the chunk's node, with the sweep leaf size.
     space = bycells(GRID, 32)
     chunk = GR._subtree(space, GR._ownedindices(space, 2))
-    @test chunk isa GridInterface.MaskedCursor{<:DGG.HierarchicalGridCursor}
-    @test chunk.node.bucket_size == GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps())
+    @test chunk isa GridInterface.MaskedCursor{<:DGG.Hierarchy.HierarchyCursor}
+    @test chunk.node.bucket == GridInterface.leaf_capacity(GRID, GridInterface.ForSweeps())
     @test DGG.Engine.node_indices(chunk.node) == GR._ownedindices(space, 2)
 
     # The candidate pairs a dual search collects are the same set either way —

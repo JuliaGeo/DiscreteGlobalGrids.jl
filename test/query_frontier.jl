@@ -120,7 +120,9 @@ end
     end
 
     # A one-point part is a boundary point of its own; the frontier keeps it.
-    arcs = DGG.Engine._boundary_arcs(OnePointLine())
+    line = OnePointLine()
+    arcs = DGG.Engine._boundary_arcs!(DGG.Engine.BoundaryArc[], DGG.Engine.USPoint[],
+        GI.trait(line), line)
     @test length(arcs) == 1 && arcs[1].a == arcs[1].b
 end
 

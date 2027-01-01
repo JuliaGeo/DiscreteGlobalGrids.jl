@@ -49,7 +49,9 @@ rawid(h::SubsetIndexedCell) = rawid(h.cell)
 const _HandleHost = Union{PackageGrid, AbstractCellVector, AbstractHierarchicalGridSystem,
     MultiLevelSet}
 localindex(x::_HandleHost, h::SubsetIndexedCell) = localindex(x, h.cell)
+localindex(x::PartialGrid, h::SubsetIndexedCell) = localindex(x, h.cell)
 globalindex(x::_HandleHost, h::SubsetIndexedCell) = globalindex(x, h.cell)
+globalindex(x::PartialGrid, h::SubsetIndexedCell) = globalindex(x, h.cell)
 cell_boundary(x::_HandleHost, h::SubsetIndexedCell) = cell_boundary(x, h.cell)
 cell_centroid(x::_HandleHost, h::SubsetIndexedCell) = cell_centroid(x, h.cell)
 cell_geometry(x::_HandleHost, h::SubsetIndexedCell) = cell_geometry(x, h.cell)

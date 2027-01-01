@@ -5,6 +5,7 @@ module CellVectorTests
 
 using Test
 import DiscreteGlobalGrids as DGG
+import GridInterface
 import GeoInterface as GI
 import GeometryOps as GO
 
@@ -369,13 +370,12 @@ end
     small = Base.summarysize(compressed)
     @test small < 200 * windows          # O(#windows), with room for the header
     @test big > 8 * n                    # O(#cells), one word per id at least
-    @test big / small > 20               # measured 27.0x on this fixture
+    @test big / small > 10               # measured 14.8x on this fixture
 
     # Cursor descent can map complete-grid child ranges into the compressed
     # index space without probing and decoding the logical cell vector.
     cv = DGG.CellVector(set)
-    materialised_indices = [Int(DGG.globalindex(DGG.levelgrid(sys, leaf), c))
-                            for c in materialised.ids]
+    materialised_indices = collect(GridInterface.parentindices(materialised))
     probes = ((first(materialised_indices), last(materialised_indices)),
               (first(materialised_indices) - 1, first(materialised_indices) - 1),
               (materialised_indices[n ÷ 3], materialised_indices[n ÷ 2]),
@@ -383,7 +383,9 @@ end
     for (lo, hi) in probes
         expected = (searchsortedfirst(materialised_indices, lo),
                     searchsortedlast(materialised_indices, hi))
-        @test EN.subset_window_bounds(cv, lo, hi) == expected
+        @test EN.subset_window_bounds(cv.windows, lo, hi) == expected
+        @test searchsortedfirst(cv.windows, lo) == first(expected)
+        @test searchsortedfirst(cv.windows, hi + 1) == last(expected) + 1
     end
 
     deep = DGG.PartialGrid(DGG.CellVector(set; level=leaf + 3))

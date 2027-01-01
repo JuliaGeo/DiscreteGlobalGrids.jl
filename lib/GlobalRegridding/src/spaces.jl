@@ -39,12 +39,6 @@ function _chunkextents(grid)
     return Cap[convert(Cap, GridInterface.grid_extent(c)) for c in ch]
 end
 
-function _chunkextent(grid, chunk::Integer, ch = GridInterface.chunks(grid))
-    ch === nothing || return convert(Cap, GridInterface.grid_extent(ch[Int(chunk)]))
-    Int(chunk) == 1 || throw(BoundsError(grid, Int(chunk)))
-    return convert(Cap, GridInterface.grid_extent(grid))
-end
-
 function _chunkat(grid, i::Integer, ch = GridInterface.chunks(grid))
     1 <= i <= Int(ncells(grid)) || throw(BoundsError(grid, Int(i)))
     ch === nothing && return 1

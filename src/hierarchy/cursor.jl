@@ -79,6 +79,26 @@ Base.size(k::GlobalKeys) = (k.n,)
 Base.IndexStyle(::Type{<:GlobalKeys}) = IndexLinear()
 Base.getindex(k::GlobalKeys, i::Int) = globalindex(k.grid, cell_id(k.grid, i))::Int
 
+# The members `lo:hi` of ascending `keys` that lie in the index range `r`, as
+# an inclusive window (`hi < lo` when there are none).
+@inline function _key_window(keys::AbstractVector{Int}, sys, ref::Int, r, lo::Int, hi::Int)
+    a = searchsortedfirst(keys, first(r), lo, hi, Base.Order.Forward)
+    return (a, searchsortedlast(keys, last(r), a, hi, Base.Order.Forward))
+end
+@inline function _key_window(keys::AbstractUnitRange{Int}, sys, ref::Int, r, lo::Int, hi::Int)
+    off = first(keys) - 1
+    return (max(lo, first(r) - off), min(hi, last(r) - off))
+end
+# Ids ascend with the index within a level, so two ids bound the window without
+# resolving an index per probe.
+@inline function _key_window(keys::GlobalKeys, sys, ref::Int, r, lo::Int, hi::Int)
+    complete = levelgrid(sys, ref)
+    before(x, c) = isless(cell_id(keys.grid, x), c)
+    after(c, x) = isless(c, cell_id(keys.grid, x))
+    a = lo - 1 + searchsortedfirst(lo:hi, cell_id(complete, first(r)); lt=before)
+    return (a, a - 1 + searchsortedlast(a:hi, cell_id(complete, last(r)); lt=after))
+end
+
 # --- the root index: a coarse frontier above a system's roots -----------------
 
 """
@@ -149,9 +169,13 @@ root_tree(sys) = nothing
 STI tree descending a system's own hierarchy from `rootcells` (through the
 system's [`root_tree`](@ref) when it has one), or from `root`. A node is a
 system cell with the contiguous window `lo:hi` of members beneath it, found by
-two binary searches over `descendant_range`. It stops at a cell when its window
-holds `<= bucket` members or exactly that cell. Requires `has_sorted_subtrees`.
-Building it is O(1).
+two binary searches over `descendant_range`; below a cell whose every
+descendant is a member, windows are offsets and nothing is searched. It stops
+at a cell when its window holds `<= bucket` members or exactly that cell.
+Requires `has_sorted_subtrees`. Building it is O(1).
+
+[`node_cell`](@ref) is the cell a node stands for and [`node_indices`](@ref)
+the cell indices beneath it.
 
 `S` is whether the node is synthetic (the root above the system's roots, or a
 root-index group): a type-level fact, because the two take their children
@@ -169,19 +193,30 @@ struct HierarchyCursor{F,ID,E,RI,S}
     ri::RI          # nothing, or the system's RootTree
     gl::Int         # group level in `ri` (0: a cell node or a flat synthetic root)
     gk::Int         # group number at that level
+    shift::Int      # window index minus reference index where every descendant is a member, else NOSHIFT
 end
+
+const NOSHIFT = typemin(Int)
+# Whether window `lo:hi` is all of the reference-index range `r`.
+@inline _shift(lo::Int, hi::Int, r) = hi - lo + 1 == length(r) ? lo - Int(first(r)) : NOSHIFT
+# A complete level: window indices are reference indices at the root already.
+_root_shift(fr) = NOSHIFT
+_root_shift(::LevelFrontier) = 0
 
 function HierarchyCursor(fr::F; root=nothing, bucket::Integer=1) where {F}
     sys = fr_system(fr)
     top = first(levels(sys))
+    bucket >= 0 || throw(ArgumentError("bucket must be non-negative"))
     E = Base.promote_op(fr_extent, F, Int)
     if root === nothing
         ri = root_tree(sys)
         id = first(rootcells(sys))
         gl = ri === nothing ? 0 : length(ri.exts) + 1
-        return HierarchyCursor{F,typeof(id),E,typeof(ri),true}(fr, top, top - 1, id, 1, fr_n(fr), Int(bucket), ri, gl, 1)
+        return HierarchyCursor{F,typeof(id),E,typeof(ri),true}(fr, top, top - 1, id, 1, fr_n(fr), Int(bucket), ri, gl, 1, _root_shift(fr))
     end
-    return HierarchyCursor{F,typeof(root),E,Nothing,false}(fr, top, level(root), root, 1, fr_n(fr), Int(bucket), nothing, 0, 0)
+    n = fr_n(fr)
+    shift = _shift(1, n, descendant_range(sys, root, fr_ref(fr)))
+    return HierarchyCursor{F,typeof(root),E,Nothing,false}(fr, top, level(root), root, 1, n, Int(bucket), nothing, 0, 0, shift)
 end
 
 @inline _count(n::HierarchyCursor) = n.hi - n.lo + 1
@@ -246,7 +281,7 @@ function _child_range(n::HierarchyCursor, ids)
 end
 @inline function _kth_child(n::HierarchyCursor{F,ID,E,RI}, ids, k) where {F,ID,E,RI}
     if _isgroup(n) && n.gl >= 2
-        return HierarchyCursor{F,ID,E,RI,true}(n.fr, n.top, n.level, n.id, n.lo, n.hi, n.bucket, n.ri, n.gl - 1, k)
+        return HierarchyCursor{F,ID,E,RI,true}(n.fr, n.top, n.level, n.id, n.lo, n.hi, n.bucket, n.ri, n.gl - 1, k, n.shift)
     end
     return _child(n, @inbounds ids[k])
 end
@@ -254,10 +289,13 @@ end
 @inline function _child(n::HierarchyCursor{F,ID,E,RI}, cid) where {F,ID,E,RI}
     fr = n.fr
     r = descendant_range(fr_system(fr), cid, fr_ref(fr))
-    ks = fr_keys(fr)
-    lo = searchsortedfirst(ks, first(r), n.lo, n.hi, Base.Order.Forward)
-    hi = searchsortedlast(ks, last(r), n.lo, n.hi, Base.Order.Forward)
-    return HierarchyCursor{F,ID,E,RI,false}(fr, n.top, n.level + 1, cid, lo, hi, n.bucket, n.ri, 0, 0)
+    if n.shift != NOSHIFT
+        lo, hi, shift = Int(first(r)) + n.shift, Int(last(r)) + n.shift, n.shift
+    else
+        lo, hi = _key_window(fr_keys(fr), fr_system(fr), fr_ref(fr), r, n.lo, n.hi)
+        shift = _shift(lo, hi, r)
+    end
+    return HierarchyCursor{F,ID,E,RI,false}(fr, n.top, n.level + 1, cid, lo, hi, n.bucket, n.ri, 0, 0, shift)
 end
 _nonempty(n) = _count(n) > 0
 
@@ -275,7 +313,11 @@ function STI.getchild(n::HierarchyCursor, i::Int)
     throw(BoundsError(n, i))
 end
 
-_root_extent(sys) = mapreduce(r -> descendant_extent(sys, r), Extents.union, rootcells(sys))
+# The root of a tree on the sphere stands for all of it; on the plane, for the
+# union of the roots.
+_root_extent(sys) = _root_extent(best_manifold(sys), sys)
+_root_extent(::GOC.Spherical, sys) = SphericalCap(UnitSphericalPoint(0.0, 0.0, 1.0), nextfloat(Float64(pi)))
+_root_extent(::GOC.Manifold, sys) = mapreduce(r -> descendant_extent(sys, r), Extents.union, rootcells(sys))
 
 function STI.node_extent(n::HierarchyCursor)
     sys = fr_system(n.fr)
@@ -313,9 +355,12 @@ end
 # recompute every extent that many times. A one-cell leaf (the query shape)
 # stays lazy.
 function STI.child_indices_extents(n::HierarchyCursor{F,ID,E}) where {F,ID,E}
+    STI.isleaf(n) || _throw_notleaf()
     entries = LeafEntries{F,E}(n.fr, n.lo, max(0, _count(n)))
     return n.bucket > 1 ? collect(entries) : entries
 end
+
+@noinline _throw_notleaf() = throw(ArgumentError("child_indices_extents is only valid for leaf nodes"))
 
 # --- the selection-mode cursor (systems without sorted subtrees) -------------
 
@@ -339,6 +384,7 @@ end
 function SelectionCursor(fr::F; root=nothing, bucket::Integer=1) where {F}
     sys = fr_system(fr)
     top = first(levels(sys))
+    bucket >= 0 || throw(ArgumentError("bucket must be non-negative"))
     sel = collect(1:fr_n(fr))
     if root === nothing
         id = first(rootcells(sys))
@@ -382,15 +428,15 @@ _child_ids(n::SelectionCursor) = _synthetic(n) ? rootcells(fr_system(n.fr)) : ch
 function _sel_children(n::SelectionCursor{F,ID}) where {F,ID}
     fr = n.fr
     sys = fr_system(fr)
-    ids = _child_ids(n)
+    ids = collect(_child_ids(n))
     buckets = [Int[] for _ in ids]
     cl = n.level + 1
     for k in n.sel
         lk = fr_level(fr, k)
         lk < cl && continue
         a = lk == cl ? fr_id(fr, k) : ancestor(sys, fr_id(fr, k), cl)
-        j = findfirst(==(a), ids)
-        j === nothing && throw(ArgumentError("member $(fr_id(fr, k)) is not under node $(n.id)"))
+        j = searchsortedfirst(ids, a)
+        (j <= length(ids) && ids[j] == a) || throw(ArgumentError("member $(fr_id(fr, k)) is not under node $(n.id)"))
         push!(buckets[j], k)
     end
     return SelectionCursor{F,ID}[SelectionCursor{F,ID}(fr, n.top, cl, ids[j], buckets[j], n.bucket)
@@ -409,7 +455,41 @@ function STI.node_extent(n::SelectionCursor)
     return descendant_extent(sys, n.id)
 end
 
-STI.child_indices_extents(n::SelectionCursor) = [(fr_emit(n.fr, k), fr_extent(n.fr, k)) for k in n.sel]
+function STI.child_indices_extents(n::SelectionCursor)
+    STI.isleaf(n) || _throw_notleaf()
+    return [(fr_emit(n.fr, k), fr_extent(n.fr, k)) for k in n.sel]
+end
+
+# --- what a node is ------------------------------------------------------------
+
+const AnyHierarchyCursor = Union{HierarchyCursor,SelectionCursor}
+
+"""
+    node_cell(node) -> Union{AbstractCellID,Nothing}
+
+The cell a node of a [`HierarchyCursor`](@ref) or [`SelectionCursor`](@ref)
+stands for, or `nothing` above the system's roots.
+"""
+node_cell(n::AnyHierarchyCursor) = _synthetic(n) ? nothing : n.id
+
+"""
+    node_indices(node) -> AbstractVector{Int}
+
+The ascending cell indices beneath a node of a [`HierarchyCursor`](@ref) or
+[`SelectionCursor`](@ref): an O(1) window of the first, the stored members of
+the second. `subtree_indices` gives the same indices in traversal order.
+"""
+node_indices(n::HierarchyCursor) = _isgroup(n) ? sort!(subtree_indices(n)) : fr_emitted(n.fr, n.lo:n.hi)
+node_indices(n::SelectionCursor) = fr_emitted(n.fr, n.sel)
+
+best_manifold(n::AnyHierarchyCursor) = best_manifold(fr_system(n.fr))
+
+function Base.show(io::IO, n::AnyHierarchyCursor)
+    print(io, nameof(typeof(n)), "(", nameof(typeof(fr_system(n.fr))), ", level=")
+    _synthetic(n) ? print(io, "root") : print(io, n.level, ", id=", n.id)
+    print(io, ", ncells=", split_weight(n), ")")
+end
+Base.show(io::IO, ::MIME"text/plain", n::AnyHierarchyCursor) = show(io, n)
 
 # --- entry points: the tree of a level grid or a subset of one ----------------
 

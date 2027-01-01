@@ -154,8 +154,6 @@ end
 # when the geometry cannot provide a safe boundary set. Rings are walked one
 # at a time (`GI.getring`, not `GI.getpoint`): an edge invented between
 # consecutive points of two different rings is a wrong accept.
-_boundary_arcs(geom) = _boundary_arcs!(BoundaryArc[], USPoint[], GI.trait(geom), geom)
-
 _boundary_arcs!(arcs, points, ::Any, geom) = nothing
 
 function _boundary_arcs!(arcs, points, ::GI.PolygonTrait, geom)
@@ -613,7 +611,7 @@ The typed ids of cells.
 
 `cell_ids(grid)` is every cell's id in index order, `cell_ids(grid)[i] ==
 cell_id(grid, i)`: the stored vector where the grid has one (a
-[`PartialGrid`](@ref), a [`MultiLevelSet`](@ref)), a lazy read-only vector
+[`MultiLevelSet`](@ref)), a lazy read-only vector
 otherwise. Do not mutate it.
 
 With a predicate it is the id form of [`query`](@ref): every cell matching
@@ -657,7 +655,6 @@ end
 cell_ids(sys::AbstractHierarchicalGridSystem, pred; level::Integer) =
     cell_ids(levelgrid(sys, level), pred)
 
-cell_ids(grid::PartialGrid) = grid.ids
 cell_ids(grid) = GridCellIDs(grid)
 
 """
@@ -679,7 +676,10 @@ end
 
 # GridInterface's `query` on one of this package's grids, for every predicate
 # it has (DE9IM.jl's types and `CentroidIn`): ascending indices.
-query(grid::PackageGrid, pred::QueryPredicate) = _query(grid, pred)
+for G in (:HierarchicalLevelGrid, :PartialGrid, :AuthalicGrid)
+    @eval query(grid::$G, pred::QueryPredicate) = _query(grid, pred)
+end
+query(grid::AuthalicGrid, region) = query(grid, DE9IM.Intersects(region))
 
 # The same descent over any GridInterface grid on the sphere.
 function _query(grid, pred::QueryPredicate)
@@ -730,13 +730,9 @@ function _query_indices(grid, pred::QueryPredicate, target::QueryTarget)
     return sort!(out)
 end
 
-# A hierarchical cursor is rebuilt at the wider bucket for cap selectivity.
-function _query_tree(grid)
-    tree = treeify(grid)
-    tree isa HierarchicalGridCursor || return tree
-    return HierarchicalGridCursor(grid;
-        bucket_size=max(QUERY_BUCKET_SIZE, _grid_bucket_size(grid)))
-end
+# The wider leaf is for cap selectivity; a grid whose tree has one shape
+# answers that.
+_query_tree(grid) = treeify(grid, QUERY_BUCKET_SIZE)
 
 # `frontier`: arc-tree nodes whose arcs may still reach this node. Only a convex
 # cap narrows it: its intersection with the convex ancestor caps is connected
@@ -781,7 +777,7 @@ function _depth_buffer(buffers::Vector{Vector{ArcNode}}, depth::Int)
 end
 
 # The first cell under a node, or `0` for an empty one.
-_witness_index(node::HierarchicalGridCursor) =
+_witness_index(node::AnyHierarchyCursor) =
     (indices = node_indices(node); isempty(indices) ? 0 : first(indices))
 
 # Any other tree: the first leaf index the search reaches.
@@ -792,13 +788,13 @@ end
 
 _first_hit(index::Int) = GO.LoopStateMachine.Action(:full_return, index)
 
-_emit!(out, node::HierarchicalGridCursor) = (append!(out, node_indices(node)); nothing)
+_emit!(out, node::AnyHierarchyCursor) = (append!(out, node_indices(node)); nothing)
 
 _emit!(out, node) = (STI.depth_first_search(Base.Fix1(push!, out), Returns(true), node); nothing)
 
 # One leaf scan per tree kind: the cursor leaves the cap to `_cell_matches`;
 # any other tree lists its leaf extents.
-function _leaf_scan!(out, node::HierarchicalGridCursor, grid, pred, target, frontier, scratch, interior::Bool)
+function _leaf_scan!(out, node::AnyHierarchyCursor, grid, pred, target, frontier, scratch, interior::Bool)
     for index in node_indices(node)
         _cell_matches(pred, target, grid, cellkey(grid, index), frontier, scratch, interior) &&
             push!(out, index)

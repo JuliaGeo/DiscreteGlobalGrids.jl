@@ -99,7 +99,7 @@ end
     for n in (:EdgeCellIterator, :InnerCellIterator, :SubtreeHaloIterator,
               :SubsetHaloIterator, :HaloIndexIterator, :RegionSide,
               :sizehint, :SubsetIndexedCell,
-              :HierarchicalGridCursor, :StorageOrder, :NeighborCallbackError,
+              :StorageOrder, :NeighborCallbackError,
               :cap_inflation, :directioncode, :authalic_sphere,
               :StoreSnapshot, :StoreDescription, :ArrayEntry, :ChunkManifest,
               :GridReference, :CONVENTION_REGISTRY, :DEFAULT_WRITE_CONVENTIONS,
@@ -140,6 +140,8 @@ end
               # A spatial tree over root cells is `Hierarchy.RootTree`,
               # reached through `root_tree`.
               :RootIndex, :root_index,
+              # The one hierarchy tree is `Hierarchy.HierarchyCursor`.
+              :HierarchicalGridCursor,
               # A stencil request names GridInterface's selectors directly:
               # `LocalIndex()`, `GlobalIndex()` and `CellID{T}()`.
               :Index, :ID,

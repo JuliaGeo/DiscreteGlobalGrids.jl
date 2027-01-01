@@ -46,8 +46,9 @@ localindex
     globalindex(collection, c::AbstractCellID) -> Union{Int,Nothing}
     globalindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> Union{Int,Nothing}
 
-The index of `c` in the complete grid of its level, whether or not `collection`
-holds `c`: `nothing` only when `c` is no cell of that level.
+The index of `c` in the complete grid of its level, or `nothing` when
+`collection` does not hold `c`. Ask the level grid, `globalindex(levelgrid(sys, l), c)`,
+for the index of a cell outside a region.
 """
 globalindex
 
@@ -55,8 +56,8 @@ globalindex
 # is what lets generic code ask for a local index and be right either way.
 #
 # A grid's dense order IS its own storage, so a grid implements `localindex` and
-# reads its global index off that (`fallbacks/package_grid.jl`); `PartialGrid`
-# overrides this, because its storage is carved out of a larger level. A system
+# reads its global index off that (`fallbacks/package_grid.jl`); a subset reads
+# it off the grid it is carved out of. A system
 # only ever names the complete level, so it implements `globalindex` and its
 # local index is the same number.
 localindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
@@ -172,8 +173,11 @@ function one_ring end
 """
     halo(region; connectivity = Vertex(), cells = false)
 
-The cells outside `region` that touch one of its members, lazily, each once, as
-ascending **global** indices, or as ids with `cells = true`. The walk is serial.
+The cells outside `region` that touch one of its members, each once, as ascending
+**global** indices, or as ids with `cells = true`. The answer is an iterator, and
+the walk is serial and lazy: a subtree, or a region of runs of cells, takes
+O(depth) memory. For scattered cells, and for a system without sorted subtrees,
+the call collects the halo and the iterator reads it out.
 
 A region is a [`PartialGrid`](@ref), an [`AbstractCellVector`](@ref), an
 [`AbstractCellLookup`](@ref), or a complete grid, whose halo is empty. A cell

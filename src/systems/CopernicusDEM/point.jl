@@ -19,7 +19,7 @@ The collections whose point stencils this lattice builds: a complete level grid,
 and any holding of its cells.
 """
 const PointGrid = Union{DGG.HierarchicalLevelGrid{<:CopernicusDEMSystem},
-    DGG.PartialGrid{<:CopernicusDEMSystem}}
+    CopernicusDEMHolding}
 
 """
     PointState{N,G}(grid, ncols, rowbase, starts, tiles)
@@ -60,7 +60,7 @@ function _pointstate(grid::DGG.HierarchicalLevelGrid{CopernicusDEMSystem{N}}) wh
     return PointState{N,typeof(grid)}(grid, t.ncols, t.rowbase, Int[], Int64[])
 end
 
-function _pointstate(grid::DGG.PartialGrid{CopernicusDEMSystem{N}}) where {N}
+function _pointstate(grid::CopernicusDEMHolding{N}) where {N}
     t = tables(DGG.system(grid))
     windows = DGG.Hierarchy.hierarchy_chunks(grid, 0)
     tiles = Int64[Int64(r.cell_number) for r in windows.roots]
@@ -80,16 +80,6 @@ Base.show(io::IO, ::PointState{N}) where {N} =
 @inline function _rowcols(st::PointState{N}, J::Int64) where {N}
     r = fld(J, Int64(N))
     return @inbounds st.ncols[Int(r)+1]
-end
-
-# The 0-based level-1 id of the cell at sample row `J` and column `K`, `K`
-# already reduced modulo the row length.
-@inline function _globalid(st::PointState{N}, J::Int64, K::Int64) where {N}
-    NI = Int64(N)
-    r = fld(J, NI)
-    nc = @inbounds st.ncols[Int(r)+1]
-    q, i = divrem(K, nc)
-    return @inbounds st.rowbase[Int(r)+1] + q * nc * NI + (J - r * NI) * nc + i
 end
 
 # The post's latitude, formed exactly as `cell_centroid` forms it, so a sample
@@ -118,8 +108,8 @@ end
 #     place in the raster. A tile the holding has no window for holds no pixel
 #     of it.
 #   - Any other holding — a window holding part of its tile — is one search of
-#     the holding's ascending pixel ids. On a source of tens of billions of
-#     pixels named by a lazy id vector that search is the costliest step of a
+#     the holding's ascending pixel indices. On a source of tens of billions of
+#     pixels that search is the costliest step of a
 #     query, which is what the tile route is for.
 @inline _localof(::PointState{<:Any,<:DGG.HierarchicalLevelGrid}, ::Int64, ::Int64,
     id::Int64, ::Int64) = Int(id) + 1
@@ -137,7 +127,7 @@ end
 end
 
 # The node at sample row `J` and column `K`, `K` not yet reduced, taken to its
-# tile, its place in that tile's raster and its id — `_globalid` in parts.
+# tile, its place in that tile's raster and its id.
 @inline function _nodeindex(st::PointState{N}, J::Int64, K::Int64) where {N}
     NI = Int64(N)
     r = fld(J, NI)

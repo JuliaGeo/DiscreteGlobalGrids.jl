@@ -345,12 +345,17 @@ end
     output = sweepbytes(valuesum, sub, (Value(data),); threaded = true)
     bytes = sweepbytes(slopesum, sub, (Value(data), Centroid()); threaded = true)
     # A task's window is sized from its own range, so price it from that range
-    # rather than from the sequential sweep's, and allow the 512 bytes a task's
-    # callback box costs to be spawned: the field `Centroid()` resolves to is
-    # named inside that box. Both are per task, not per cell.
+    # rather than from the sequential sweep's. Two costs come on top, both per
+    # task and neither per cell. The closure a task is spawned with names the
+    # field `Centroid()` resolves to, which makes it 224 bytes larger than the
+    # one `output` prices. And in some processes, not in others, the compiler
+    # passes a task's range sweep its arguments boxed: the callback (240 bytes),
+    # the cell vector (112) and the range (32). A second window, or anything held
+    # per cell, is hundreds of times either.
+    closure, boxes = 256, 512
     taskwindow = min(nextpow(2, length(first(ranges))), 16384) * perslot +
                  (onewindow - window)
-    @test bytes <= length(ranges) * (taskwindow + 512) + output
+    @test bytes <= length(ranges) * (taskwindow + closure + boxes) + output
     # And at least one window per task: a task's window holds its whole range
     # up to the cap, so nothing smaller than this can be one per task.
     @test bytes >= length(ranges) * min(length(first(ranges)), 16384) * perslot +

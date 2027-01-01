@@ -41,7 +41,6 @@ DiscreteGlobalGrids.Engine.RingHaloEngine
 DiscreteGlobalGrids.Engine.OutsideWalkEngine
 DiscreteGlobalGrids.Engine.ScanHaloEngine
 DiscreteGlobalGrids.Engine.subset_halo_engine
-DiscreteGlobalGrids.Engine.geometry_halo_engine
 ```
 
 ### The aperture-4 band

@@ -298,10 +298,10 @@ abstract type AbstractMissingPolicy end
 """
     Weighted(threshold::Real = 0.5)
 
-Return each weighted sum divided by its valid source weight. Destinations below
-the valid-coverage `threshold` become missing. `threshold` must be in `[0, 1]`.
-Coverage is measured against the source-covered portion, not the full
-destination area.
+Return each weighted sum divided by the weight of the source cells that have
+data. Destinations whose covered fraction is below `threshold` become missing.
+`threshold` must be in `[0, 1]`. Coverage is measured against the source-covered
+portion, not the full destination area.
 """
 struct Weighted <: AbstractMissingPolicy
     threshold::Float64
@@ -316,6 +316,6 @@ end
     Extensive()
 
 Return undivided weighted sums. With [`Conservative`](@ref), this preserves the
-integral over valid source cells; missing cells contribute no mass.
+integral over the source cells that have data; missing cells contribute no mass.
 """
 struct Extensive <: AbstractMissingPolicy end

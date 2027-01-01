@@ -975,7 +975,7 @@ function _applygroup!(num::Matrix{Float64}, cover::Matrix{Float64}, block::Weigh
     group::NTuple{NO,UnitRange{Int}}, strides::NTuple{NO,Int}, missingval) where {NO}
     ref = block.reference
     src = reshape(buf, ncell, :)
-    dirty = anyinvalid(buf, missingval)
+    mask = has_data_everywhere(buf, missingval) ? nothing : CheckSource()
     k = 0
     for I in CartesianIndices(group)
         k += 1
@@ -985,7 +985,7 @@ function _applygroup!(num::Matrix{Float64}, cover::Matrix{Float64}, block::Weigh
         end
         x = view(src, :, k)
         applyblock!(view(num, :, col), view(cover, :, col), block, x,
-            dirty ? x : nothing, ref, missingval)
+            mask, ref, missingval)
     end
     return num
 end

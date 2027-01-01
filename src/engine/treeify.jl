@@ -4,19 +4,20 @@
 
 # The bare form is this package's own tree; the keyword is GridInterface's
 # intent layer, read only when a caller spells it.
-treeify(grid::PackageGrid; leaf_capacity=nothing) =
-    leaf_capacity === nothing ? treeify(GOCore.best_manifold(grid), grid) :
-    treeify(grid, leaf_capacity)
+for G in (:HierarchicalLevelGrid, :PartialGrid, :AuthalicGrid)
+    @eval begin
+        treeify(grid::$G; leaf_capacity=nothing) =
+            leaf_capacity === nothing ? treeify(GOCore.best_manifold(grid), grid) :
+            treeify(grid, leaf_capacity)
+        treeify(grid::$G, ::ForQueries) = treeify(grid)
+        treeify(grid::$G, hint::LeafHint) = treeify(grid, leaf_capacity(grid, hint))
+        treeify(grid::$G, n::Integer) = level(grid) === nothing ?
+            _rtree(grid, n) : hierarchy_tree(grid; bucket=Int(n))
+    end
+end
+# The finest tree, one cell per leaf.
 treeify(::GOCore.Manifold, grid::PackageGrid) = level(grid) === nothing ?
-    _rtree(grid, leaf_capacity(grid, ForQueries())) : HierarchicalGridCursor(grid)
-
-# GridInterface's intents and integer form, as provider overrides. The finest
-# tree is the one the bare form builds, so `ForQueries` is that; any other leaf
-# size is the same cursor with that many cells per leaf.
-treeify(grid::PackageGrid, ::ForQueries) = treeify(grid)
-treeify(grid::PackageGrid, hint::LeafHint) = treeify(grid, leaf_capacity(grid, hint))
-treeify(grid::PackageGrid, n::Integer) = level(grid) === nothing ?
-    _rtree(grid, n) : HierarchicalGridCursor(grid; bucket_size=Int(n))
+    _rtree(grid, leaf_capacity(grid, ForQueries())) : hierarchy_tree(grid; bucket=1)
 
 # `subtree` builds its R-tree over the cells it asks for, not over the grid.
 _rtree(grid, n::Integer) =
@@ -36,8 +37,8 @@ _rtree(::Any, ::GridInterface.Trees.SubtreeCapacity) = nothing
 #   728                20.39    13.16     12.69      18.67
 #   98241 (all NaN)    18.27    11.66     10.97      16.60
 #   115426 (polar)     20.36    13.30     12.34      18.89
-leaf_capacity(::PackageGrid, ::ForSweeps) = 49
+leaf_capacity(::HierarchicalLevelGrid, ::ForSweeps) = 49
 
 # Idempotent on the trees themselves, as a tree of a tree is the tree.
-treeify(::GOCore.Manifold, cursor::HierarchicalGridCursor) = cursor
-treeify(cursor::HierarchicalGridCursor) = cursor
+treeify(::GOCore.Manifold, cursor::AnyHierarchyCursor) = cursor
+treeify(cursor::AnyHierarchyCursor) = cursor

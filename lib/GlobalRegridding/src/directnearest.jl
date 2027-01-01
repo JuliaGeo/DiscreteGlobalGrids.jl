@@ -1,54 +1,18 @@
-# A weightless nearest-cell regrid: no COO, no sparse block, no per-cell weight.
-#
-# `NearestCell` answers "which source cell holds this destination's sample site"
-# by *building* that answer into a sparse matrix of ones and then applying the
-# matrix. Every entry is 1.0, every row has exactly one entry, and the apply is
-# a gather dressed as a matvec. `DirectNearest` computes the same answer and
-# skips both halves: preparation holds nothing but the two spaces, and the
-# application asks `cellat` for the source cell and copies the value across.
-#
-# The result is defined to be identical to `NearestCell` under the same policy.
-# Under `Weighted(t)` a mapped destination has cover 1 and reference 1, so
-# `num/cover` is the source value itself and no threshold in `[0, 1]` can blank
-# it; an unmapped destination, or one whose source value is invalid, has cover 0
-# and is blanked. Under `Extensive` the same two cases sum to zero.
+# Nearest-cell regridding without stored weights.
 
 """
     DirectNearest()
 
-Take each destination's value from the source cell containing its sample site,
-without building weights for it.
+Copy each destination cell's value from the source cell containing its centroid.
 
-The stencil is [`NearestCell`](@ref)'s exactly — one source cell, weight one —
-and so are the results, element for element, under either missing policy and
-with any nodata sentinel. What differs is that no `WeightCOO`, `WeightBlock` or
-sparse matrix is ever assembled: a plan holds only the
-two grids, and the apply loop calls `GridInterface.cellat` per destination
-cell and copies the value across.
+Results equal [`NearestCell`](@ref)'s. No weights are stored, so every application of a plan locates each destination cell again. Use
+`NearestCell` to apply one plan to many sources or to obtain the weight matrix.
 
-# Which of the two to use
-
-Prefer `DirectNearest` when the operator is applied about as many times as it is
-built — a one-shot [`regrid`](@ref), or a chunked run whose plan serves one
-destination column and is then dropped, which is every lazy read. It allocates
-far less: the plan is `O(1)` rather than a row per destination cell, and a
-chunked read carries one `Int` per cell of the tile instead of a sparse block
-per source chunk. That is what it buys, and under many concurrent workers
-sharing one heap it is most of what matters.
-
-Prefer `NearestCell` when one plan is applied to *many different sources*. Its
-matrix locates every destination once, for good, and each later application is a
-gather over stored indices; `DirectNearest` re-locates every destination on
-every application, and locating is the expensive half. Both methods locate once
-for all the non-spatial slices of a single source, so a multi-slice source is
-not the case this distinguishes. `NearestCell` is also the one to reach for when
-the operator itself is wanted — to inspect, to store, or to apply outside this
-package — since `DirectNearest` never materializes one.
-
-`buildweights!` is still supplied, so any route that has not been specialized
-for this method (a chunk pair built through `pairblock`, a
-weight file, a test) falls back to `NearestCell`'s own assembly and answers the
-same.
+When the centroid lies outside the source or the source cell has no data, the
+destination cell gets the missing value under [`Weighted`](@ref) and zero under
+[`Extensive`](@ref). For a centroid on a shared cell boundary,
+`GridInterface.cellat` of the source grid chooses the cell. Integrals are not
+preserved.
 """
 struct DirectNearest <: AbstractRegriddingMethod end
 
@@ -56,21 +20,21 @@ outputsampling(::DirectNearest) = DD.Lookups.Points()
 
 supportradius(::DirectNearest, ::Any) = 0.0
 
-# The fallback route, so nothing that has not been specialized breaks.
+# Code that asks for explicit weights gets `NearestCell`'s.
 buildweights!(coo::WeightCOO, ::DirectNearest, dst_space, dst_inds,
     src_space, src_inds) =
     buildweights!(coo, NearestCell(), dst_space, dst_inds, src_space, src_inds)
 
 # --------------------------------------------------------------------------
-# The eager plan: preparation is the two spaces and nothing else
+# Eager plan
 # --------------------------------------------------------------------------
 
 """
     NearestDirectPlan(method, missingpolicy, dst_space, src_space, missingval, sampling)
 
-An eager [`DirectNearest`](@ref) plan. It holds no weights at all — the fields
-are the two spaces, the policy, the nodata sentinel and the sampling override —
-so building one costs nothing and allocates nothing per destination cell.
+An eager [`DirectNearest`](@ref) plan. It stores the two grids and the options,
+and no weights. `missingval` is the source's nodata value. `sampling` overrides
+the destination's lookup sampling, and `nothing` uses the method's own.
 """
 struct NearestDirectPlan{M<:DirectNearest,P<:AbstractMissingPolicy,
                          D,S,V,
@@ -91,9 +55,11 @@ Base.show(io::IO, plan::NearestDirectPlan) =
     eagerplan(method, missingpolicy, dst_space, src_space, missingval, sampling,
               locator = nothing)
 
-The eager plan `method` wants. The default is one whole-domain
-[`DirectPlan`](@ref) built through [`wholeblock`](@ref) with `locator`; a
-method whose apply needs no weights returns a plan of its own here instead.
+Return the plan `plan_regrid` uses for `method` when `lazy = false`.
+
+The default is a [`DirectPlan`](@ref) over the whole domain, with weights from
+[`wholeblock`](@ref). `locator` is passed to that weight build. A method that
+stores no weights adds a method returning its own plan type.
 """
 eagerplan(method::AbstractRegriddingMethod, missingpolicy::AbstractMissingPolicy,
     dst_space, src_space, missingval, sampling,
@@ -109,7 +75,7 @@ eagerplan(method::DirectNearest, missingpolicy::AbstractMissingPolicy,
 destinationdims(plan::NearestDirectPlan) = destinationdims(plan.dst_space,
     something(plan.sampling, outputsampling(plan.method)))
 
-# What an unmapped destination, or one whose source value is invalid, becomes.
+# The value of a destination cell with no source cell or one without data.
 _directblank(::Weighted, ::Type{T}, missingval) where {T} =
     _blankvalue(T, missingval)
 _directblank(::Extensive, ::Type{T}, missingval) where {T} = convert(T, 0.0)
@@ -140,13 +106,12 @@ end
 """
     applyplan!(out, plan::NearestDirectPlan, src, missingval = _maskedvalue(eltype(out))) -> out
 
-Sample the source directly, one destination cell at a time. No weights are read
-because none exist: the loop locates the source cell at the destination's sample
-site and copies its value, blanking the destination with `missingval` where
-there is no such cell or its value is invalid.
+Fill `out` (destination cells by slices) from `src` (source cells by slices).
 
-The loop is over destination cells and every iteration writes only its own row,
-so it is threaded when more than one thread is available.
+A destination cell with no source cell, or one without data, gets
+`missingval` under [`Weighted`](@ref) and zero under [`Extensive`](@ref).
+Throws `DimensionMismatch` when the sizes of `out` and `src` do not match the
+plan. Runs threaded unless an outer loop is already parallel.
 """
 function applyplan!(out::AbstractMatrix, plan::NearestDirectPlan, src::AbstractMatrix,
     missingval = _maskedvalue(eltype(out)))
@@ -186,33 +151,26 @@ end
     k = Int(i)
     @inbounds for s in axes(out, 2)
         x = src[k, s]
-        out[j, s] = _isvalid(x, mv) ? convert(T, x) : blank
+        out[j, s] = _has_data(x, mv) ? convert(T, x) : blank
     end
     return out
 end
 
 # --------------------------------------------------------------------------
-# The lazy path: the executor's tiles and source reads, sampled directly
+# Lazy reads
 # --------------------------------------------------------------------------
 
 """
-    _readdestination!(out, A::LazyRegridArray{...,<:ChunkedPlan{DirectNearest}}, ...)
+    _readdestination!(out, A, cellr, others, nslices)
 
-The chunked read for [`DirectNearest`](@ref). It reuses the executor's tiling,
-its dependency-relation reach check, its source hold and its chunk reads, and
-replaces the weight build and the matvec with two passes over the tile:
+Read destination cells `cellr` and slices `others` into `out` for a lazy
+[`DirectNearest`](@ref) plan.
 
- 1. locate: one `GridInterface.cellat` per destination cell of the tile, giving the
-    source cell it takes its value from and the source chunk that owns it. The
-    ascending unique chunks are the tile's manifest — exactly what
-    [`tileweights`](@ref) would have produced — and are checked against the
-    plan's relation the same way. Destination cells are then ordered by chunk
-    with a counting sort, so each chunk is read once and touched once.
- 2. gather: for each source chunk in ascending order, read its buffer through
-    the same [`SourceHold`](@ref) and copy each destination's value out of it.
-
-Per-tile state is one `Int` per destination cell plus the output tile itself.
-No `WeightCOO`, no `sparse`, no `WeightBlock`, no accumulator pair.
+Each tile is read in two passes. The first locates every destination cell's
+source cell and groups the destination cells by source chunk. The second loads
+each source chunk once per slice group, in ascending order, and copies its
+values. Throws an `ArgumentError` if a tile needs a source chunk that the plan's
+dependency relation does not list for it.
 """
 function _readdestination!(out::AbstractMatrix,
     A::LazyRegridArray{T,N,NS,NO,AA,P}, cellr::UnitRange{Int},
@@ -244,7 +202,7 @@ function _readdestination!(out::AbstractMatrix,
         length(perm) == nd || (perm = Vector{Int}(undef, nd))
         size(vals) == (nd, nslices) || (vals = Matrix{T}(undef, nd, nslices))
         fill!(vals, blank)
-        # --- pass 1: locate ------------------------------------------------
+        # Pass 1: locate.
         empty!(srcchunks)
         @inbounds for j in 1:nd
             s = GridInterface.cellat(src_space, sites[Int(dinds[j])])
@@ -267,8 +225,8 @@ function _readdestination!(out::AbstractMatrix,
         @inbounds for k in 1:nc
             slots[srcchunks[k]] = k
         end
-        # The manifest must sit inside the relation's rows for this tile, for
-        # the same reason `_selectsource!` checks a `TileWeights` manifest.
+        # Reads are scheduled from the dependency relation, so a chunk outside it
+        # must be an error.
         bad = _outsiderows(A, t, srcchunks)
         bad == 0 || throw(ArgumentError(_reachmessage(A, t, bad)))
         _sourceranges!(srcranges, A, srcchunks)
@@ -299,7 +257,7 @@ function _readdestination!(out::AbstractMatrix,
         @inbounds for k in 1:nc
             slots[srcchunks[k]] = 0
         end
-        # --- pass 2: gather ------------------------------------------------
+        # Pass 2: gather.
         keep = _canhold(hold, srcranges, groups, sizeof(eltype(hold.scratch)))
         for k in 1:nc
             s = srcchunks[k]
@@ -323,7 +281,7 @@ function _readdestination!(out::AbstractMatrix,
     return out
 end
 
-# Copy one source chunk's values into the destination cells that named it.
+# Copy one source chunk's values to the destination cells `perm[rng]`.
 function _scattergroup!(vals::Matrix{T}, buf::AbstractArray, ncell::Int,
     group::NTuple{NO,UnitRange{Int}}, strides::NTuple{NO,Int}, srcidx::Vector{Int},
     perm::Vector{Int}, rng::UnitRange{Int}, cmap, mv, blank) where {T,NO}
@@ -339,13 +297,13 @@ function _scattergroup!(vals::Matrix{T}, buf::AbstractArray, ncell::Int,
             j = perm[q]
             c = blocklocalindex(cmap, srcidx[j])
             x = src[c, kk]
-            vals[j, col] = _isvalid(x, mv) ? convert(T, x) : blank
+            vals[j, col] = _has_data(x, mv) ? convert(T, x) : blank
         end
     end
     return vals
 end
 
-# Scatter the tile's finished values into the requested cell window.
+# Write the tile's values that fall inside `cellr` to `out`.
 function _writedirect!(out::AbstractMatrix, vals::Matrix, dinds,
     cellr::AbstractUnitRange)
     lo, hi = first(cellr), last(cellr)

@@ -920,7 +920,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
     # =======================================================================
     # SELECTION MODE. A5 is the first real system with
     # `has_sorted_subtrees == false`, so everything below runs on the generic
-    # substrate's fallback paths: a `HierarchicalGridCursor` that materialises
+    # substrate's fallback paths: a `SelectionCursor` that materialises
     # the indices each node owns, and a `MultiLevelSet` ordered by
     # `(level, index)` rather than by curve interval.
     # =======================================================================
@@ -928,8 +928,7 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         for l in (0, 1, 2, 3)
             grid = DGG.levelgrid(S, l)
             tree = DGG.treeify(grid)
-            @test tree isa DGG.HierarchicalGridCursor
-            @test tree.selection isa Vector{Int}      # the selection path, not a window
+            @test tree isa DGG.Hierarchy.SelectionCursor      # the selection path, not a window
             @test STI.split_weight(tree) == DGG.ncells(grid)
             # Full leaf coverage, exactly once each, and leaf index i is
             # index i of the grid.
@@ -940,11 +939,11 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         end
 
         # A partial grid — the shape the selection cursor actually exists for.
-        for (ids, bucket) in ((RES3, 0), (RES3[1:13:end], 0), (RES3[1:13:end], 7),
-                (DGG.descendants(S, ROOTS[3], 4), 0))
-            grid = DGG.PartialGrid(S, DGG.level(first(ids)), ids; bucket_size=bucket)
-            tree = DGG.treeify(grid)
-            @test tree.selection isa Vector{Int}
+        for (ids, bucket) in ((RES3, 1), (RES3[1:13:end], 1), (RES3[1:13:end], 7),
+                (DGG.descendants(S, ROOTS[3], 4), 1))
+            grid = DGG.PartialGrid(S, DGG.level(first(ids)), ids)
+            tree = DGG.treeify(grid, bucket)
+            @test tree isa DGG.Hierarchy.SelectionCursor
             @test STI.split_weight(tree) == length(ids)
             @test sort(STI.depth_first_search(Returns(true), tree)) == collect(1:length(ids))
         end
@@ -953,12 +952,12 @@ ring_points(polygon) = collect(GI.getpoint(GI.getexterior(polygon)))
         # the chunk's own cell rather than the synthetic whole-sphere node.
         chunk = DGG.descendant_grid(S, RES1[20], 4)
         chunk_tree = DGG.treeify(chunk)
-        @test DGG.Engine.node_cell(chunk_tree) == RES1[20]
+        @test DGG.node_cell(chunk_tree) == RES1[20]
         @test STI.split_weight(chunk_tree) == 64
         @test sort(STI.depth_first_search(Returns(true), chunk_tree)) == collect(1:64)
         for child in STI.getchild(chunk_tree)
-            @test DGG.level(DGG.Engine.node_cell(child)) == 2
-            @test parent(S, DGG.Engine.node_cell(child)) == RES1[20]
+            @test DGG.level(DGG.node_cell(child)) == 2
+            @test parent(S, DGG.node_cell(child)) == RES1[20]
         end
 
         # An empty grid is a leaf with no entries, not an error.

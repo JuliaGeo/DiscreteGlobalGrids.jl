@@ -188,7 +188,7 @@ Use [`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) when availab
 function descendants end
 
 """
-    descendant_grid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer; bucket_size = 0) -> PartialGrid
+    descendant_grid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer) -> PartialGrid
 
 `c`'s subtree at level `l`, as a region: the [`PartialGrid`](@ref) holding every
 level-`l` descendant of `c`, rooted at `c`. It is the grid of the cells
@@ -204,9 +204,8 @@ of verbs taking `(sys, c, l)` argument tuples. (GridInterface's
 cells of one grid.)
 
 `l < level(c)` throws an `ArgumentError`. Construction is `O(1)` where
-[`has_sorted_subtrees`](@ref) holds, since the ids are then the level grid's own
-over a known index range; elsewhere it materialises
-[`descendants`](@ref). `bucket_size` is [`PartialGrid`](@ref)'s.
+[`has_sorted_subtrees`](@ref) holds, since the subtree is then one index range of
+the level grid; elsewhere it resolves every one of the [`descendants`](@ref).
 """
 function descendant_grid end
 

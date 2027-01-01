@@ -485,7 +485,7 @@ Base.show(io::IO, t::RasterTile) = print(io, "RasterTile(",
     "tile ($(t.r),$(t.q)), offset=", t.offset, ")")
 
 """
-    raster_tiles(grid::PartialGrid{<:CopernicusDEMSystem}, inds)
+    raster_tiles(grid::CopernicusDEMHolding, inds)
 
 The rectangles of the lattice that hold grid indices `inds`, or `nothing` when
 the grid names an id this lattice does not have.
@@ -496,7 +496,7 @@ the grid names an id this lattice does not have.
   - Every rectangle is therefore one contiguous block of grid indices, and the
     row-major index law holds on it.
 """
-function DGG.raster_tiles(grid::DGG.PartialGrid{<:CopernicusDEMSystem},
+function DGG.raster_tiles(grid::CopernicusDEMHolding,
         inds::AbstractUnitRange{<:Integer})
     isempty(inds) && return RasterTile[]
     (1 <= first(inds) && last(inds) <= DGG.ncells(grid)) || return nothing
@@ -507,9 +507,6 @@ function DGG.raster_tiles(grid::DGG.PartialGrid{<:CopernicusDEMSystem},
     p, stop = Int(first(inds)), Int(last(inds))
     while p <= stop
         c = DGG.cell_id(grid, p)
-        # `PartialGrid` does not range-check its ids; an id off this lattice has
-        # no rectangle, and the grid keeps the generic cursor.
-        DGG.globalindex(sys, c) === nothing && return nothing
         r, q, j, i = decode(sys, c)
         if l == 0
             push!(tiles, RasterTile(r, q, 0, 0, 1, 1, p - 1, false))
@@ -558,7 +555,7 @@ function _idrun(grid, p::Int, maxlen::Int)
 end
 
 "The rectangle's extent in pixel rows and columns."
-DGG.raster_shape(::DGG.PartialGrid{<:CopernicusDEMSystem}, t::RasterTile) =
+DGG.raster_shape(::CopernicusDEMHolding, t::RasterTile) =
     (t.nrows, t.ncols)
 
 """
@@ -566,7 +563,7 @@ DGG.raster_shape(::DGG.PartialGrid{<:CopernicusDEMSystem}, t::RasterTile) =
 
 The rectangle's offset in the grid plus the pixel's row-major index within it.
 """
-DGG.raster_localindex(::DGG.PartialGrid{<:CopernicusDEMSystem}, t::RasterTile,
+DGG.raster_localindex(::CopernicusDEMHolding, t::RasterTile,
     j::Int, i::Int) = t.offset + j * t.ncols + i + 1
 
 """
@@ -575,7 +572,7 @@ DGG.raster_localindex(::DGG.PartialGrid{<:CopernicusDEMSystem}, t::RasterTile,
 The cap of the sub-rectangle's [`_pixel_box`](@ref), padded for edge bow by
 `Δλ²/16` — the same cap [`BlockCursor`](@ref) derives for the same pixels.
 """
-function DGG.raster_cap(grid::DGG.PartialGrid{<:CopernicusDEMSystem}, t::RasterTile,
+function DGG.raster_cap(grid::CopernicusDEMHolding, t::RasterTile,
         j0::Int, j1::Int, i0::Int, i1::Int)
     sys = DGG.system(grid)
     if !t.pixels
@@ -593,7 +590,7 @@ end
 
 """
     treeify(grid::HierarchicalLevelGrid{<:CopernicusDEMSystem})
-    treeify(grid::PartialGrid{<:CopernicusDEMSystem})
+    treeify(grid::CopernicusDEMHolding)
 
   - The complete lattice is one rectangle, and gets a [`BlockCursor`](@ref)
     whose node boxes are closed-form in the lattice coordinates: no table of
@@ -603,7 +600,7 @@ end
     with a bisection quadtree inside each tile. Any tile set qualifies, one
     crossing a latitude row included.
   - Only an id this lattice does not name keeps the generic
-    [`HierarchicalGridCursor`](@ref), such an id having no rectangle to place.
+    [`HierarchyCursor`](@ref DiscreteGlobalGrids.Hierarchy.HierarchyCursor), such an id having no rectangle to place.
   - The block cursor comes back wrapped in a [`MemoBlockCursor`](@ref), which
     memoizes derived node extents per task; `BlockCursor(grid)` gives the bare
     cursor. The tiled raster cursor memoizes its own.
@@ -613,9 +610,9 @@ DGG.treeify(::GOCore.Manifold, c::BlockCursor) = c
 DGG.treeify(c::BlockCursor) = c
 
 function DGG.treeify(::GOCore.Manifold,
-        grid::DGG.PartialGrid{<:CopernicusDEMSystem})
+        grid::CopernicusDEMHolding)
     tree = Engine.tiled_raster_tree(grid)
-    return tree === nothing ? DGG.HierarchicalGridCursor(grid) : tree
+    return tree === nothing ? DGG.Hierarchy.hierarchy_tree(grid) : tree
 end
 
 # GridInterface's intents and integer form all name the block cursor: it is
@@ -624,7 +621,7 @@ end
 # cursor, whose flat root over 64 800 tiles is what made the prototype's point
 # query cost a second. The `ForQueries` methods exist only to settle the
 # ambiguity against the engine's `(PackageGrid, ForQueries)` method.
-const _CDEMGrid = Union{CopernicusDEMLevelGrid,DGG.PartialGrid{<:CopernicusDEMSystem}}
+const _CDEMGrid = Union{CopernicusDEMLevelGrid,CopernicusDEMHolding}
 DGG.treeify(grid::_CDEMGrid, ::GridInterface.LeafHint) = DGG.treeify(grid)
 DGG.treeify(grid::_CDEMGrid, ::GridInterface.ForQueries) = DGG.treeify(grid)
 DGG.treeify(grid::_CDEMGrid, ::Integer) = DGG.treeify(grid)

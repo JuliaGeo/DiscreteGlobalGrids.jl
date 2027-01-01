@@ -2,10 +2,9 @@
 # `1:ncells(grid)` — a local index into that collection's own storage. A typed
 # `AbstractCellID` is a cell identifier.
 
-cellidtypes(grid::PackageGrid) = cellidtypes(system(grid))
-cellidtypes(grid::AuthalicGrid) = cellidtypes(grid.grid)
+cellidtypes(grid::HierarchicalLevelGrid) = cellidtypes(system(grid))
 
-cell_id(grid::PackageGrid, i::Int, ::Type{T}) where {T<:AbstractCellID} =
+cell_id(grid::HierarchicalLevelGrid, i::Int, ::Type{T}) where {T<:AbstractCellID} =
     convertid(T, grid, cell_id(grid, i))
 
 """

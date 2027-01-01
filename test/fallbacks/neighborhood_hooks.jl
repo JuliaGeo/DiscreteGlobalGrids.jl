@@ -48,7 +48,7 @@ end
 DGG.cell_boundary(s::GeometricSystem, c::LevelCell) = cell_boundary(s.base, c)
 function DGG.treeify(g::HierarchicalLevelGrid{<:GeometricSystem})
     trees = system(g).trees
-    isempty(trees) && push!(trees, invoke(DGG.treeify, Tuple{DGG.PackageGrid}, g))
+    isempty(trees) && push!(trees, invoke(DGG.treeify, Tuple{HierarchicalLevelGrid}, g))
     return only(trees)
 end
 

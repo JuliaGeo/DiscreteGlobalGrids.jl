@@ -11,8 +11,8 @@ User operations remain in [The grid interface](../api/grid-interface.md).
 ## Tree node access
 
 ```@docs
-DiscreteGlobalGrids.Engine.node_cell
-DiscreteGlobalGrids.Engine.node_indices
+DiscreteGlobalGrids.Hierarchy.node_cell
+DiscreteGlobalGrids.Hierarchy.node_indices
 ```
 
 A tree node also answers the hooks GridInterface's generic verbs read;
@@ -47,7 +47,6 @@ DiscreteGlobalGrids.Fallbacks.shell!
 DiscreteGlobalGrids.cap_inflation
 DiscreteGlobalGrids.authalic_sphere
 DiscreteGlobalGrids.Fallbacks.authalic_stretch
-DiscreteGlobalGrids.Fallbacks.authalic_shift
 DiscreteGlobalGrids.Helpers.AuthalicTransform
 DiscreteGlobalGrids.Helpers.authalic_radius
 DiscreteGlobalGrids.Helpers.EllipsoidShapeError

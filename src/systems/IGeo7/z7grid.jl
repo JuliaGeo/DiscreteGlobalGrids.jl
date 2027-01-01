@@ -123,7 +123,7 @@ function _encode_lattice_rot(z::UInt64, base::Int, res::Int)
     dm = 0
     for k in 1:res
         # mulchi(a, b, k) with the chirality branch and digit tables inlined
-        # (identical arithmetic to engine.jl's mul_cbar/mul_c/sigma:
+        # (identical arithmetic to engine.jl's mul_cbar/mul_c:
         # cbar at odd levels, c at even)
         (a, b) = isodd(k) ? (2a + b, 3b - a) : (3a - b, a + 2b)
         d = _z7_digit(z, k)

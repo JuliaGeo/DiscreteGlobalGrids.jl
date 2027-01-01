@@ -31,7 +31,7 @@ module A5
 
 # `descendant_extent` and `descendant_range` use the generic implementations.
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     AbstractCellID, Connectivity, Vertex, Edge, HierarchicalLevelGrid,
     ncells, cell_id, cell_boundary, cell_centroid,
     globalindex, rawid,

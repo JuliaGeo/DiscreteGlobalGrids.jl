@@ -11,7 +11,7 @@ import DiscreteGlobalGrids as DGG
 import GridInterface
 
 # Types that implement nothing at all. Every generic must bounce off them.
-struct UnimplementedGrid <: AbstractGrid end
+struct UnimplementedGrid end
 struct UnimplementedSystem <: AbstractHierarchicalGridSystem end
 struct UnimplementedCell <: AbstractCellID end
 
@@ -73,10 +73,8 @@ function docstring(mod::Module, name::Symbol)
 end
 
 @testset "module surface" begin
-    @test AbstractGrid isa Type
     @test AbstractHierarchicalGridSystem isa Type
     @test AbstractCellID isa Type
-    @test UnimplementedGrid() isa AbstractGrid
     @test UnimplementedSystem() isa AbstractHierarchicalGridSystem
     @test UnimplementedCell() isa AbstractCellID
 
@@ -179,12 +177,11 @@ end
 
     # The hierarchy verbs are the generic hierarchy layer's (`DGG.Hierarchy`,
     # which GridInterface no longer has), and every system here is one of its
-    # systems; the package's own supertype is a subtype, so the defaults it
-    # writes for its systems reach no other.
+    # systems.
     @test !isdefined(GridInterface, :Hierarchy) && !isdefined(GridInterface, :levels)
-    @test DGG.AbstractHierarchicalGridSystem <: DGG.Hierarchy.AbstractHierarchicalGridSystem
-    @test DGG.AbstractHierarchicalGridSystem !== DGG.Hierarchy.AbstractHierarchicalGridSystem
+    @test DGG.AbstractHierarchicalGridSystem === DGG.Hierarchy.AbstractHierarchicalGridSystem
     @test HEALPixSystem() isa DGG.Hierarchy.AbstractHierarchicalGridSystem
+    @test DGG.ancestor === DGG.Hierarchy.ancestor
     @test DGG.levels === DGG.Hierarchy.levels
     @test DGG.levelgrid === DGG.Hierarchy.levelgrid
     @test DGG.system === DGG.Hierarchy.system
@@ -231,8 +228,8 @@ end
     @test occursin("every descendant", descendant_extent_doc)
     @test occursin("every level", descendant_extent_doc)
 
-    grid_doc = docstring(DiscreteGlobalGrids, :AbstractGrid)
-    @test occursin("index", lowercase(grid_doc))
+    grid_doc = docstring(DiscreteGlobalGrids, :HierarchicalLevelGrid)
+    @test occursin("local index", lowercase(grid_doc))
     @test occursin("1:ncells(grid)", grid_doc)
 end
 
@@ -313,30 +310,7 @@ end
     @test level(g) === nothing
 end
 
-@testset "unimplemented base generics throw MethodError" begin
-    g = UnimplementedGrid()
-    c = LevelCell(0, 0)
-
-    @test_throws MethodError ncells(g)
-    @test_throws MethodError cell_id(g, 1)
-    @test_throws MethodError cell_id(g, 1, LevelCell)
-    @test_throws MethodError cell_boundary(g, c)
-    @test_throws MethodError cell_centroid(g, c)
-    @test_throws MethodError globalindex(g, c)
-    @test_throws MethodError cell_geometry(g, c)
-    @test_throws MethodError cell_extent(g, c)
-    @test_throws MethodError cell_geometry(g, 1)
-    # These read the manifold first, and a grid that defines none is told so:
-    # there is no default manifold to fall back on.
-    @test_throws ArgumentError cell_area(g, c)
-    @test_throws ArgumentError cellat(g, 0.0, 0.0)
-    @test_throws ArgumentError treeify(g)
-    # The generic adjacency looks the cell up first.
-    @test_throws MethodError neighbors(g, c)
-    @test_throws MethodError neighbors(g, c, 2; connectivity=Edge())
-    @test_throws MethodError ring(g, c, 1)
-    @test_throws MethodError cell_ids(g, Intersects(nothing))
-
+@testset "unimplemented id generics throw MethodError" begin
     # Ids that implement nothing: `level`/`rawid` are required, not defaulted.
     @test_throws MethodError level(UnimplementedCell())
     @test_throws MethodError rawid(UnimplementedCell())
@@ -387,14 +361,12 @@ end
     s = UnimplementedSystem()
     c = LevelCell(1, 0)
 
-    # The manifold is required and has no default: a system or a standalone
-    # grid without one is told which method to define.
-    for x in (s, UnimplementedGrid())
-        err = try DGG.GOCore.best_manifold(x); nothing catch e; e end
-        @test err isa ArgumentError
-        @test occursin("GeometryOpsCore.best_manifold(x::$(nameof(typeof(x))))", err.msg)
-        @test occursin("Spherical()", err.msg)
-    end
+    # The manifold is required and has no default: a system without one is told
+    # which method to define.
+    err = try DGG.GOCore.best_manifold(s); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("GeometryOpsCore.best_manifold(x::UnimplementedSystem)", err.msg)
+    @test occursin("Spherical()", err.msg)
 
     @test_throws MethodError cellidtypes(s)
     @test_throws MethodError levels(s)

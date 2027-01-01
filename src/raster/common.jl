@@ -113,7 +113,7 @@ function _raster_dimnum(dims::Tuple)
     return only(found)
 end
 _raster_dimnum(A::DD.AbstractDimArray) = _raster_dimnum(DD.dims(A))
-_raster_celldim(g::AbstractGrid) = Cells(CellLookup(g))
+_raster_celldim(g) = Cells(CellLookup(g))
 
 _raster_ispartial(grid) = ncells(grid) < ncells(region(CellVector(grid)).grid)
 
@@ -134,12 +134,17 @@ function _raster_destination(st::DD.AbstractDimStack)
     isempty(keys(st)) && throw(ArgumentError("An empty stack has no target grid"))
     return _raster_destination(st[first(keys(st))])
 end
-_raster_destination(g::AbstractGrid) = (g, (_raster_celldim(g),), nothing)
 _raster_destination(cv::AbstractCellVector) = _raster_destination(cv isa CellVector ? CellLookup(cv) : ChunkedCellLookup(cv))
 _raster_destination(l::AbstractCellLookup) = _raster_destination((Cells(l),))
 _raster_destination(d::DD.Dimension) = _raster_destination((d,))
 _raster_destination(dims::Tuple{Vararg{DD.Dimension}}) = (_raster_grid(dims[_raster_dimnum(dims)]), dims, nothing)
-_raster_destination(to) = throw(ArgumentError("to must name a DGGS grid, cell lookup, dimensions, or dimensional array"))
+_raster_destination(::MultiLevelSet) = throw(ArgumentError(
+    "a MultiLevelSet holds cells of several levels; pass CellVector(set; level) for one level of it"))
+function _raster_destination(to)
+    GridInterface.isgrid(to) || throw(ArgumentError(
+        "to must name a grid, cell lookup, dimensions, or dimensional array"))
+    return (to, (_raster_celldim(to),), nothing)
+end
 
 # --- selections -------------------------------------------------------------
 

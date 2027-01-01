@@ -59,7 +59,7 @@ end
 
 # GridInterface's `cell_extent` of one cell: the tight cap of its boundary (the
 # contract is in the interface docstring).
-cell_extent(grid::AbstractGrid, c::AbstractCellID) = points_cap(cell_boundary(grid, c))
+cell_extent(grid::PackageGrid, c::AbstractCellID) = points_cap(cell_boundary(grid, c))
 
 """
     unit_point(lon, lat) -> UnitSphericalPoint

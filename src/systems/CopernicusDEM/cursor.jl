@@ -51,7 +51,7 @@ Prefer [`treeify`](@ref), which wraps it in a [`MemoBlockCursor`](@ref).
     [`TiledRasterCursor`](@ref), whose law is a tile offset plus a row-major
     pixel index.
 """
-struct BlockCursor{G<:DGG.AbstractGrid,S<:CopernicusDEMSystem,F<:BlockStrategy}
+struct BlockCursor{G,S<:CopernicusDEMSystem,F<:BlockStrategy}
     grid::G
     sys::S
     strategy::F
@@ -623,7 +623,7 @@ end
 # builds anything else over it — in particular never the generic hierarchy
 # cursor, whose flat root over 64 800 tiles is what made the prototype's point
 # query cost a second. The `ForQueries` methods exist only to settle the
-# ambiguity against the engine's `(AbstractGrid, ForQueries)` method.
+# ambiguity against the engine's `(PackageGrid, ForQueries)` method.
 const _CDEMGrid = Union{CopernicusDEMLevelGrid,DGG.PartialGrid{<:CopernicusDEMSystem}}
 DGG.treeify(grid::_CDEMGrid, ::GridInterface.LeafHint) = DGG.treeify(grid)
 DGG.treeify(grid::_CDEMGrid, ::GridInterface.ForQueries) = DGG.treeify(grid)

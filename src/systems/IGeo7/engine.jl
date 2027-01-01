@@ -42,28 +42,15 @@ The aperture-7 rotation angle `atand(√3/5) = 19.106605350869096` degrees:
 """
 const ALPHA_DEG = atand(sqrt(3.0) / 5)
 
-# Multiplication/division/residue for the two chiralities. Matrix form
-# (spec section 1.2): mult by a+b*omega is [a -b; b a-b] on axial columns, so
-# c = 3+omega is [3 -1; 1 2] and cbar = 2-omega is [2 1; -1 3]; the inverses
-# are the conjugate matrices divided by 7.
+# Multiplication and residue for the two chiralities. Matrix form (spec section
+# 1.2): mult by a+b*omega is [a -b; b a-b] on axial columns, so c = 3+omega is
+# [3 -1; 1 2] and cbar = 2-omega is [2 1; -1 3].
 
 "Multiply the axial pair `(a, b)` by `c = 3 + omega`."
 mul_c(a::Integer, b::Integer) = (3a - b, a + 2b)
 
 "Multiply the axial pair `(a, b)` by `cbar = 2 - omega`."
 mul_cbar(a::Integer, b::Integer) = (2a + b, 3b - a)
-
-"""
-    div_c(a, b)
-
-Divide by `c = 3 + omega`, exactly: `cbar * (a + b*omega) / 7`. The caller
-must have removed the digit first (`res_c(a, b) == 0`), otherwise the
-division silently truncates.
-"""
-div_c(a::Integer, b::Integer) = ((2a + b) ÷ 7, (3b - a) ÷ 7)
-
-"Divide by `cbar = 2 - omega`, exactly (see [`div_c`](@ref))."
-div_cbar(a::Integer, b::Integer) = ((3a - b) ÷ 7, (a + 2b) ÷ 7)
 
 "Residue of `a + b*omega` modulo `c = 3 + omega` in `0:6` (`omega ↦ -3 ≡ 4`)."
 res_c(a::Integer, b::Integer) = mod(a + 4b, 7)
@@ -74,10 +61,10 @@ res_cbar(a::Integer, b::Integer) = mod(a + 2b, 7)
 # residue -> unit index j (-1 marks the zero residue, i.e. digit 0). `{0}` plus
 # the six units is a complete residue system mod chi (N(chi) = 7 is prime), so
 # the table fills without gaps and each level's digit is unique.
-function _make_res_to_j(reschi)
+function _make_res_to_j(residue)
     t = fill(-1, 7)
     for j in 0:5
-        t[reschi(UNITS[j+1]...)+1] = j
+        t[residue(UNITS[j+1]...)+1] = j
     end
     return ntuple(i -> t[i], 7)
 end
@@ -137,18 +124,6 @@ const SIGMA_J = (5, 3, 4, 1, 0, 2)
 "Unit index `j = 0:5` to digit, the inverse of [`SIGMA_J`](@ref)."
 const DIGIT_OF_J = ntuple(j -> findfirst(==(j - 1), SIGMA_J), 6)
 
-"""
-    sigma(d) -> NTuple{2,Int}
-
-Axial offset contributed by digit `d ∈ 0:6` at its own level. Digit 0 is the
-center child at offset `(0, 0)`.
-"""
-function sigma(d::Integer)
-    d == 0 && return (0, 0)
-    1 <= d <= 6 || throw(ArgumentError("Z7 digit must be in 0:6, got $d"))
-    return @inbounds UNITS[SIGMA_J[d]+1]
-end
-
 # Residue to digit under `SIGMA_J`.
 _make_res_to_digit(rtj) = ntuple(i -> (j = rtj[i]; j < 0 ? 0 : DIGIT_OF_J[j+1]), 7)
 
@@ -160,16 +135,6 @@ const RES_TO_DIGIT_CBAR = _make_res_to_digit(RES_TO_J_CBAR)
 
 "Multiply by the chirality of level `k` (see [`chi_is_c`](@ref))."
 mulchi(a::Integer, b::Integer, k::Integer) = chi_is_c(k) ? mul_c(a, b) : mul_cbar(a, b)
-
-"Exactly divide by the chirality of level `k` (digit must already be removed)."
-divchi(a::Integer, b::Integer, k::Integer) = chi_is_c(k) ? div_c(a, b) : div_cbar(a, b)
-
-"Residue modulo the chirality of level `k`, in `0:6`."
-reschi(a::Integer, b::Integer, k::Integer) = chi_is_c(k) ? res_c(a, b) : res_cbar(a, b)
-
-"Digit of a level-`k` residue under the IGeo7 digit map."
-digit_of_res(r::Integer, k::Integer) =
-    chi_is_c(k) ? (@inbounds RES_TO_DIGIT_C[r+1]) : (@inbounds RES_TO_DIGIT_CBAR[r+1])
 
 # ---------------------------------------------------------------------------
 # 3. Powers of the chirality sequence

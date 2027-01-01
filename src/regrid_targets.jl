@@ -32,6 +32,26 @@ The level grid of `sys` whose cells are closest in size to those of `source_grid
 GR.targetgrid(sys::AbstractHierarchicalGridSystem, source_grid) =
     levelgrid(sys, levelfor(sys, source_grid))
 
+"""
+    GlobalRegridding.targetgrid(cells::Union{AbstractCellLookup,AbstractCellVector}, source_grid)
+
+The grid of `cells`. A regrid onto it returns a `Cells` axis over `cells`,
+whichever package the grid comes from.
+"""
+GR.targetgrid(cells::Union{AbstractCellLookup,AbstractCellVector}, source_grid) =
+    _celltarget(GridInterface.gridify(cells), region(cells))
+_celltarget(grid::PackageGrid, cv) = grid
+_celltarget(grid, cv) = CellAxisGrid(grid, cv)
+
+# A grid of another package that a `CellVector` names, with the vector its
+# results are labelled by.
+struct CellAxisGrid{G,CV<:CellVector} <: GridInterface.AbstractWrappedGrid
+    grid::G
+    cells::CV
+end
+Base.parent(grid::CellAxisGrid) = grid.grid
+GR.destinationdims(grid::CellAxisGrid, ::DD.Lookups.Sampling) = (Cells(CellLookup(grid.cells)),)
+
 # A `Cells` axis already names the cells a regrid would otherwise look for a
 # raster lattice in, so a source given no `from` can point at the grid itself.
 GR.dimsource(lk::AbstractCellLookup) = cellset(lk)
@@ -39,9 +59,9 @@ GR.dimsource(lk::AbstractCellLookup) = cellset(lk)
 # Labelling the output
 
 """
-    GlobalRegridding.destinationdims(grid::AbstractGrid, sampling)
+    GlobalRegridding.destinationdims(grid, sampling)
 
-Return the single [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) dimension a result over this grid carries: a
+Return the single [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) dimension a result over a grid of this package carries: a
 [`CellLookup`](@ref DiscreteGlobalGrids.CellLookups.CellLookup) over the destination's own cells, in its local index order.
 
 A cell holds one value however that value was measured, so the lookup is the
@@ -49,7 +69,7 @@ same whichever `sampling` the method asks for. Being the grid's only axis, it
 is the whole of the destination's shape, and a regrid needs no reshape to put a
 result on it.
 """
-GR.destinationdims(grid::Union{AbstractGrid,GridInterface.Subset{<:AbstractGrid}},
+GR.destinationdims(grid::Union{PackageGrid,GridInterface.Subset{<:PackageGrid}},
     ::DD.Lookups.Sampling) = (Cells(CellLookup(CellVector(grid))),)
 
 # `CR.Regridder(dst, src)` on a grid of this package reads it as the

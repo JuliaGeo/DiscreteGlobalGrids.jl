@@ -30,7 +30,7 @@ cellsize
 cellsize(grid::HierarchicalLevelGrid) = sqrt(4π / ncells(grid)) * _radius(grid)
 cellsize(grid::PartialGrid) = cellsize(grid.complete)
 cellsize(grid::AuthalicGrid) = cellsize(grid.grid)
-cellsize(s::GridInterface.Subset{<:AbstractGrid}) = cellsize(parent(s))
+cellsize(s::GridInterface.Subset{<:PackageGrid}) = cellsize(parent(s))
 cellsize(cv::CellVector) = cellsize(cv.grid)
 cellsize(cv::AbstractCellVector) = cellsize(system(cv), level(cv))
 cellsize(lk::AbstractCellLookup) = cellsize(parent(lk))
@@ -48,8 +48,8 @@ resolution.
 
 `target` is either a cell size (a `Real`) in the length unit of the system's
 manifold, or something with a `cellsize`: a raster (a
-`DimensionalData.AbstractDimArray`, through its X/Y lookups), an
-[`AbstractGrid`](@ref), or any other GridInterface grid. A grid target is
+`DimensionalData.AbstractDimArray`, through its X/Y lookups), or any
+GridInterface grid. A grid target is
 compared by the angle its cells subtend, so it need not lie on the system's
 manifold.
 

@@ -2,16 +2,38 @@
 # writes none, and the shell walk that carries a one-ring out to distance `k`.
 
 # The lon/lat form of `cellat`, in degrees.
-cellat(grid::AbstractGrid, lon::Real, lat::Real) = cellat(grid, unit_point(lon, lat))
+cellat(grid::PackageGrid, lon::Real, lat::Real) = cellat(grid, unit_point(lon, lat))
 
 # The one-ring of a system that writes none: GridInterface's geometric
 # neighbours, in GridInterface's order.
-function one_ring(grid::AbstractGrid, c::AbstractCellID, connectivity::Connectivity)
-    i = localindex(grid, c)
-    i === nothing && throw(ArgumentError("cell $c is not a cell of $grid"))
+function one_ring(grid, c::AbstractCellID, connectivity::Connectivity)
+    i = _index_of(grid, c)
     js = GridInterface.fallback_neighbors(GOCore.best_manifold(grid), grid, i, connectivity)
     return typeof(c)[cell_id(grid, j) for j in js]
 end
+
+# The walks below run on whatever names a cell to `grid`'s own geometry verbs: a
+# typed id on a grid of this package, a local index on any other.
+one_ring(grid, i::Int, connectivity::Connectivity) = neighbors(grid, i; connectivity)
+
+function _index_of(grid, c)
+    i = localindex(grid, c)
+    i === nothing && throw(ArgumentError("cell $c is not a cell of $grid"))
+    return i
+end
+
+"""
+    cellkey(grid, i::Int)
+    idkey(grid, c)
+
+What `cell_centroid(grid, key)` and the other geometry verbs read for the cell
+at local index `i`, or for the cell with id `c`: the id on a grid of this
+package, the local index on any other GridInterface grid.
+"""
+@inline cellkey(grid::PackageGrid, i::Int) = cell_id(grid, i)
+cellkey(grid, i::Int) = i
+@inline idkey(grid::PackageGrid, c) = c
+idkey(grid, c) = _index_of(grid, c)
 
 @inline _counterclockwise(ring, ::Winding) = ring
 
@@ -56,7 +78,7 @@ returns `false`.
 `Val` radius with a declared [`maxring`](@ref), a
 `SmallCollections.MutableSmallVector` with room for the shell.
 """
-@inline shell!(out, ::AbstractGrid, ::AbstractCellID, ::Int, ::Connectivity) = false
+@inline shell!(out, grid, c, ::Int, ::Connectivity) = false
 
 # ===========================================================================
 # The shell walk: ring `k` from one-rings
@@ -269,16 +291,16 @@ end
     return true
 end
 
-Base.@constprop :aggressive function _outer_ring(grid::AbstractGrid, c::T,
-        steps::Int, connectivity::Connectivity) where {T<:AbstractCellID}
+Base.@constprop :aggressive function _outer_ring(grid, c::T,
+        steps::Int, connectivity::Connectivity) where {T}
     out = T[]
     shell!(out, grid, c, steps, connectivity) && return out
     cap = static_capacity(maxring(grid, steps, connectivity), T)
     return _walk_ring!(out, grid, c, steps, connectivity, cap)
 end
 
-Base.@constprop :aggressive function _outer_disc(grid::AbstractGrid, c::T,
-        steps::Int, connectivity::Connectivity) where {T<:AbstractCellID}
+Base.@constprop :aggressive function _outer_disc(grid, c::T,
+        steps::Int, connectivity::Connectivity) where {T}
     out = T[]
     bound = maxneighbors(grid, steps, connectivity)
     bound === nothing || sizehint!(out, bound)
@@ -292,8 +314,8 @@ end
 # `K` is a type parameter, so `maxring` and `static_capacity` fold to a concrete
 # `Val{N}` here rather than to the abstract `Val` a run-time `steps` produces.
 # That is what lets the buffers, and the result, stay on the stack.
-function _outer_ring(grid::AbstractGrid, c::T, ::Val{K},
-        connectivity::Connectivity) where {T<:AbstractCellID,K}
+function _outer_ring(grid, c::T, ::Val{K},
+        connectivity::Connectivity) where {T,K}
     cap = static_capacity(maxring(grid, K, connectivity), T)
     cap === nothing && return _outer_ring(grid, c, K, connectivity)
     direct = _static_direct_ring(grid, c, K, connectivity, cap)
@@ -318,8 +340,8 @@ end
     return _direct_disc!(out, grid, c, ring1, k, connectivity) ? _freeze(out) : nothing
 end
 
-function _outer_disc(grid::AbstractGrid, c::T, ::Val{K},
-        connectivity::Connectivity) where {T<:AbstractCellID,K}
+function _outer_disc(grid, c::T, ::Val{K},
+        connectivity::Connectivity) where {T,K}
     cap = static_capacity(maxring(grid, K, connectivity), T)
     bound = static_capacity(_disc_bound(grid, Val(K), connectivity), T)
     (cap === nothing || bound === nothing) &&
@@ -341,8 +363,8 @@ end
 # the disc bound loses the constant that the whole `Val` path exists to keep.
 # Recursing on the type parameter unrolls into the same additions with every
 # `maxring` call at a literal `k`, each of which does fold.
-@inline _disc_bound(grid::AbstractGrid, ::Val{0}, ::Connectivity) = 0
-@inline function _disc_bound(grid::AbstractGrid, ::Val{K},
+@inline _disc_bound(grid, ::Val{0}, ::Connectivity) = 0
+@inline function _disc_bound(grid, ::Val{K},
         connectivity::Connectivity) where {K}
     rest = _disc_bound(grid, Val(K - 1), connectivity)
     rest === nothing && return nothing
@@ -418,59 +440,56 @@ end
 @inline _empty_disc(grid, ::Type{T}) where {T} =
     _freeze(_shellbuf(static_capacity(maxneighbors(grid, Vertex()), T), T))
 
+Base.@constprop :aggressive neighbors(grid::PackageGrid, c::AbstractCellID, k::Integer=1;
+    connectivity::Connectivity=Vertex()) = disc_ids(grid, c, k, connectivity)
+neighbors(grid::PackageGrid, c::AbstractCellID, k::Val;
+    connectivity::Connectivity=Vertex()) = disc_ids(grid, c, k, connectivity)
+
+Base.@constprop :aggressive ring(grid::PackageGrid, c::AbstractCellID, k::Integer;
+    connectivity::Connectivity=Vertex()) = ring_ids(grid, c, k, connectivity)
+ring(grid::PackageGrid, c::AbstractCellID, k::Val;
+    connectivity::Connectivity=Vertex()) = ring_ids(grid, c, k, connectivity)
+
 """
-    neighbors(grid, c, k = 1; connectivity = Vertex())
-    neighbors(grid, c, ::Val{K}; connectivity = Vertex())
+    disc_ids(grid, c, k, connectivity)
+    ring_ids(grid, c, k, connectivity)
 
-Return cells within `k` adjacency steps, excluding `c`, as outward-concatenated
-rings in the counter-clockwise order [`neighbors`](@ref) states, starting at the
-first cell of [`one_ring`](@ref). Cells outside grid coverage are omitted.
-
-`Val(k)` answers the same cells in the same order. With `k` in the type, a
-declared [`maxring`](@ref) sizes the buffers and the result at compile time, and
-neither reaches the heap. The container differs between the two forms; only a
-collection is promised.
-
-This walk measures distance INSIDE the grid it is given, so on a subset it
-answers induced-subgraph distance rather than the clipped-to-membership law
-[`neighbors`](@ref) states — a hole here lengthens the path around itself. The
-two agree at `k == 1` and part company from `k == 2`. The law belongs to the
-named subset types ([`PartialGrid`](@ref), [`CellVector`](@ref), `CellLookup`),
-which override this method; a new subset grid owes its own override.
+The ids [`neighbors`](@ref)`(grid, c, k)` and [`ring`](@ref)`(grid, c, k)` answer,
+for any GridInterface grid and an `Integer` or `Val` radius. A grid of another
+package is walked through its own `neighbors(grid, i)`.
 """
-Base.@constprop :aggressive function neighbors(grid::AbstractGrid, c::AbstractCellID, k::Integer=1;
-        connectivity::Connectivity=Vertex())
+Base.@constprop :aggressive disc_ids(grid::PackageGrid, c, k, connectivity) =
+    _disc(grid, c, k, connectivity)
+Base.@constprop :aggressive ring_ids(grid::PackageGrid, c, k, connectivity) =
+    _ring(grid, c, k, connectivity)
+
+disc_ids(grid, c, k, connectivity) =
+    typeof(c)[cell_id(grid, j) for j in _disc(grid, _index_of(grid, c), k, connectivity)]
+ring_ids(grid, c, k, connectivity) =
+    typeof(c)[cell_id(grid, j) for j in _ring(grid, _index_of(grid, c), k, connectivity)]
+
+Base.@constprop :aggressive function _disc(grid, c, k::Integer, connectivity)
     steps = checked_steps(k)
     steps == 0 && return _empty_disc(grid, typeof(c))
     steps == 1 && return _ordered_one_ring(grid, c, connectivity)
     return _outer_disc(grid, c, steps, connectivity)
 end
 
-function neighbors(grid::AbstractGrid, c::AbstractCellID, ::Val{K};
-        connectivity::Connectivity=Vertex()) where {K}
+function _disc(grid, c, ::Val{K}, connectivity) where {K}
     checked_steps(K)
     K == 0 && return _empty_disc(grid, typeof(c))
     K == 1 && return _ordered_one_ring(grid, c, connectivity)
     return _outer_disc(grid, c, Val(K), connectivity)
 end
 
-"""
-    ring(grid, c, k; connectivity = Vertex())
-    ring(grid, c, ::Val{K}; connectivity = Vertex())
-
-Return cells at adjacency distance exactly `k`; `k == 0` returns `[c]`. Ordering
-and containers match the corresponding tail block of [`neighbors`](@ref).
-"""
-Base.@constprop :aggressive function ring(grid::AbstractGrid, c::AbstractCellID, k::Integer;
-        connectivity::Connectivity=Vertex())
+Base.@constprop :aggressive function _ring(grid, c, k::Integer, connectivity)
     steps = checked_steps(k)
     steps == 0 && return typeof(c)[c]
     steps == 1 && return _ordered_one_ring(grid, c, connectivity)
     return _outer_ring(grid, c, steps, connectivity)
 end
 
-function ring(grid::AbstractGrid, c::AbstractCellID, ::Val{K};
-        connectivity::Connectivity=Vertex()) where {K}
+function _ring(grid, c, ::Val{K}, connectivity) where {K}
     checked_steps(K)
     K == 0 && return typeof(c)[c]
     K == 1 && return _ordered_one_ring(grid, c, connectivity)
@@ -491,7 +510,7 @@ An internal extension point, re-exported as
 pairs it with `_wind!` to get the package's ring ordering rather than a private
 one.
 """
-function _ring_frame(grid, centre, anchor::AbstractCellID)
+function _ring_frame(grid, centre, anchor)
     p = cell_centroid(grid, anchor)
     e1, e2 = _tangent_basis(centre, p)
     return (e1, e2, _azimuth(centre, e1, e2, p))

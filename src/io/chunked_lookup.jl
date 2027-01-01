@@ -27,7 +27,7 @@ chunk an answer can be in.
 module ChunkedLookups
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID, AbstractCellVector,
+import ..DiscreteGlobalGrids: AbstractCellID, AbstractCellVector,
     AbstractHierarchicalGridSystem, ncells, cell_id, localindex, globalindex, cellat,
     level, system, cellidtypes, rawid, query, descendants,
     has_sorted_subtrees, level_ranges, MultiLevelSet, CellVector,
@@ -197,7 +197,7 @@ intervals, over the whole level, or a cached chunk of a stored id array — and
 
 Build one with [`cellaxis`](@ref), never directly.
 """
-struct ChunkedCellVector{ID,G<:AbstractGrid,S,R<:CellVector} <: AbstractCellVector{ID}
+struct ChunkedCellVector{ID,G,S,R<:CellVector} <: AbstractCellVector{ID}
     grid::G
     source::S
     length::Int
@@ -206,8 +206,8 @@ struct ChunkedCellVector{ID,G<:AbstractGrid,S,R<:CellVector} <: AbstractCellVect
     region::Base.RefValue{Union{Nothing,R}}
 end
 
-function ChunkedCellVector(grid::AbstractGrid, source, n::Integer)
-    ID = first(cellidtypes(system(grid)))
+function ChunkedCellVector(grid, source, n::Integer)
+    ID = first(cellidtypes(grid))
     R = _regiontype(source, ID, typeof(grid))
     return ChunkedCellVector{ID,typeof(grid),typeof(source),R}(
         grid, source, Int(n), Base.RefValue{Union{Nothing,R}}(nothing))
@@ -304,7 +304,7 @@ function _axisindex(s::RangesSource, axis::ChunkedCellVector, id::Integer)
     return s.offsets[i] + (idrank(axis.grid, x) - s.rstart[i]) + 1
 end
 
-encoding(::ChunkedCellVector{<:Any,<:AbstractGrid,<:RangesSource}) = RangesEncoding()
+encoding(::ChunkedCellVector{<:Any,<:Any,<:RangesSource}) = RangesEncoding()
 
 """
     cellaxis(RangesEncoding(), grid, ranges::AbstractMatrix; declared_length=nothing)
@@ -318,7 +318,7 @@ The rows are checked for shape and disjointness as they are indexed, and
 check that the axis and the data agree, and the one that catches an
 expansion-semantics disagreement before a byte is read.
 """
-function Encodings.cellaxis(::RangesEncoding, grid::AbstractGrid,
+function Encodings.cellaxis(::RangesEncoding, grid,
     ranges::AbstractMatrix; declared_length::Union{Integer,Nothing}=nothing)
     starts, stops, rstart, offsets = rangeindex(grid, ranges)
     total = offsets[end]
@@ -338,7 +338,7 @@ function _axisindex(::ImplicitSource, axis::ChunkedCellVector, id::Integer)
     return r < length(axis) ? r + 1 : nothing
 end
 
-encoding(::ChunkedCellVector{<:Any,<:AbstractGrid,ImplicitSource}) = ImplicitEncoding()
+encoding(::ChunkedCellVector{<:Any,<:Any,ImplicitSource}) = ImplicitEncoding()
 
 """
     cellaxis(ImplicitEncoding(), grid, n::Integer)
@@ -347,7 +347,7 @@ Build the axis of a store that writes no cell coordinate at all: index `k` is
 the cell at rank `k - 1` of the level. `n` is the declared length, which must be
 a prefix of the level — the whole of it, for a global store.
 """
-function Encodings.cellaxis(::ImplicitEncoding, grid::AbstractGrid, n::Integer)
+function Encodings.cellaxis(::ImplicitEncoding, grid, n::Integer)
     0 <= n <= ncells(grid) || throw(DGGSFormatError(check=:invalid_axis_length,
         declared=Int(n), observed=ncells(grid),
         detail="an implicit axis of $n cells does not fit level $(level(grid)), " *
@@ -431,7 +431,7 @@ function _axisindex(s::DenseSource, axis::ChunkedCellVector, id::Integer)
     return s.manifest.offsets[c] + j
 end
 
-encoding(::ChunkedCellVector{<:Any,<:AbstractGrid,<:DenseSource}) = DenseEncoding()
+encoding(::ChunkedCellVector{<:Any,<:Any,<:DenseSource}) = DenseEncoding()
 
 """
     cellaxis(DenseEncoding(), grid, ids::AbstractVector;
@@ -458,7 +458,7 @@ interior spread) and admitting a phantom anywhere between them; that is what
 
 `ids` may be lazy: it is read one `chunklength` block at a time, in order.
 """
-function Encodings.cellaxis(::DenseEncoding, grid::AbstractGrid,
+function Encodings.cellaxis(::DenseEncoding, grid,
     ids::AbstractVector; chunklength::Integer=length(ids),
     declared_length::Integer=length(ids),
     samples::Union{Integer,Nothing}=nothing)
@@ -550,7 +550,7 @@ error, because a lazy axis is touched long after the reader that opened it has
 returned and no boundary is left to name the store; `sidecar` names the array
 the manifest was read from, which the message tells the caller to delete.
 """
-function Encodings.cellaxis(::DenseEncoding, grid::AbstractGrid,
+function Encodings.cellaxis(::DenseEncoding, grid,
     ids::AbstractVector, manifest::ChunkManifest;
     store::Union{AbstractString,Nothing}=nothing,
     sidecar::Union{AbstractString,Nothing}=nothing)
@@ -602,7 +602,7 @@ ChunkManifest(axis::ChunkedCellVector, chunklength::Integer) =
     _boundary_manifest(axis, chunklength)
 
 # A dense axis already scanned its own chunk grid; asking for it again is free.
-function ChunkManifest(axis::ChunkedCellVector{<:Any,<:AbstractGrid,<:DenseSource},
+function ChunkManifest(axis::ChunkedCellVector{<:Any,<:Any,<:DenseSource},
     chunklength::Integer)
     stored = axis.source.manifest
     return Int(chunklength) == stored.chunklength ? stored :

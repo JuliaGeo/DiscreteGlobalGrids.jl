@@ -4,12 +4,12 @@
 # system-level methods and lets this type do the forwarding.
 
 """
-    HierarchicalLevelGrid(sys, level) <: AbstractGrid
+    HierarchicalLevelGrid(sys, level)
 
 The complete grid of `sys` at `level`: every cell the system has there, in the
 system's canonical dense order. This is what [`levelgrid`](@ref) returns unless
 a system overrides it, and it is to a complete level what
-[`PartialGrid`](@ref DiscreteGlobalGrids.Engine.PartialGrid) is to a subset
+[`PartialGrid`](@ref DiscreteGlobalGrids.Fallbacks.PartialGrid) is to a subset
 of one.
 
 It stores the system and the level and nothing else, so constructing one is
@@ -34,12 +34,19 @@ Fast paths stay available: a system attaches them to
 `HierarchicalLevelGrid{TheSystem}`, so `cellat`, `neighbors`, `ring`,
 `cell_area` and the rest dispatch on the type parameter.
 
+# Indices
+
+A cell has a typed id, an [`AbstractCellID`](@ref); a **local index**, an `Int`
+in `1:ncells(grid)`; and a **global index**, its local index in the complete
+level. The two indices agree on a complete level and differ on a
+[`PartialGrid`](@ref DiscreteGlobalGrids.Fallbacks.PartialGrid).
+
     julia> grid = levelgrid(HEALPixSystem(), 2);
 
     julia> grid isa HierarchicalLevelGrid{HEALPixSystem}
     true
 """
-struct HierarchicalLevelGrid{S<:AbstractHierarchicalGridSystem} <: AbstractGrid
+struct HierarchicalLevelGrid{S<:AbstractHierarchicalGridSystem}
     system::S
     level::Int
 end
@@ -47,12 +54,6 @@ end
 HierarchicalLevelGrid(sys::AbstractHierarchicalGridSystem, l::Integer) =
     HierarchicalLevelGrid{typeof(sys)}(sys, Int(l))
 
-"""
-    levelgrid(sys, l) -> HierarchicalLevelGrid
-
-The complete level grid of `sys` at `l`, after checking `l` against
-[`levels`](@ref). A system overrides this only to return a grid type of its own.
-"""
 function levelgrid(sys::AbstractHierarchicalGridSystem, l::Integer)
     lvl = Int(l)
     lvl in levels(sys) || throw(ArgumentError(

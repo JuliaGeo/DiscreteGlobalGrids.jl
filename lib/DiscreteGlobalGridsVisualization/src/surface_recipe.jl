@@ -17,7 +17,7 @@ continuously between cell centres instead of jumping at cell edges.  That is the
 picture for a sampled field — elevation, temperature, a model output — and not
 for a categorical one, where the cell boundaries are the point.
 
-`cells` is anything [`cellregion`](@ref) accepts: an `AbstractGrid`, a
+`cells` is anything [`cellregion`](@ref) accepts: a GridInterface grid, a
 `PartialGrid`, a `CellVector` or a `CellLookup`.  Unlike `dggpoly` it takes
 neither a bare list of ids nor a `MultiLevelSet`, neither of which says
 which cells touch which.

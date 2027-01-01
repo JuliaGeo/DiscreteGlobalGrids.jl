@@ -219,7 +219,7 @@ end
 
 """
     CellVector(set::MultiLevelSet; level = set's reference level)
-    CellVector(grid::AbstractGrid)
+    CellVector(grid)
     CellVector(sys, level, ids::AbstractVector)
 
 A read-only `AbstractVector` of canonical cell IDs at one level of one system,
@@ -229,7 +229,9 @@ or of one grid that has no system.
 `cv` unchanged.
 
 The explicit-ID form requires strictly ascending IDs and validates their level.
-The grid form accepts complete levels and [`PartialGrid`](@ref) regions.
+The grid form accepts complete levels, [`PartialGrid`](@ref) regions, and any
+other GridInterface grid or `GridInterface.Subset`, whose cells are named by its
+own `cell_id`: a plain index for a grid that declares no ids.
 The mixed-level form expands hierarchy membership at the requested level;
 that membership can differ from the union of the original cell polygons.
 
@@ -241,7 +243,7 @@ IDs are stored as compressed index windows where possible. Storage can still
 grow to one index per cell, and A5 expansion visits every descendant.
 See [Collection and traversal contracts](@ref) for costs and implementation details.
 """
-struct CellVector{ID,W<:CellWindows,G<:AbstractGrid,B} <: AbstractCellVector{ID}
+struct CellVector{ID,W<:CellWindows,G,B} <: AbstractCellVector{ID}
     windows::W
     grid::G                  # the complete grid the windows index
     backing::B               # what it was built from, or `nothing` when derived
@@ -262,7 +264,7 @@ end
     return hi < lo ? (first_index, first_index - 1) : (lo, hi)
 end
 
-function CellVector(windows::CellWindows, grid::AbstractGrid, backing)
+function CellVector(windows::CellWindows, grid, backing)
     ID = first(cellidtypes(grid))
     return CellVector{ID,typeof(windows),typeof(grid),typeof(backing)}(
         windows, grid, backing)
@@ -283,7 +285,7 @@ end
 
 # Selection mode sorts leaf indices because sibling descendant lists need not
 # concatenate in canonical order.
-function _selection_indices(set::MultiLevelSet, grid::AbstractGrid, l::Int)
+function _selection_indices(set::MultiLevelSet, grid, l::Int)
     sys = system(set)
     out = Int[]
     for c in cell_ids(set)
@@ -301,10 +303,11 @@ end
 
 # The grid whose indices name `grid`'s cells across every subset of it: the
 # complete level, or a grid with no level itself.
-_complete_grid(grid::AbstractGrid) =
+_complete_grid(grid) =
     level(grid) === nothing ? grid : levelgrid(system(grid), level(grid))
 
-function CellVector(grid::AbstractGrid)
+function CellVector(x)
+    grid = GridInterface.gridify(x)
     complete = _complete_grid(grid)
     return CellVector(_grid_windows(grid, complete), complete, grid)
 end
@@ -314,18 +317,18 @@ CellVector(sys::AbstractHierarchicalGridSystem, l::Integer, ids::AbstractVector)
 
 CellVector(cv::CellVector) = cv
 
-CellVector(s::GridInterface.Subset{<:AbstractGrid}) = CellVector(parent(s))[parentindices(s)]
+CellVector(s::GridInterface.Subset) = CellVector(parent(s))[parentindices(s)]
 
 # A complete level occupies indices `1:ncells`; proper subsets are resolved
 # cell by cell.
-function _grid_windows(grid::AbstractGrid, complete::AbstractGrid)
+function _grid_windows(grid, complete)
     n = ncells(grid)
     n == ncells(complete) && return _range_windows((1:n,))
     return _windows(_grid_indices(grid, complete))
 end
 
 # A rooted, sorted subtree maps directly to one index window.
-function _grid_windows(grid::PartialGrid{<:Any,<:SubtreeIds}, complete::AbstractGrid)
+function _grid_windows(grid::PartialGrid{<:Any,<:SubtreeIds}, complete)
     ids = grid.ids
     ids.n == 0 && return _empty_windows()
     return _range_windows((ids.first:(ids.first+ids.n-1),))
@@ -333,10 +336,10 @@ end
 
 # Reuse the windows when converting a `CellVector`-backed `PartialGrid` back to
 # a vector.
-_grid_windows(grid::PartialGrid{<:Any,<:CellVector}, complete::AbstractGrid) =
+_grid_windows(grid::PartialGrid{<:Any,<:CellVector}, complete) =
     grid.ids.windows
 
-function _grid_indices(grid::AbstractGrid, complete::AbstractGrid)
+function _grid_indices(grid, complete)
     out = Vector{Int}(undef, ncells(grid))
     for i in eachindex(out)
         c = cell_id(grid, i)
@@ -457,7 +460,7 @@ _origin(::CellVector, backing) = backing
 _origin(cv::CellVector, ::Nothing) = GridInterface.gridify(cv)
 
 """
-    localindex(cv::CellVector, c::AbstractCellID) -> Union{Int,Nothing}
+    localindex(cv::CellVector, c) -> Union{Int,Nothing}
 
 Local index of a cell in the vector, or `nothing` when the vector does not hold
 it — including when `c` is at another level. The inverse of `cv[k]`, and the
@@ -466,9 +469,12 @@ half of the bijection every selection ends at. A point's local index is
 """
 # A subset's storage is carved out of a complete level, so its global index is
 # that level's — the number two different subsets of one level agree on.
-globalindex(cv::CellVector, c::AbstractCellID) = globalindex(cv.grid, c)
+globalindex(cv::CellVector, c::CellName) = globalindex(cv.grid, c)
 
-function localindex(cv::CellVector, c::AbstractCellID)
+localindex(cv::CellVector, c::AbstractCellID) = _windowed_index(cv, c)
+localindex(cv::CellVector, c::Integer) = _windowed_index(cv, c)
+
+function _windowed_index(cv::CellVector, c)
     p = globalindex(cv.grid, c)
     p === nothing && return nothing
     return windowindex(cv.windows, p)
@@ -495,7 +501,7 @@ end
 cellat(cv::CellVector, lon::Real, lat::Real) = cellat(cv, unit_point(lon, lat))
 
 # Membership uses the O(log(number of windows)) inverse index search.
-Base.in(c::AbstractCellID, cv::CellVector) = localindex(cv, c) !== nothing
+Base.in(c::CellName, cv::CellVector) = localindex(cv, c) !== nothing
 
 # Classify a complete-grid index block directly from the windows.
 subset_span(cv::CellVector, lo::Int, hi::Int) = span_windows(cv.windows, lo, hi)
@@ -635,7 +641,7 @@ end
 function _each_leaf_index(f, cv::CellVector, target)
     sys, l = system(cv), level(cv)
     if l === nothing
-        foreach(f, query(cv.grid, DE9IM.Intersects(target)))
+        foreach(f, _query(cv.grid, DE9IM.Intersects(target)))
     elseif has_sorted_subtrees(sys)
         for r in level_ranges(MultiLevelSet(sys, target; level=l), l), p in r
             f(p)

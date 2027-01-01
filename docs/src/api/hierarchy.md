@@ -24,32 +24,18 @@ On the level grid:
 | [`system`](@ref)`(grid)` | If you opt in | `nothing`: the grid is standalone |
 | [`level`](@ref)`(grid)` | If you opt in | `nothing` |
 
-On the system type (a subtype of
-[`Hierarchy.AbstractHierarchicalGridSystem`](@ref), or
-`Hierarchy.issystem(::MySystem) = true`), with ids subtyping
-`GridInterface.AbstractCellID`:
+On the system type, the methods [`AbstractHierarchicalGridSystem`](@ref) lists
+below: a subtype gets its defaults, and a type that joins with
+`Hierarchy.issystem(::MySystem) = true` writes them all. Without
+[`has_sorted_subtrees`](@ref) the hierarchy tree is O(n · depth) to build and
+[`hierarchy_chunks`](@ref) is refused. Two methods are only faster forms:
 
-| method | tag | if you leave it out |
-|---|---|---|
-| [`levels`](@ref)`(sys)` | Required | |
-| [`rootcells`](@ref)`(sys)` | Required | |
-| [`children`](@ref)`(sys, id)` | Required | |
-| `Base.parent(sys, id)` | Required | |
-| [`levelgrid`](@ref)`(sys, l)` | Required (one concrete type for every level; answers `system` and `level`) | |
-| [`descendant_extent`](@ref)`(sys, id)` | Required (contains every descendant's geometry) | |
-| `GeometryOpsCore.best_manifold(sys)` | Required (the manifold the system lies on; every level grid and derived grid reports the same one) | throws an `ArgumentError` naming the method: there is no default manifold |
-| [`has_sorted_subtrees`](@ref)`(sys)` with [`descendant_range`](@ref)`(sys, id, l)` | Declares | `false`: the hierarchy tree is O(n · depth) to build and [`hierarchy_chunks`](@ref) is refused |
-| [`has_congruent_refinement`](@ref)`(sys)` | Declares | `false`: a multi-level set is treated as overlapping |
-| [`ancestor`](@ref)`(sys, id, l)` | Accelerates | walks `parent` up one level at a time |
-| [`root_tree`](@ref)`(sys)` | Accelerates | `nothing`: the tree fans out to every root directly, fine for 12 or 122 roots, a flat fan-out for tens of thousands |
-| [`level`](@ref)`(id)` | Required | throws |
+| method | if you leave it out |
+|---|---|
+| [`ancestor`](@ref)`(sys, id, l)` | walks `parent` up one level at a time |
+| [`root_tree`](@ref)`(sys)` | `nothing`: the tree fans out to every root directly, fine for 12 or 122 roots, a flat fan-out for tens of thousands |
 
-A system usually stores its manifold in a field whose constructor default is
-`Spherical()` as GeometryOpsCore constructs it, and returns the field from
-`best_manifold`; the shipped systems all do. The manifold's radius is the unit
-of length: `cellsize` is in that unit and `cell_area` in its square.
-
-`localindex` on a level grid must be analytic (no search). The system verbs
+The system verbs
 are documented with the rest of the [grid interface](grid-interface.md).
 
 GridInterface's own verbs reach this layer through methods the provider adds
@@ -63,7 +49,7 @@ conformance laws for a hierarchical system are the
 report. See [Writing a grid system](../extending.md).
 
 ```@docs
-Hierarchy.AbstractHierarchicalGridSystem
+AbstractHierarchicalGridSystem
 issystem
 ParentSystem
 ```

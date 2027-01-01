@@ -138,6 +138,8 @@ public targetgrid
 
 # Other qualified extension hooks used by package integrations.
 public resolvespatialdims
+# The step bound a raster chart of the caller's own defines to be interpolated on.
+public spherical_step_bounds
 
 # The chunk dependency graph. Public but not exported: these names are generic
 # enough that exporting them into a user's namespace would be presumptuous.

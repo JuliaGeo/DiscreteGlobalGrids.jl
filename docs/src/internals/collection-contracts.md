@@ -10,11 +10,11 @@ This page preserves storage and pruning details for implementors. Start with
 ## CellVector storage and expansion
 
 CellVector(set::MultiLevelSet; level = set's reference level)
-    CellVector(grid::AbstractGrid)
+    CellVector(grid)
     CellVector(sys, level, ids::AbstractVector)
 
 An immutable, lazy `AbstractVector` of strictly ascending cell ids from one
-level of one hierarchical system. It stores their leaf-grid index windows
+level of one hierarchical system, or from one grid of another package. It stores their leaf-grid index windows
 instead of the ids.
 
 Semantically `cv` **is** the id vector: `length(cv)` is the number of cells,
@@ -32,10 +32,10 @@ collection operations to this type.
 
   - a [`MultiLevelSet`](@ref), the compressed coverage, optionally
     re-expanded to a deeper `level` than the set's own reference level;
-  - an [`AbstractGrid`](@ref) — `levelgrid(sys, l)`, a whole level, which is one
-    window; or a [`PartialGrid`](@ref), which is that subset's indices (one
-    window when the subset is a subtree, the explicit list when it is
-    scattered);
+  - a grid — `levelgrid(sys, l)` or any other complete GridInterface grid, which
+    is one window; or a [`PartialGrid`](@ref) or `GridInterface.Subset`, which is
+    that subset's indices (one window when the subset is a subtree, the explicit
+    list when it is scattered);
   - `sys, level, ids` — an explicit **strictly ascending** id vector, validated
     and run-compressed.
 

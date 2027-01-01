@@ -1,20 +1,16 @@
-# The machinery no system overrides: the region containers — `PartialGrid`,
-# `CellVector`, `MultiLevelSet` — the tree cursor, the
-# query planner, and the halo, adjacency and neighbourhood walks over all of
+# The machinery no system overrides: the region containers `CellVector` and
+# `MultiLevelSet`, the tree cursor, the query planner, and the halo, adjacency and neighbourhood walks over all of
 # them. One implementation each, reached through the exported verbs.
 #
-# `Fallbacks` is the other half: the overridable defaults a system replaces.
-# The dependency runs one way, `Engine` on `Fallbacks`, with two methods
-# deliberately living here rather than there because their signatures name a
-# type defined here — `Fallbacks._check_wrappable(::PartialGrid)` and
-# `halo_engine(::AbstractQuadFaceGridSystem, ...)`.
+# `Fallbacks` is the other half: the grid types and the overridable defaults a
+# system replaces. The dependency runs one way, `Engine` on `Fallbacks`.
 
 module Engine
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
-    AbstractCellID, LevelCell, AbstractCellVector, Connectivity, Vertex, Edge,
+    AbstractCellID, CellName, LevelCell, AbstractCellVector, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
     ncells, cell_id, cell_boundary, cell_corners, cell_centroid,
     localindex, globalindex, rawid, convertid, cellidtypes,
@@ -35,7 +31,9 @@ import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
 import ..DiscreteGlobalGrids: Helpers
 import ..Hierarchy: MultiLevelSet, iscontained, coarsest_contained
 import ..Fallbacks
-import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid,
+import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid, PartialGrid,
+    PackageGrid, SubtreeIds, _is_rooted, _placeholder_root,
+    cellkey, idkey, disc_ids, ring_ids,
     EdgeCellIterator, InnerCellIterator, collect_subtree,
     MortonCurve, quadrant_step, _SQUARE_CAP,
     checked_id, subtree_curve, nside,
@@ -70,7 +68,6 @@ const USPoint = GO.UnitSphericalPoint{Float64}
 const SphericalCap = GO.UnitSpherical.SphericalCap
 const Cap = GO.UnitSpherical.SphericalCap{Float64}
 
-include("partial_grid.jl")
 # The halo is the outside face of the boundary `Fallbacks`' subtree iterators
 # walk the inside of, and it reuses that file's stack vocabulary.
 include("halo.jl")

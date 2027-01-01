@@ -27,21 +27,18 @@ import GridInterface: cellshape, edgekind, tessellation, has_analytic_location,
 
 # Every grid here names its cells with typed ids, never with its indices, so
 # an `Integer` is not an id of any declared scheme.
-localindex(::AbstractGrid, ::Integer) = nothing
+localindex(::PackageGrid, ::Integer) = nothing
 
 # A non-`Int` index is the `Int` one (a grid that answers no `Int` form at
 # all gets the `MethodError` it would have had, not a loop).
-cell_id(grid::AbstractGrid, i::Integer) =
+cell_id(grid::PackageGrid, i::Integer) =
     i isa Int ? throw(MethodError(cell_id, (grid, i))) : cell_id(grid, Int(i))
 
 # Scheme conversion is the system's.
-function convertid(::Type{T}, grid::AbstractGrid, c::AbstractCellID) where {T<:AbstractCellID}
-    c isa T && return c
-    sys = system(grid)
-    sys === nothing && throw(ArgumentError(
-        "$(typeof(grid)) has no system, so no conversion to $T"))
-    return convertid(T, sys, c)
-end
+convertid(::Type{T}, grid::PackageGrid, c::AbstractCellID) where {T<:AbstractCellID} =
+    c isa T ? c : convertid(T, system(grid), c)
+convertid(::Type{T}, grid::AuthalicGrid, c::AbstractCellID) where {T<:AbstractCellID} =
+    convertid(T, grid.grid, c)
 
 # --- traits -----------------------------------------------------------------
 
@@ -51,32 +48,23 @@ isglobal(grid::AuthalicGrid) = isglobal(grid.grid)
 """
     has_analytic_location(grid) -> Bool
 
-Whether [`cellat`](@ref) on `grid` is answered from the query point's
-coordinates alone, rather than by the generic search over the grid's cells.
-GridInterface's declaration; this package's level grids declare it per system
-(every shipped system does), and the wrappers ask what they wrap.
-
-  - `false` by default. A level grid opting in must implement `cellat`;
-    declaring it without one leaves every caller on the generic search while
-    claiming otherwise.
-  - What it buys is location on a *subset* of a level: a [`PartialGrid`](@ref)
-    asks its complete level, and keeps the answer only when it is a member,
-    instead of building a spatial tree over its own cells.
-  - A grid whose location IS the generic search must leave this `false`:
-    searching the whole level and discarding everything outside the subset is
-    strictly more work than searching the subset.
+Declared per system on its level grids. A [`PartialGrid`](@ref) answers its
+complete level's: it locates a point there and keeps the cell if it is a member,
+rather than building a tree over its own cells.
 """
 has_analytic_location(grid::PartialGrid) = has_analytic_location(grid.complete)
 has_analytic_location(grid::AuthalicGrid) = has_analytic_location(grid.grid)
-has_analytic_neighbors(grid::AbstractGrid) = system(grid) !== nothing
+has_analytic_neighbors(::PackageGrid) = true
+has_analytic_neighbors(grid::AuthalicGrid) = has_analytic_neighbors(grid.grid)
 # Every boundary here is computed (a projection or a library call) except the
 # lon/lat lattice's.
-has_expensive_cell_geometry(grid::AbstractGrid) = !(system(grid) isa CopernicusDEMSystem)
+has_expensive_cell_geometry(grid::PackageGrid) = !(system(grid) isa CopernicusDEMSystem)
+has_expensive_cell_geometry(grid::AuthalicGrid) = has_expensive_cell_geometry(grid.grid)
 
 # The per-system shape declarations (`systems/*/system.jl`) name the level
 # grid; the subset grids and the authalic wrapper carry their parent's.
 # A boundary is one simple ring; a system whose cells are convex says so.
-cellshape(::AbstractGrid) = SimpleCells()
+cellshape(::PackageGrid) = SimpleCells()
 cellshape(grid::PartialGrid) = cellshape(grid.complete)
 cellshape(grid::AuthalicGrid) = cellshape(grid.grid)
 edgekind(grid::PartialGrid) = edgekind(grid.complete)
@@ -88,11 +76,25 @@ tessellation(grid::AuthalicGrid) = tessellation(grid.grid)
 # --- geometry, by index ---------------------------------------------------
 
 for f in (:cell_boundary, :cell_corners, :cell_centroid, :cell_area)
-    @eval $f(grid::AbstractGrid, i::Integer) = $f(grid, cell_id(grid, Int(i)))
+    @eval $f(grid::PackageGrid, i::Integer) = $f(grid, cell_id(grid, Int(i)))
 end
-cell_geometry(grid::AbstractGrid, i::Integer) = cell_geometry(grid, cell_id(grid, Int(i)))
+cell_geometry(grid::PackageGrid, i::Integer) = cell_geometry(grid, cell_id(grid, Int(i)))
 
-cell_extent(grid::AbstractGrid, i::Integer) = cell_extent(grid, cell_id(grid, Int(i)))
+cell_extent(grid::PackageGrid, i::Integer) = cell_extent(grid, cell_id(grid, Int(i)))
+
+# The authalic wrapper warps what it wraps index by index, since a grid of
+# another package need not name its cells with typed ids.
+for f in (:cell_boundary, :cell_corners)
+    @eval $f(grid::AuthalicGrid, i::Integer) =
+        map(p -> Fallbacks.geodetic_point(grid.transform, p), $f(grid.grid, i))
+end
+cell_centroid(grid::AuthalicGrid, i::Integer) =
+    Fallbacks.geodetic_point(grid.transform, cell_centroid(grid.grid, i))
+cell_geometry(grid::AuthalicGrid, i::Integer) = Fallbacks._cell_polygon(cell_boundary(grid, i))
+cell_area(grid::AuthalicGrid, i::Integer) =
+    Float64(GO.area(GOCore.best_manifold(grid), cell_geometry(grid, i)))
+cell_extent(grid::AuthalicGrid, i::Integer) = level(grid) === nothing ?
+    Fallbacks.points_cap(cell_boundary(grid, i)) : cell_extent(grid, cell_id(grid, Int(i)))
 
 # --- regions of a complete level ---------------------------------------------
 
@@ -189,7 +191,7 @@ end
 _chunk_level(sys::AbstractHierarchicalGridSystem, l::Int) =
     _chunklevel(sys, l, ncells(levelgrid(sys, l)), DEFAULT_CHUNK_CELLS)
 
-function chunks(grid::AbstractGrid)
+function chunks(grid::PackageGrid)
     sys = system(grid)
     (sys === nothing || !has_sorted_subtrees(sys) || level(grid) === nothing) && return nothing
     return Hierarchy.hierarchy_chunks(grid, _chunk_level(sys, Int(level(grid))))
@@ -199,6 +201,6 @@ end
 # one) chunks by level as `chunks(grid, l)`, and a generic subset of one is
 # covered through the hierarchy (its root cell, or the common ancestor of its
 # members) rather than by the union of its members' extents.
-chunks(grid::AbstractGrid, l::Integer) = Hierarchy.hierarchy_chunks(grid, l)
-chunks(s::GridInterface.Subset{<:AbstractGrid}, l::Integer) = Hierarchy.hierarchy_chunks(s, l)
-GridInterface.subset_extent(::AbstractGrid, s::GridInterface.Subset) = Hierarchy.hierarchy_extent(s)
+chunks(grid::PackageGrid, l::Integer) = Hierarchy.hierarchy_chunks(grid, l)
+chunks(s::GridInterface.Subset{<:PackageGrid}, l::Integer) = Hierarchy.hierarchy_chunks(s, l)
+GridInterface.subset_extent(::PackageGrid, s::GridInterface.Subset) = Hierarchy.hierarchy_extent(s)

@@ -1,7 +1,8 @@
 # ---------------------------------------------------------------------------
 # Hierarchical-grid fast-path contracts. Arguments use `(sys, c)` with any
 # target level last; cell ids encode their own level. Overrides must preserve
-# base-interface semantics.
+# base-interface semantics. `Hierarchy` declares and documents the verbs it owns
+# (`levels`, `children`, `descendant_range`, ...).
 # ---------------------------------------------------------------------------
 
 # ===========================================================================
@@ -10,229 +11,58 @@
 # ===========================================================================
 
 """
-    levels(sys::AbstractHierarchicalGridSystem) -> AbstractUnitRange{Int}
-
-The valid refinement levels of `sys`, coarsest first: `first(levels(sys))` is
-the level of [`rootcells`](@ref) and `last(levels(sys))` is the deepest
-valid level.
-
-**Required.**
-
-A system without an intrinsic depth limit must still bound the range at the
-deepest level supported by its id encoding and `Int` cell counts.
-"""
-levels
-
-"""
-    levelgrid(sys::AbstractHierarchicalGridSystem, l::Integer) -> AbstractGrid
-
-The **complete** grid of `sys` at level `l`: every cell the system has at that
-level, in the system's canonical dense order.
-
-**Derived, with a default**, and the entry point every consumer uses. The
-default is `HierarchicalLevelGrid(sys, l)`, checked against
-[`levels`](@ref) — so a system implements the five level-grid primitives below
-and never writes a grid type. Overriding this is the escape hatch for a system
-whose grid genuinely carries state beyond `(sys, l)`; none of the seven shipped
-here does.
-
-`system(levelgrid(sys, l)) === sys` and `level(levelgrid(sys, l)) == l`. The
-grid is a lightweight descriptor, not a materialised cell list — constructing
-one must not be O(cells).
-
-`l` outside [`levels(sys)`](@ref levels) throws an `ArgumentError`. For a
-subset of a level, see `PartialGrid`.
-"""
-levelgrid
-
-"""
     ncells(sys::AbstractHierarchicalGridSystem, l::Integer) -> Int
     cell_id(sys::AbstractHierarchicalGridSystem, l::Integer, i::Int) -> AbstractCellID
     globalindex(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> Union{Int,Nothing}
     cell_boundary(sys::AbstractHierarchicalGridSystem, c::AbstractCellID)
     cell_centroid(sys::AbstractHierarchicalGridSystem, c::AbstractCellID)
 
-The complete level of `sys`, described cell by cell: its size, its dense order
-in both directions, and the geometry of one cell.
+A complete level of `sys`, cell by cell: the five methods a system writes and
+[`HierarchicalLevelGrid`](@ref) forwards GridInterface's verbs to, after these
+checks:
 
-**Required**, unless the system overrides [`levelgrid`](@ref) with a grid type
-of its own and answers the [`AbstractGrid`](@ref) contract there.
+  - `cell_id`: `i in 1:ncells(sys, l)`.
+  - `globalindex`: `c` is converted to `first(cellidtypes(sys))` and is at the
+    grid's level. The method still answers `nothing` for an id that names no cell.
+  - `cell_boundary`, `cell_centroid`: `c` is at the grid's level. It is not
+    converted, so a system that accepts an alternate scheme here writes that
+    method.
 
-These are the five methods [`HierarchicalLevelGrid`](@ref) forwards to. Each
-carries its grid-level contract — [`ncells`](@ref), [`cell_id`](@ref),
-[`globalindex`](@ref DiscreteGlobalGrids.globalindex), [`cell_boundary`](@ref), [`cell_centroid`](@ref) —
-minus the two things the grid method has already settled:
-
-  - `cell_id` may assume `i in 1:ncells(sys, l)`. The grid bounds-checks.
-  - `globalindex` may assume `c` is in `first(`[`cellidtypes`](@ref)`(sys))`
-    and at the level being asked about: the grid answers
-    `nothing` for a cell at another level, and converts ids in the alternate schemes
-    first. It still returns `nothing` for a canonical id that names no cell at
-    all — a malformed encoding, or an index past the end of its level.
-  - the geometry pair may assume only the **level**, which the grid enforces by
-    throwing an `ArgumentError` rather than by answering. It does *not* convert ids:
-    an id in an alternate scheme at the right level is forwarded as it stands,
-    so a system that wants to accept one must say so with its own method. Left
-    alone, the fallthrough is a `MethodError`, exactly as it is on the system
-    method itself — except for an id in a scheme the system does not claim at
-    all, which is an `ArgumentError` naming both systems.
-
-The geometry pair takes **no level argument**: an [`AbstractCellID`](@ref)
-is self-describing, so a level beside it would only be a second source of truth
-that could disagree with the first.
+A boundary that is curved in the system's chart is densified: its consecutive
+points are joined by great-circle arcs. Such a system also overrides
+[`cell_area`](@ref), and [`cell_corners`](@ref) to leave the added points out.
 """
 ncells(::AbstractHierarchicalGridSystem, ::Integer)
 
 """
-    rootcells(sys::AbstractHierarchicalGridSystem)
+    maxneighbors(sys::AbstractHierarchicalGridSystem, connectivity = Vertex()) -> Union{Int,Nothing}
+    maxneighbors(sys::AbstractHierarchicalGridSystem, k::Integer, connectivity = Vertex()) -> Union{Int,Nothing}
 
-The top-level cells of `sys` — the base tessellation everything else refines —
-in ascending canonical order, all at level `first(levels(sys))`.
-
-**Required.**
-
-These are the roots the generic tree descent starts from, so this must be a
-small, cheap collection (12 for HEALPix, 122 for H3, 12 for IGeo7).
-"""
-rootcells
-
-"""
-    Base.parent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> AbstractCellID
-
-The parent of `c`: the cell at `level(c) - 1` whose [`children`](@ref) contain
-`c`.
-
-**Required**, and required to be **analytic** — index arithmetic on the id,
-with no lookup table, no allocation and no geometry. Tree descent and ancestry
-walks call this in inner loops.
-
-Calling it on a root cell (`level(c) == first(levels(sys))`) throws an
-`ArgumentError`; there is no `nothing` sentinel here, because a caller that
-descends the hierarchy always knows the level it is at.
-
-`parent(sys, c)` and `children(sys, c)` are inverses:
-`c in children(sys, parent(sys, c))`.
-"""
-Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellID)
-
-"""
-    children(sys::AbstractHierarchicalGridSystem, c::AbstractCellID)
-
-The immediate children of `c` — its refinement at `level(c) + 1` — in ascending
-canonical order.
-
-**Required**, and required to be **analytic**, for the same reason as
-[`parent`](@ref).
-
-Child count may vary by cell; generic code must not assume it equals the nominal
-aperture.
-
-Calling it on a cell at `last(levels(sys))` throws an `ArgumentError`.
-"""
-children
-
-"""
-    descendant_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) -> GO.UnitSpherical.SphericalCap
-
-Return a spherical cap containing the geometry of every descendant of `c`,
-at every level through `last(levels(sys))`. Query engines use it to prune subtrees.
-
-The cap need not contain child caps or child `descendant_extent` results. Bounds
-along a branch are not required to be nested or to have decreasing radii.
-A cell's own bounding cap is not a substitute for its subtree extent.
-
-The default inflates the cell cap by [`cap_inflation`](@ref). Implementors
-must validate the full descendant-geometry guarantee, including between sampled
-vertices. See [Collection and traversal contracts](@ref) for the complete
-pruning contract.
-"""
-descendant_extent
-
-"""
-    maxneighbors(sys::AbstractHierarchicalGridSystem, connectivity::Connectivity = Vertex()) -> Union{Int,Nothing}
-    maxneighbors(grid::AbstractGrid, connectivity::Connectivity = Vertex()) -> Union{Int,Nothing}
-    maxneighbors(cv::CellVector, connectivity::Connectivity = Vertex()) -> Union{Int,Nothing}
-    maxneighbors(lk::CellLookup, connectivity::Connectivity = Vertex()) -> Union{Int,Nothing}
-
-A **static** upper bound on the number of `connectivity`-neighbours of any cell
-of `sys`, at any level, or `nothing` when the system declares no bound.
-
-The grid and collection forms forward through [`system`](@ref). They therefore
-return the containing system's bound for complete grids and subsets alike:
-clipping a neighbourhood can shorten it, never exceed it. A standalone grid
-whose `system(grid) === nothing` returns `nothing`.
-
-**Sizes the neighbourhood family.** An `Int` bound permits the fixed-capacity
-stack containers behind [`neighbors`](@ref) and [`ring`](@ref) on a subset and
-behind [`adjacency`](@ref); the complete-level verbs and the subtree family
-never ask for it. Defaults to `nothing` — never a guessed
-capacity — and the same machinery then buffers one-rings in a heap `Vector`,
-allocating once per cell: identical answers, the slow path. Declaring the bound
-is a speed decision, not a correctness requirement. Individual cells may have
-fewer neighbours than the bound.
+A system declares the bound for all its levels. Its grids, subsets and cell
+containers answer the system's.
 """
 maxneighbors(::AbstractHierarchicalGridSystem, ::Connectivity) = nothing
 
 maxneighbors(sys::AbstractHierarchicalGridSystem) = maxneighbors(sys, Vertex())
 
-function maxneighbors(grid::AbstractGrid, connectivity::Connectivity)
-    sys = system(grid)
-    return isnothing(sys) ? nothing : maxneighbors(sys, connectivity)
-end
-
-maxneighbors(grid::AbstractGrid) = maxneighbors(grid, Vertex())
-
 """
     winding(sys::AbstractHierarchicalGridSystem, connectivity = Vertex()) -> Winding
-    winding(grid::AbstractGrid, connectivity = Vertex()) -> Winding
 
-The order [`one_ring`](@ref) returns a cell's neighbours in, as a trait the
-engine can read. Defaults to [`Unordered()`](@ref Unordered).
-
-**Why it is a trait.** `neighbors(grid, c, k)` and `ring(grid, c, k)` for
-`k >= 2` are a breadth-first shell walk, and each shell has to come out in the
-rotational order the two verbs promise. A declared turn lets the walk carry that
-order outward from the one-rings it is already reading. Without one it has to
-*measure* the order instead — a [`cell_centroid`](@ref) for every cell of every
-shell, and a sort — which is correct, slower, and the reason an undeclared
-system pays for `k >= 2` what it does.
-
-Declaring a turn is therefore a speed decision, like [`maxneighbors`](@ref), and
-it is checked rather than assumed: `test_grid_interface` verifies a declared
-winding against measured azimuth.
-
-The grid form forwards through [`system`](@ref); a standalone grid whose
-`system(grid) === nothing` is `Unordered()`.
+The order of a system's [`one_ring`](@ref), which its grids answer; `Unordered()`
+by default. [`neighbors`](@ref) and [`ring`](@ref) at `k >= 2` carry a declared
+turn outward from the one-rings. Without one they sort each ring by its
+centroids' azimuths, which is slower and gives the same order.
 """
 winding(::AbstractHierarchicalGridSystem, ::Connectivity) = Unordered()
 
 winding(sys::AbstractHierarchicalGridSystem) = winding(sys, Vertex())
 
-function winding(grid::AbstractGrid, connectivity::Connectivity)
-    sys = system(grid)
-    return isnothing(sys) ? Unordered() : winding(sys, connectivity)
-end
-
-winding(grid::AbstractGrid) = winding(grid, Vertex())
-
 """
-    maxring(sys, k, connectivity = Vertex()) -> Union{Int,Nothing}
+    maxring(sys::AbstractHierarchicalGridSystem, k, connectivity = Vertex()) -> Union{Int,Nothing}
 
-A **static** upper bound on `length(ring(grid, c, k))` for any cell of `sys` at
-any level, or `nothing` when the system declares none.
-
-This is where a system writes its ring **scaling law**. A tiling whose k-ring is
-a scaled copy of its one-ring has `maxring(sys, k) == M * k` for the degree `M`
-of that turn — `6k` on a hexagonal system, `8k` on a vertex-connected quad grid,
-`4k` under [`Edge()`](@ref Edge). A system whose rings do not grow linearly
-declares nothing and keeps the heap path.
-
-An override owns **every** `k`, including `k == 0`, which is `1`: `ring(grid, c,
-0)` is `c` alone. The generic method answers `k == 0` with `1`, `k == 1` with
-[`maxneighbors`](@ref), and `nothing` beyond.
-
-[`maxneighbors(sys, k, connectivity)`](@ref maxneighbors) sums this, so one
-method declares both bounds.
+A system declares its ring law here (`6k` on a hexagonal system, `8k` on a
+vertex-connected quadrilateral one), for every `k` including `k == 0`, which is
+`1`. [`maxneighbors`](@ref)`(sys, k, connectivity)` sums it.
 """
 function maxring(sys::AbstractHierarchicalGridSystem, k::Integer,
         connectivity::Connectivity = Vertex())
@@ -242,27 +72,6 @@ function maxring(sys::AbstractHierarchicalGridSystem, k::Integer,
     return nothing
 end
 
-Base.@constprop :aggressive function maxring(grid::AbstractGrid, k::Integer,
-        connectivity::Connectivity = Vertex())
-    sys = system(grid)
-    return isnothing(sys) ? nothing : maxring(sys, k, connectivity)
-end
-
-"""
-    maxneighbors(sys, k::Integer, connectivity = Vertex()) -> Union{Int,Nothing}
-
-A **static** upper bound on `length(neighbors(grid, c, k))`, or `nothing` when
-the system declares no ring law.
-
-Derived, not declared: `neighbors(grid, c, k)` is the concatenation of rings `1`
-through `k`, so this is `sum(maxring(sys, j, connectivity) for j in 1:k)` and a
-system that writes [`maxring`](@ref) gets it for free. A linear ring law gives
-the quadratic disc bound `M * k * (k + 1) / 2` — `3k(k+1)` on a hexagonal
-system.
-
-`k == 0` is `0`: `neighbors(grid, c, 0)` is empty, where `ring(grid, c, 0)` is
-`c` alone.
-"""
 function maxneighbors(sys::AbstractHierarchicalGridSystem, k::Integer,
         connectivity::Connectivity = Vertex())
     steps = checked_steps(k)
@@ -273,12 +82,6 @@ function maxneighbors(sys::AbstractHierarchicalGridSystem, k::Integer,
         total += m
     end
     return total
-end
-
-function maxneighbors(grid::AbstractGrid, k::Integer,
-        connectivity::Connectivity = Vertex())
-    sys = system(grid)
-    return isnothing(sys) ? nothing : maxneighbors(sys, k, connectivity)
 end
 
 """
@@ -340,40 +143,6 @@ end
 # ===========================================================================
 
 """
-    has_sorted_subtrees(sys::AbstractHierarchicalGridSystem) -> Bool
-
-Whether the descendants of any cell, at any fixed deeper level, occupy a
-**contiguous interval** of that level's canonical dense order.
-
-`false` by default. A system opting in must implement
-[`descendant_range`](@ref DiscreteGlobalGrids.descendant_range). The property enables range-based subtree membership
-and traversal.
-
-Systems whose canonical order is a space-filling curve (nested HEALPix, Z7,
-H3's resolution-major order) have this property; it is a fact about the
-ordering, and declaring it falsely produces silently wrong subtree answers.
-"""
-has_sorted_subtrees
-
-"""
-    has_congruent_refinement(sys::AbstractHierarchicalGridSystem) -> Bool
-
-Whether a cell's children **tile the cell**: no part of the parent is left
-uncovered and no child reaches outside it.
-
-`false` by default, and declaring it falsely is a correctness bug rather than a
-performance one. The quad-face family refines an aligned lattice per face and
-qualifies; aperture-7 rosettes (IGEO7, H3) and A5's Hilbert children do not,
-which is why a coverage there can leave slivers.
-
-What it buys the traversals is REACHABILITY: children inside their parent means
-a cell that meets a target has a parent that meets it too, so a descent through
-cells that meet the target reaches every cell that does. Without it a covering
-must also descend through cells that miss.
-"""
-has_congruent_refinement
-
-"""
     cap_inflation(sys::AbstractHierarchicalGridSystem) -> Float64
 
 The factor by which the default [`descendant_extent`](@ref) inflates a cell's own
@@ -397,22 +166,9 @@ cap_inflation(::AbstractHierarchicalGridSystem) = 1.2
 # ===========================================================================
 # Derived hierarchy operations
 #
-# Declared here with their contracts; implemented generically in
-# `src/fallbacks/`, and overridden by systems that can answer them in closed
-# form (which, for `descendant_range`, is the only way they are answered).
+# Implemented generically in `src/fallbacks/`, and overridden by systems that can
+# answer them in closed form.
 # ===========================================================================
-
-"""
-    ancestor(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer) -> AbstractCellID
-
-The ancestor of `c` at level `l`, for `first(levels(sys)) <= l <= level(c)`.
-
-`ancestor(sys, c, level(c))` is `c` itself, and `ancestor(sys, c, level(c) - 1)`
-is [`parent(sys, c)`](@ref parent). `l > level(c)` throws an `ArgumentError` —
-an ancestor is never deeper than the cell, and a system with a closed-form
-answer (drop `level(c) - l` digits) should override rather than iterate.
-"""
-ancestor
 
 """
     descendants(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer)
@@ -549,36 +305,9 @@ function hex_child_direction end
 @doc (@doc hex_child_direction)
 function seeded_border_engine end
 
-"""
-    descendant_range(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer) -> UnitRange{Int}
-
-The contiguous interval of **indices** in `levelgrid(sys, l)`'s canonical
-dense order occupied by the descendants of `c` at level `l`.
-
-Available only when [`has_sorted_subtrees(sys)`](@ref has_sorted_subtrees) is
-`true`; otherwise there is no method and the call is a `MethodError`. A system
-that declares the trait and implements nothing gets an `ArgumentError` naming
-both at the first call, rather than that `MethodError`.
-
-Both directions are required:
-
- 1. every level-`l` descendant of `c` has its index in the range, and
- 2. every index in the range is a level-`l` descendant of `c`.
-
-The range is over valid dense indices, not raw ids, and therefore has no id
-encoding gaps. It can be intersected with sorted index vectors by binary
-search.
-
-Sibling ranges are disjoint and partition the parent's range in canonical order.
-
-`l < level(c)` throws an `ArgumentError`.
-"""
-descendant_range
-
 # The trait's obligation, diagnosed where it is first broken. Without this the
 # consumer sees a `MethodError` whose candidate list is other systems' methods.
-function descendant_range(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
-        l::Integer)
+function descendant_range(sys::AbstractHierarchicalGridSystem, c, l::Integer)
     has_sorted_subtrees(sys) && throw(ArgumentError(
         "$(nameof(typeof(sys))) declares has_sorted_subtrees = true, which obliges " *
         "descendant_range(::$(typeof(sys)), ::$(typeof(c)), ::Integer); it is not implemented"))

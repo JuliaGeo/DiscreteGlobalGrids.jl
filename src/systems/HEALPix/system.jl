@@ -18,7 +18,7 @@ is `GeometryOpsCore.Spherical()`; see `best_manifold`.
 HEALPix on the unit sphere in nested Morton order. Its twelve equal-area base
 pixels refine by aperture 4, giving `12 * 4^l` cells of area
 `4π / (12 * 4^l)` at level `l`. Chart edges are not great circles, so
-[`cell_boundary`](@ref) densifies them.
+[`cell_boundary`](@ref DGG.cell_boundary) densifies them.
 
 Canonical [`LevelCell`](@ref) ids are 0-based; grid indices and alternate
 [`HEALPixRingCell`](@ref) ids are 1-based. Supported levels are `0:29`, the
@@ -116,7 +116,7 @@ _perimeter_points(ix::Integer, iy::Integer, face::Integer,
 Return the implicitly closed boundary counter-clockwise from the north corner,
 in north → west → south → east order. Each chart edge is represented by
 `BOUNDARY_SEGMENTS` great-circle segments; the four corners occur at vertices
-1, 9, 17, and 25. Use [`cell_area`](@ref) for the exact equal-area value.
+1, 9, 17, and 25. Use [`cell_area`](@ref DGG.cell_area) for the exact equal-area value.
 """
 function DGG.cell_boundary(sys::HEALPixSystem, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
@@ -127,7 +127,7 @@ end
 """
     cell_corners(grid, c) -> SmallVector{4,UnitSphericalPoint}
 
-The four chart corners of pixel `c` in the order [`cell_boundary`](@ref) visits
+The four chart corners of pixel `c` in the order [`cell_boundary`](@ref DGG.cell_boundary) visits
 them: north, west, south, east.
 """
 function DGG.cell_corners(sys::HEALPixSystem, c::DGG.LevelCell)
@@ -203,7 +203,7 @@ end
 The pixel's own cap, `_subtree_cap`, from four chart evaluations.
 
 - Bounds the chart square and is convex (radius below `π/2`), so it also holds
-  every great-circle chord of [`cell_boundary`](@ref).
+  every great-circle chord of [`cell_boundary`](@ref DGG.cell_boundary).
 """
 function DGG.cell_extent(g::HEALPixLevelGrid, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))

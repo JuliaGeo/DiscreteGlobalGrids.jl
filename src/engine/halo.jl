@@ -321,13 +321,34 @@ stored entries between them number `hi - lo + 1` only if none is missing.
 """
 function subset_span end
 
+# Over a sorted id vector. Ids ascend with indices on
+# every system here — the same fact `_check_rooted` decides a whole vector's
+# ancestry by — so the block `lo:hi` maps to the id interval `[idlo, idhi]` and
+# one `searchsortedfirst` answers all three verdicts. The `ALL` case needs no
+# scan: the ids are strictly ascending, so `hi - lo + 1` of them between the two
+# endpoints inclusive is exactly the block with nothing missing.
+function subset_span(grid::PartialGrid, lo::Int, hi::Int)
+    ids = grid.ids
+    isempty(ids) && return _SPAN_NONE
+    idlo = cell_id(grid.complete, lo)
+    i = searchsortedfirst(ids, idlo)
+    i <= length(ids) || return _SPAN_NONE
+    idhi = cell_id(grid.complete, hi)
+    isless(idhi, @inbounds ids[i]) && return _SPAN_NONE
+    if @inbounds(ids[i]) == idlo
+        j = i + (hi - lo)
+        (j <= length(ids) && @inbounds(ids[j]) == idhi) && return _SPAN_ALL
+    end
+    return _SPAN_SOME
+end
+
 # --- the indexed test -------------------------------------------------------
 
 # A candidate touches the subtree when its native one-ring contains a descendant
 # of the root.
 @inline function _touches_root(sys, grid, root, rootlevel::Int, x,
         connectivity::Connectivity)
-    for nb in neighbors(grid, x, 1; connectivity)
+    for nb in disc_ids(grid, x, 1, connectivity)
         ancestor(sys, nb, rootlevel) == root && return true
     end
     return false
@@ -341,7 +362,7 @@ end
 # For subsets, test non-membership and adjacency to a member.
 @inline function _touches_subtree(p::SubsetMembership, e, x)
     localindex(p.subset, x) === nothing || return false
-    for nb in neighbors(p.complete, x, 1; connectivity = e.connectivity)
+    for nb in disc_ids(p.complete, x, 1, e.connectivity)
         localindex(p.subset, nb) === nothing || return true
     end
     return false
@@ -627,7 +648,7 @@ end
 # `_touches_subtree` filters by at the target level.
 @inline function _near_subset(p::SubsetMembership, e::OutsideWalkEngine, c, lc::Int)
     coarse = levelgrid(e.system, lc)
-    for nb in neighbors(coarse, c, 1; connectivity = Vertex())
+    for nb in disc_ids(coarse, c, 1, Vertex())
         r = descendant_range(e.system, nb, e.target)
         subset_span(p.subset, first(r), last(r)) == _SPAN_NONE || return true
     end
@@ -769,7 +790,7 @@ This is not a system extension point because its subject is an arbitrary
 membership predicate rather than a root cell.
 """
 function subset_halo_engine(sys::AbstractHierarchicalGridSystem, subset,
-        complete::AbstractGrid, target::Int, connectivity::Connectivity)
+        complete, target::Int, connectivity::Connectivity)
     provider = SubsetMembership(subset, complete)
     seed = first(rootcells(sys))
     nolevel = first(levels(sys)) - 1

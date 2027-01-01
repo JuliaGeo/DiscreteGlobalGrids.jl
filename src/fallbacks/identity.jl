@@ -2,24 +2,10 @@
 # `1:ncells(grid)` — a local index into that collection's own storage. A typed
 # `AbstractCellID` is a cell identifier.
 
-"""
-    cellidtypes(grid) -> Tuple
+cellidtypes(grid::PackageGrid) = cellidtypes(system(grid))
+cellidtypes(grid::AuthalicGrid) = cellidtypes(grid.grid)
 
-The index schemes a grid can name its cells in. Asks the grid's system; a
-standalone grid reports the one scheme it demonstrably uses.
-"""
-function cellidtypes(grid::AbstractGrid)
-    sys = system(grid)
-    return sys === nothing ? invoke(cellidtypes, Tuple{Any}, grid) : cellidtypes(sys)
-end
-
-"""
-    cell_id(grid, i, T) -> T
-
-The id of the cell at local index `i` in the requested scheme. Generic:
-`convertid(T, grid, cell_id(grid, i))`.
-"""
-cell_id(grid::AbstractGrid, i::Int, ::Type{T}) where {T<:AbstractCellID} =
+cell_id(grid::PackageGrid, i::Int, ::Type{T}) where {T<:AbstractCellID} =
     convertid(T, grid, cell_id(grid, i))
 
 """
@@ -44,7 +30,7 @@ end
 
 # `BoundsError` on a grid names the valid index range instead of the grid's
 # type parameters.
-function Base.summary(io::IO, grid::AbstractGrid)
+function Base.summary(io::IO, grid::PackageGrid)
     sys = system(grid)
     sys === nothing || print(io, nameof(typeof(sys)), " ")
     l = level(grid)
@@ -55,7 +41,7 @@ end
 
 # The registered systems that name their cells with `typeof(c)`. Empty for a
 # cell type no shipped system claims. Only the error path below calls it.
-_owning_systems(c::AbstractCellID) =
+_owning_systems(c) =
     filter(s -> typeof(c) in cellidtypes(s), collect(DGG.systems()))
 
 """
@@ -65,8 +51,7 @@ Report `c` as belonging to another system, or re-raise the `MethodError` when it
 does not: a scheme `sys` declares in [`cellidtypes`](@ref) but has no method
 for is unimplemented, not foreign.
 """
-@noinline function _foreign_cell(f, sys::AbstractHierarchicalGridSystem,
-        c::AbstractCellID)
+@noinline function _foreign_cell(f, sys::AbstractHierarchicalGridSystem, c)
     typeof(c) in cellidtypes(sys) && throw(MethodError(f, (sys, c)))
     owners = _owning_systems(c)
     owner = isempty(owners) ? "a system not registered here" :
@@ -80,18 +65,19 @@ end
 
 # The system verbs a cell id reaches directly. Each shipped system defines a
 # more specific method, so these are hit only by a cell the system cannot name.
-for f in (:cell_boundary, :cell_centroid, :globalindex, :children)
+for f in (:cell_boundary, :cell_centroid, :globalindex)
     @eval $f(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
         _foreign_cell($f, sys, c)
 end
 
-Base.parent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
-    _foreign_cell(Base.parent, sys, c)
+# The hierarchy verbs leave `c` untyped, so that a system may too.
+children(sys::AbstractHierarchicalGridSystem, c) = _foreign_cell(children, sys, c)
+Base.parent(sys::AbstractHierarchicalGridSystem, c) = _foreign_cell(Base.parent, sys, c)
 
 # Convert to the grid's canonical id, returning `nothing` for a wrong level,
 # unsupported input scheme, or rejected value. Only `ArgumentError` from
 # `convertid` denotes an absent value; other exceptions remain visible.
-function _canonical(grid::AbstractGrid, c::AbstractCellID)
+function _canonical(grid::PackageGrid, c::AbstractCellID)
     l = level(grid)
     l === nothing || level(c) == l || return nothing
     sys = system(grid)
@@ -110,26 +96,6 @@ end
 # ===========================================================================
 # Derived hierarchy walks
 # ===========================================================================
-
-"""
-    ancestor(sys, c, l) -> AbstractCellID
-
-The ancestor of `c` at level `l`. Generic: repeated [`parent`](@ref). A system
-that can drop `level(c) - l` digits in one operation should override.
-"""
-function ancestor(sys::AbstractHierarchicalGridSystem, c::AbstractCellID, l::Integer)
-    target = Int(l)
-    lc = level(c)
-    target <= lc || throw(ArgumentError(
-        "ancestor level $target is deeper than the cell's own level $lc"))
-    target >= first(levels(sys)) || throw(ArgumentError(
-        "ancestor level $target is above the root level $(first(levels(sys)))"))
-    current = c
-    while level(current) > target
-        current = Base.parent(sys, current)
-    end
-    return current
-end
 
 """
     descendants(sys, c, l)

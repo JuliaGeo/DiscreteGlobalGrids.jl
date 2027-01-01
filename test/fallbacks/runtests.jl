@@ -83,34 +83,17 @@ DGG.maxneighbors(::MockSystem, ::Connectivity) = 8
 DGG.has_sorted_subtrees(::SortedMock) = true
 DGG.has_sorted_subtrees(::OverhangMock) = true
 
-struct MockGrid{S<:MockSystem} <: AbstractGrid
-    system::S
-    level::Int
-end
-
-function DGG.levelgrid(sys::MockSystem, l::Integer)
-    Int(l) in 0:MAXLEVEL || throw(ArgumentError("level $l is outside 0:$MAXLEVEL"))
-    return MockGrid(sys, Int(l))
-end
-
-DGG.system(g::MockGrid) = g.system
+# The mocks write the five level-grid primitives and take the default level grid.
+const MockGrid{S<:MockSystem} = HierarchicalLevelGrid{S}
 # Every mock cell is a geodesic quadrilateral at most 90 x 45 degrees: convex, as
-# the real systems declare their shapes. Undeclared, it would be `GeneralCells`
-# and ConservativeRegridding would clip it with the general clipper.
+# the real systems declare their shapes. Undeclared, ConservativeRegridding
+# would clip it with the general clipper.
 GridInterface.cellshape(::MockGrid) = GridInterface.ConvexCells()
-DGG.level(g::MockGrid) = g.level
-DGG.ncells(g::MockGrid) = mock_ncells(g.level)
 
-function DGG.cell_id(g::MockGrid, i::Int)
-    1 <= i <= mock_ncells(g.level) || throw(BoundsError(g, i))
-    return LevelCell(g.level, i - 1)
-end
-
-function DGG.localindex(g::MockGrid, c::AbstractCellID)
-    target = FB._canonical(g, c)
-    target === nothing && return nothing
-    return 0 <= rawid(target) < mock_ncells(g.level) ? Int(rawid(target)) + 1 : nothing
-end
+DGG.ncells(::MockSystem, l::Integer) = mock_ncells(Int(l))
+DGG.cell_id(::MockSystem, l::Integer, i::Int) = LevelCell(l, i - 1)
+DGG.globalindex(::MockSystem, c::LevelCell) =
+    0 <= rawid(c) < mock_ncells(level(c)) ? Int(rawid(c)) + 1 : nothing
 
 DGG.rootcells(::MockSystem) = [LevelCell(0, i) for i in 0:(ROOTS-1)]
 
@@ -184,12 +167,12 @@ end
 
 sph(lon, lat) = P(cosd(lat) * cosd(lon), cosd(lat) * sind(lon), sind(lat))
 
-function DGG.cell_boundary(::MockGrid, c::LevelCell)
+function DGG.cell_boundary(::MockSystem, c::LevelCell)
     lon0, lat0, lon1, lat1 = mock_box(c)
     return [sph(lon0, lat0), sph(lon1, lat0), sph(lon1, lat1), sph(lon0, lat1)]
 end
 
-function DGG.cell_centroid(::MockGrid, c::LevelCell)
+function DGG.cell_centroid(::MockSystem, c::LevelCell)
     lon0, lat0, lon1, lat1 = mock_box(c)
     return sph((lon0 + lon1) / 2, (lat0 + lat1) / 2)
 end
@@ -206,7 +189,7 @@ const OVERHANG_STEP = 0.01
 
 overhang_pad(l::Int) = OVERHANG_STEP * (l + 1)
 
-function DGG.cell_boundary(g::MockGrid{OverhangMock}, c::LevelCell)
+function DGG.cell_boundary(::OverhangMock, c::LevelCell)
     lon0, lat0, lon1, lat1 = mock_box(c)
     pad = overhang_pad(level(c))
     lon0 -= pad; lat0 -= pad; lon1 += pad; lat1 += pad
@@ -230,7 +213,10 @@ DGG.level(c::OctantCell) = 0
 DGG.rawid(c::OctantCell) = c.code
 Base.isless(a::OctantCell, b::OctantCell) = isless(a.code, b.code)
 
-struct OctantGrid <: AbstractGrid end
+# A GridInterface grid that is no type of this package: it answers by index.
+struct OctantGrid end
+GridInterface.isgrid(::OctantGrid) = true
+GridInterface.cellshape(::OctantGrid) = GridInterface.ConvexCells()
 # The mocks' closed-form areas are solid angles, so they lie on the unit sphere.
 GOCore.best_manifold(::OctantGrid) = GO.Spherical(; radius=1.0)
 
@@ -243,17 +229,21 @@ octant_signs(c::OctantCell) = ((c.code & 1) == 0 ? 1.0 : -1.0,
     (c.code & 2) == 0 ? 1.0 : -1.0,
     (c.code & 4) == 0 ? 1.0 : -1.0)
 
-function DGG.cell_boundary(::OctantGrid, c::OctantCell)
-    sx, sy, sz = octant_signs(c)
+function DGG.cell_boundary(::OctantGrid, i::Integer)
+    sx, sy, sz = octant_signs(OctantCell(i - 1))
     v = [P(sx, 0.0, 0.0), P(0.0, sy, 0.0), P(0.0, 0.0, sz)]
     # Counter-clockwise seen from outside: flip when the signs multiply to -1.
     return sx * sy * sz > 0 ? v : reverse(v)
 end
 
-function DGG.cell_centroid(::OctantGrid, c::OctantCell)
-    sx, sy, sz = octant_signs(c)
+function DGG.cell_centroid(::OctantGrid, i::Integer)
+    sx, sy, sz = octant_signs(OctantCell(i - 1))
     return P(sx, sy, sz) / sqrt(3)
 end
+
+# The collection whose `neighbors` and `ring` take a typed id.
+byid(grid) = grid
+byid(grid::OctantGrid) = CellVector(grid)
 
 # ===========================================================================
 # A two-cell standalone grid for the degenerate lon/lat extent branches
@@ -266,19 +256,21 @@ DGG.level(c::ExtentCell) = 0
 DGG.rawid(c::ExtentCell) = c.i
 Base.isless(a::ExtentCell, b::ExtentCell) = isless(a.i, b.i)
 
-struct ExtentGrid <: AbstractGrid end
+struct ExtentGrid end
+GridInterface.isgrid(::ExtentGrid) = true
+GridInterface.cellshape(::ExtentGrid) = GridInterface.SimpleCells()
 DGG.ncells(::ExtentGrid) = 2
 DGG.cell_id(::ExtentGrid, i::Int) = ExtentCell(i)
 
-function DGG.cell_boundary(::ExtentGrid, c::ExtentCell)
-    if c.i == 1                    # a polar cap: a ring at 60N, pole enclosed
+function DGG.cell_boundary(::ExtentGrid, i::Integer)
+    if i == 1                    # a polar cap: a ring at 60N, pole enclosed
         return [sph(lon, 60.0) for lon in 0.0:30.0:330.0]
     end                            # a box straddling the antimeridian
     return [sph(170.0, 10.0), sph(-170.0, 10.0), sph(-170.0, 20.0), sph(170.0, 20.0)]
 end
 
-DGG.cell_centroid(::ExtentGrid, c::ExtentCell) =
-    c.i == 1 ? sph(0.0, 90.0) : sph(180.0, 15.0)
+DGG.cell_centroid(::ExtentGrid, i::Integer) =
+    i == 1 ? sph(0.0, 90.0) : sph(180.0, 15.0)
 
 # ===========================================================================
 # Helpers
@@ -658,7 +650,7 @@ end
     ids = [LevelCell(2, i) for i in (3, 5, 8, 40, 41, 100)]
     grid = PartialGrid(SORTED, 2, ids)
 
-    @test grid isa AbstractGrid
+    @test GridInterface.isgrid(grid)
     @test ncells(grid) == 6
     @test system(grid) === SORTED
     @test level(grid) == 2
@@ -785,8 +777,7 @@ end
     big = treeify(levelgrid(SORTED, 2))
     @test STI.nchild(big) > 0
 
-    # `treeify` is manifold-agnostic, and idempotent on a cursor.
-    @test typeof(treeify(GO.Spherical(), grid)) == typeof(tree)
+    # `treeify` is idempotent on a cursor.
     @test treeify(big) === big
     @test treeify(GO.Spherical(), big) === big
 end
@@ -856,8 +847,8 @@ end
     # exactly one vertex with the three two flips away; the antipode shares
     # nothing.
     for c in all_cells(octants)
-        moore = neighbors(octants, c)
-        vonneumann = neighbors(octants, c; connectivity=Edge())
+        moore = neighbors(byid(octants), c)
+        vonneumann = neighbors(byid(octants), c; connectivity=Edge())
         @test length(moore) == 6
         @test length(vonneumann) == 3
         # NOT `issorted`: the order is rotational now, and only the membership
@@ -873,24 +864,24 @@ end
 
     # Symmetry, both connectivities.
     for c in all_cells(octants), conn in (Vertex(), Edge())
-        for d in neighbors(octants, c; connectivity=conn)
-            @test c in neighbors(octants, d; connectivity=conn)
+        for d in neighbors(byid(octants), c; connectivity=conn)
+            @test c in neighbors(byid(octants), d; connectivity=conn)
         end
     end
 
     # k = 0 is empty, rings shell out, and the disc is the union of the shells.
     c = OctantCell(0)
-    @test isempty(neighbors(octants, c, 0))
-    @test ring(octants, c, 0) == [c]
-    @test ring(octants, c, 1) == neighbors(octants, c, 1)
-    @test ring(octants, c, 2) == [OctantCell(7)]
+    @test isempty(neighbors(byid(octants), c, 0))
+    @test ring(byid(octants), c, 0) == [c]
+    @test ring(byid(octants), c, 1) == neighbors(byid(octants), c, 1)
+    @test ring(byid(octants), c, 2) == [OctantCell(7)]
     # The disc is the rings concatenated OUTWARD — no sort, or the shells would
     # interleave and `ring` would stop being the tail block.
-    @test vcat(ring(octants, c, 1), ring(octants, c, 2)) ==
-          neighbors(octants, c, 2)
-    @test length(neighbors(octants, c, 3)) == 7
-    @test_throws ArgumentError neighbors(octants, c, -1)
-    @test_throws ArgumentError ring(octants, c, -1)
+    @test vcat(ring(byid(octants), c, 1), ring(byid(octants), c, 2)) ==
+          neighbors(byid(octants), c, 2)
+    @test length(neighbors(byid(octants), c, 3)) == 7
+    @test_throws ArgumentError neighbors(byid(octants), c, -1)
+    @test_throws ArgumentError ring(byid(octants), c, -1)
 
     # The mock grid: an interior cell has 8 Moore and 4 edge neighbours...
     grid = levelgrid(SORTED, 1)
@@ -922,8 +913,8 @@ end
     for (g, c) in subjects, conn in (Vertex(), Edge())
         # 1. Shell concatenation: the disc IS the rings, outward, never sorted.
         for k in 0:2
-            disc = neighbors(g, c, k; connectivity=conn)
-            rings = [ring(g, c, j; connectivity=conn) for j in 1:k]
+            disc = neighbors(byid(g), c, k; connectivity=conn)
+            rings = [ring(byid(g), c, j; connectivity=conn) for j in 1:k]
             @test disc == reduce(vcat, rings; init=typeof(c)[])
             @test allunique(disc)
             @test !(c in disc)
@@ -932,18 +923,18 @@ end
         #    the head of a disc is the next smaller disc, so a coarser
         #    neighbourhood extends a finer one by appending.
         for k in 1:2
-            shell = ring(g, c, k; connectivity=conn)
-            disc = neighbors(g, c, k; connectivity=conn)
+            shell = ring(byid(g), c, k; connectivity=conn)
+            disc = neighbors(byid(g), c, k; connectivity=conn)
             isempty(shell) && continue
             @test disc[(end-length(shell)+1):end] == shell
             @test disc[1:(end-length(shell))] ==
-                  neighbors(g, c, k - 1; connectivity=conn)
+                  neighbors(byid(g), c, k - 1; connectivity=conn)
         end
         # 3. Every shell is ordered by azimuth about the subject's centroid,
         #    measured from ONE spoke — ring 1's first cell — so ring 2 does not
         #    get a zero direction of its own. Recomputed here from the offsets
         #    rather than from the fallback's frame.
-        r1 = ring(g, c, 1; connectivity=conn)
+        r1 = ring(byid(g), c, 1; connectivity=conn)
         if !isempty(r1)
             p = cell_centroid(g, c)
             spoke = cell_centroid(g, first(r1))
@@ -955,7 +946,7 @@ end
             phase(q) = (a = ccw_angle(p, spoke, q);
                 a >= 2 * Float64(pi) - FB.SPOKE_ATOL ? 0.0 : a)
             for k in 1:2
-                shell = ring(g, c, k; connectivity=conn)
+                shell = ring(byid(g), c, k; connectivity=conn)
                 @test issorted([phase(cell_centroid(g, d)) for d in shell])
             end
         end
@@ -974,7 +965,7 @@ end
          if length(neighbors(g1, c; connectivity=conn)) == (conn isa Edge ? 4 : 8)])
     @test count(t -> t[1] === g1, encircling) > 0     # the filter is not empty
     for (g, c, conn) in encircling
-        r = ring(g, c, 1; connectivity=conn)
+        r = ring(byid(g), c, 1; connectivity=conn)
         @test length(r) >= 3
         p = cell_centroid(g, c)
         qs = [cell_centroid(g, d) for d in r]

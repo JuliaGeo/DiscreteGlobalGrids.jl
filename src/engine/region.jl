@@ -11,7 +11,7 @@
 # it is named by the region's own local index.
 # ---------------------------------------------------------------------------
 
-const Region = Union{AbstractGrid,CellVector}
+const Region = Union{PackageGrid,CellVector}
 
 # ===========================================================================
 # The outside
@@ -40,7 +40,7 @@ _halo_walk(cv::CellVector, connectivity::Connectivity) =
         CollectedHaloEngine(cv.grid, halo(cv.grid, _leaf_indices(cv.windows); connectivity)) :
         subset_halo_engine(system(cv), cv, cv.grid, level(cv), connectivity))
 
-struct CollectedHaloEngine{G<:AbstractGrid}
+struct CollectedHaloEngine{G}
     grid::G
     indices::Vector{Int}
 end
@@ -52,11 +52,11 @@ Base.iterate(e::CollectedHaloEngine, k::Int=1) =
     k > length(e.indices) ? nothing : (cell_id(e.grid, e.indices[k]), k + 1)
 _halo_index(e::CollectedHaloEngine, grid, c, k::Int) = e.indices[k-1]
 
-_halo_walk(grid::AbstractGrid, connectivity::Connectivity) =
+_halo_walk(grid::PackageGrid, connectivity::Connectivity) =
     _halo_walk(CellVector(grid), connectivity)
 
 # Used by `adjacency`, where the keyword `halo` shadows this verb.
-_halo_indices(region::Region, connectivity::Connectivity) =
+_halo_indices(region, connectivity::Connectivity) =
     collect(halo(region; connectivity))
 
 # ===========================================================================
@@ -145,7 +145,7 @@ function Base.iterate(e::ScanSideEngine{CV,K,SHORT},
         wj = _advance(w, wj, k)
         c = cell_id(cv.grid, _leaf_at(w, wj, k))
         short = false
-        for nb in neighbors(cv.grid, c, 1; connectivity = e.connectivity)
+        for nb in disc_ids(cv.grid, c, 1, e.connectivity)
             q, hj = _cursor_find(w, wj, hj, globalindex(cv.grid, nb)::Int)
             if q == 0
                 short = true
@@ -179,7 +179,7 @@ function _region_side(region::Region, connectivity::Connectivity, cells::Bool,
 end
 
 _celltype(cv::CellVector) = eltype(cv)
-_celltype(grid::AbstractGrid) = first(cellidtypes(grid))
+_celltype(grid::PackageGrid) = first(cellidtypes(grid))
 
 function _side_engine(pg::PartialGrid, connectivity::Connectivity, ::Val{true})
     r = _whole_subtree_range(pg)
@@ -198,7 +198,7 @@ end
 _side_engine(cv::CellVector, connectivity::Connectivity, short::Val) =
     _scan_side(cv, connectivity, short)
 
-_side_engine(grid::AbstractGrid, connectivity::Connectivity, short::Val) =
+_side_engine(grid::PackageGrid, connectivity::Connectivity, short::Val) =
     _scan_side(CellVector(grid), connectivity, short)
 
 # ===========================================================================

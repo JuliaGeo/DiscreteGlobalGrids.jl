@@ -25,13 +25,13 @@ const MEASUREMENTS = joinpath(OUTDIR, "2026-08-21-chunk-dag-api.ndjson")
 # A lazy concatenation of consecutive runs of a complete level grid: the ids of
 # every descendant of a sorted set of ancestors, without materializing 10^10
 # cell indices. This is the same trick the production run's `TileIds` uses.
-struct ConcatIds{G<:DGG.AbstractGrid,ID} <: AbstractVector{ID}
+struct ConcatIds{G,ID} <: AbstractVector{ID}
     grid::G
     starts::Vector{Int}    # first index of each run in `grid`
     offsets::Vector{Int}   # cumulative run lengths, `offsets[1] == 0`
 end
 
-function ConcatIds(grid::DGG.AbstractGrid, ranges::Vector{UnitRange{Int}})
+function ConcatIds(grid, ranges::Vector{UnitRange{Int}})
     starts = [first(r) for r in ranges]
     offsets = Vector{Int}(undef, length(ranges) + 1)
     offsets[1] = 0

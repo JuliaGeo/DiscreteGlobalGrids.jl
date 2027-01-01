@@ -23,7 +23,7 @@ struct UnimplementedMethod <: AbstractRegriddingMethod end
             :overlappairs, :locatecell, :chunkindex, :candidatechunks!,
             :targetgrid,
         )
-        integration_hooks = (:resolvespatialdims,)
+        integration_hooks = (:resolvespatialdims, :spherical_step_bounds)
         # What a package's own point sampler (`samplerstate` + `weightsat!`)
         # writes its rows and statuses with.
         sampler_hooks = (

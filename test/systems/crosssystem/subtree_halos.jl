@@ -93,7 +93,7 @@ function counted_walk(it, cs::CountingSubset, n::Int)
 end
 
 # Grid wrapper that counts native one-ring queries. A halo engine reaches its
-# target grid only through `neighbors`, so an engine rebuilt on one of these
+# target grid only through `disc_ids`, so an engine rebuilt on one of these
 # reports the candidates it native-checks, with no time or byte proxy.
 mutable struct CountingGrid{G}
     inner::G
@@ -102,8 +102,8 @@ end
 
 CountingGrid(g) = CountingGrid{typeof(g)}(g, 0)
 
-DGG.neighbors(cg::CountingGrid, x, k::Int; kwargs...) =
-    (cg.calls += 1; DGG.neighbors(cg.inner, x, k; kwargs...))
+DGG.Fallbacks.disc_ids(cg::CountingGrid, x, k, conn) =
+    (cg.calls += 1; DGG.Fallbacks.disc_ids(cg.inner, x, k, conn))
 
 # Uncounted forwards: the scan engine walks indices off the grid itself.
 DGG.ncells(cg::CountingGrid) = DGG.ncells(cg.inner)

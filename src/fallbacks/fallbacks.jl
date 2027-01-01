@@ -25,7 +25,7 @@
 module Fallbacks
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
     AbstractCellID, LevelCell, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
@@ -39,7 +39,7 @@ import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
     descendant_extent, cap_inflation, maxneighbors, maxring, winding,
     static_capacity, STATIC_RING_CAP, STATIC_RING_BYTES,
     has_sorted_subtrees, has_congruent_refinement,
-    ancestor, descendants, descendant_range,
+    ancestor, descendants, descendant_range, descendant_grid,
     border_engine, interior_engine, halo_engine,
     lattice_decode, lattice_cell, face_orientation,
     hex_child_direction, seeded_border_engine
@@ -52,6 +52,7 @@ import Extents
 import GridInterface: DE9IM
 import GeometryOps: SpatialTreeInterface as STI
 import GridInterface
+import GridInterface: gridrelation
 # Only for the `getindex` tie-break in `cell_vector.jl`: a neighbour list is one
 # of SmallCollections' vectors, and indexing a cell vector by one is otherwise
 # ambiguous against that package's own method.
@@ -64,12 +65,15 @@ const USPoint = GO.UnitSphericalPoint{Float64}
 const SphericalCap = GO.UnitSpherical.SphericalCap
 const Cap = GO.UnitSpherical.SphericalCap{Float64}
 
+# The grid types come first: the generic methods dispatch on them.
+include("level_grid.jl")
+include("partial_grid.jl")
+include("authalic_grid.jl")
+include("package_grid.jl")
 include("caps.jl")
 include("geometry.jl")
 include("identity.jl")
 include("subtree.jl")
-include("level_grid.jl")
-include("authalic_grid.jl")
 include("subtree_iterators.jl")
 # After the border and interior engines: the radix-4 quad-face family wires them
 # to one supertype.

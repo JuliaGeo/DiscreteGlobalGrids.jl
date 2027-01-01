@@ -101,7 +101,7 @@ end
 # Wrapper that forces per-point chart evaluation.
 struct OpaqueChart end
 (::OpaqueChart)(xy) = geographic_point(xy[1], xy[2])
-GR._spherical_step_bounds_radians(::OpaqueChart, dx, dy) =
+GR.spherical_step_bounds(::OpaqueChart, dx, dy) =
     (deg2rad(Float64(dx)), deg2rad(Float64(dy)))
 
 # Smooth injective chart whose sine term vanishes at the four outer corners and
@@ -205,9 +205,6 @@ end
         @test all(cellat(no_inverse, cellcentroid(no_inverse, i)) == i
                   for i in 1:ncells(no_inverse))
 
-        @test_throws ArgumentError RasterGrid(default_array;
-            native_to_unit_sphere = GEOGRAPHIC_TO_UNIT_SPHERE,
-            transform = GEOGRAPHIC_TO_UNIT_SPHERE)
         @test_throws ArgumentError RasterGrid(default_array;
             native_to_unit_sphere = 1)
         @test_throws ArgumentError RasterGrid(default_array;
@@ -504,7 +501,8 @@ end
 
         # Untabulated charts use the equivalent per-point path.
         opaque = RasterGrid(DD.DimArray(zeros(8, 4), (DD.X(raster_lon()), DD.Y(raster_lat())));
-            transform = OpaqueChart(), inverse = UNIT_SPHERE_TO_GEOGRAPHIC, xperiod = 360.0,
+            native_to_unit_sphere = OpaqueChart(),
+            unit_sphere_to_native = UNIT_SPHERE_TO_GEOGRAPHIC, xperiod = 360.0,
             ybounds = (-90.0, 90.0))
         @test opaque.tables === nothing
         @test chartspacing(opaque) == (deg2rad(45.0), deg2rad(45.0))

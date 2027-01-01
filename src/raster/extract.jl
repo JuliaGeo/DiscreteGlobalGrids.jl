@@ -41,7 +41,7 @@ _raster_absent(g) = g === nothing || g === missing
 function _raster_row(layers, grid, g, j, i; id, geometry, index)
     vals = map(layer -> i === nothing ? missing : _raster_extract_value(layer, i), layers)
     coord = _raster_absent(g) ? missing : _raster_ispoint(g) ? _raster_point_tuple(g) :
-        Fallbacks.lonlat(cell_centroid(grid, cell_id(grid, i)))
+        Fallbacks.lonlat(cell_centroid(grid, i))
     return merge(id ? (; id=j) : (;), geometry ? (; geometry=coord) : (;),
         index ? (; index=something(i, missing)) : (;), vals)
 end

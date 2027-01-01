@@ -2,6 +2,7 @@ const FAST_DOCS = lowercase(get(ENV, "DGG_DOCS_FAST", "false")) in ("1", "true",
 
 using DiscreteGlobalGrids
 using Documenter
+import GridInterface
 using Literate
 using Zarr
 
@@ -75,6 +76,10 @@ end
 const GlobalRegridding = parentmodule(DiscreteGlobalGrids.regrid)
 
 const DOCS_MODULES = [
+    # The docstrings of the grid verbs and their types are GridInterface's.
+    GridInterface,
+    GridInterface.Indices, GridInterface.Geometry, GridInterface.Trees,
+    GridInterface.Location, GridInterface.Neighbors, GridInterface.Subsets,
     DiscreteGlobalGrids,
     DiscreteGlobalGrids.Hierarchy,
     DiscreteGlobalGrids.Fallbacks,

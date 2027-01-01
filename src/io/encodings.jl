@@ -27,7 +27,7 @@ from a store's vocabulary through [`ENCODING_REGISTRY`](@ref).
 module Encodings
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractCellID,
+import ..DiscreteGlobalGrids: AbstractCellID,
     HierarchicalLevelGrid, IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
     ncells, cell_id, level, rawid
 # The Z7 digit tables, validity predicate and inverse-rank walk are the system's
@@ -51,7 +51,7 @@ export idranges, is_write_eligible, validate_ranges, cellaxis, storedid
 # ===========================================================================
 
 """
-    idrank(grid::AbstractGrid, id::Integer) -> Int
+    idrank(grid, id::Integer) -> Int
 
 The number of cells of `grid` whose raw id is strictly less than `id` — a
 COUNT, so it is a zero-based rank and `idrank(grid, rawid(c)) + 1` is
@@ -73,7 +73,7 @@ has [`localindex`](@ref DGG.localindex) instead.
 function idrank end
 
 """
-    idselect(grid::AbstractGrid, r::Integer) -> Integer
+    idselect(grid, r::Integer) -> Integer
 
 The raw id of the cell at zero-based rank `r` in `grid`'s canonical order — the
 inverse of [`idrank`](@ref):
@@ -87,7 +87,7 @@ Equivalently `rawid(cell_id(grid, r + 1))`, without constructing the typed id.
 function idselect end
 
 """
-    idcount_between(grid::AbstractGrid, lo::Integer, hi::Integer) -> Int
+    idcount_between(grid, lo::Integer, hi::Integer) -> Int
 
 The number of cells of `grid` whose raw id lies in the INCLUSIVE interval
 `[lo, hi]`; zero when `hi < lo`. Neither endpoint need name a cell.
@@ -102,7 +102,7 @@ that implements [`idrank`](@ref).
 function idcount_between end
 
 """
-    isvalidid(grid::AbstractGrid, id::Integer) -> Bool
+    isvalidid(grid, id::Integer) -> Bool
 
 Whether `id` names a cell **of this grid's level**. Never throws.
 
@@ -113,7 +113,7 @@ itself does not reject those, so a reader must.
 function isvalidid end
 
 """
-    idlevel(grid::AbstractGrid, id::Integer) -> Union{Int,Nothing}
+    idlevel(grid, id::Integer) -> Union{Int,Nothing}
 
 The level `id` names a cell of, read out of the id ITSELF, or `nothing` where
 the id scheme carries no level to read.
@@ -131,10 +131,10 @@ structurally valid level-3 id and the honest answer is `nothing` rather than a
 guess. A grid that does not implement this gets the default, which is the same
 answer.
 """
-idlevel(::AbstractGrid, ::Integer) = nothing
+idlevel(::Any, ::Integer) = nothing
 
 """
-    idcell(grid::AbstractGrid, id::Integer) -> AbstractCellID
+    idcell(grid, id::Integer) -> AbstractCellID
 
 The typed cell id for a raw stored integer at this grid's level. The inverse of
 `rawid` given the level, which the raw integer does not always carry.
@@ -142,13 +142,13 @@ The typed cell id for a raw stored integer at this grid's level. The inverse of
 function idcell end
 
 """
-    idtype(grid::AbstractGrid) -> Type{<:Integer}
+    idtype(grid) -> Type{<:Integer}
 
 The integer type this grid's raw ids are stored in. The generic implementation
 asks the first cell, which is exact but not free; grids with a fixed width
 should say so directly.
 """
-idtype(grid::AbstractGrid) = typeof(rawid(cell_id(grid, 1)))
+idtype(grid) = typeof(rawid(cell_id(grid, 1)))
 
 """
     storedid(::Type{I}, x) -> I
@@ -204,12 +204,12 @@ end
                "level grid."))
 end
 
-idrank(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
-idselect(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
-idcell(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
-isvalidid(grid::AbstractGrid, ::Integer) = _no_arithmetic(grid)
+idrank(grid, ::Integer) = _no_arithmetic(grid)
+idselect(grid, ::Integer) = _no_arithmetic(grid)
+idcell(grid, ::Integer) = _no_arithmetic(grid)
+isvalidid(grid, ::Integer) = _no_arithmetic(grid)
 
-function idcount_between(grid::AbstractGrid, lo::Integer, hi::Integer)
+function idcount_between(grid, lo::Integer, hi::Integer)
     I = idtype(grid)
     a = convert(I, lo)
     b = convert(I, hi)
@@ -395,7 +395,7 @@ encodingname(::RangesEncoding) = "ranges"
 encodingname(::ImplicitEncoding) = "implicit"
 
 """
-    cellaxis(enc::CellEncoding, grid::AbstractGrid, source; kw...) -> ChunkedCellVector
+    cellaxis(enc::CellEncoding, grid, source; kw...) -> ChunkedCellVector
 
 The stored axis as an `AbstractVector` of typed cell ids. `source` is whatever
 the encoding reads:
@@ -413,7 +413,7 @@ function cellaxis end
 # --- write-side eligibility and range construction -------------------------
 
 """
-    is_write_eligible(enc::CellEncoding, grid::AbstractGrid, ids::AbstractVector) -> Bool
+    is_write_eligible(enc::CellEncoding, grid, ids::AbstractVector) -> Bool
 
 Whether `ids` can be written in `enc`. This is what `encoding = :auto` asks:
 [`RangesEncoding`](@ref) is eligible exactly when the ids are sorted, unique,
@@ -423,18 +423,18 @@ is what makes `:auto` total.
 
 `ids` may be raw integers or typed cell ids.
 """
-is_write_eligible(::DenseEncoding, ::AbstractGrid, ::AbstractVector) = true
+is_write_eligible(::DenseEncoding, ::Any, ::AbstractVector) = true
 
-is_write_eligible(::RangesEncoding, grid::AbstractGrid, ids::AbstractVector) =
+is_write_eligible(::RangesEncoding, grid, ids::AbstractVector) =
     _sorted_unique_cells(grid, ids)
 
-function is_write_eligible(::ImplicitEncoding, grid::AbstractGrid, ids::AbstractVector)
+function is_write_eligible(::ImplicitEncoding, grid, ids::AbstractVector)
     length(ids) == ncells(grid) || return false
     _sorted_unique_cells(grid, ids) || return false
     return _rawid(grid, first(ids)) == idselect(grid, 0)
 end
 
-function _sorted_unique_cells(grid::AbstractGrid, ids::AbstractVector)
+function _sorted_unique_cells(grid, ids::AbstractVector)
     previous = nothing
     for c in ids
         x = _rawid(grid, c)
@@ -447,12 +447,12 @@ end
 
 # A typed id from another level is not a cell of this grid, and says so by
 # answering `nothing` rather than by handing over a raw id that would validate.
-_rawid(grid::AbstractGrid, x::Integer) = convert(idtype(grid), x)
-_rawid(grid::AbstractGrid, c::AbstractCellID) =
+_rawid(grid, x::Integer) = convert(idtype(grid), x)
+_rawid(grid, c::AbstractCellID) =
     level(c) == level(grid) ? convert(idtype(grid), rawid(c)) : nothing
 
 """
-    idranges(grid::AbstractGrid, ids::AbstractVector; merge = :rank) -> Matrix
+    idranges(grid, ids::AbstractVector; merge = :rank) -> Matrix
 
 The `(n, 2)` inclusive-range array for a sorted, unique, single-level `ids`, one
 row per run. `merge` chooses what counts as a run:
@@ -481,7 +481,7 @@ Throws a `DGGSFormatError` when `ids` is not [`is_write_eligible`](@ref) for
     published IGEO7 range stores contain no such interval, because they lie off
     the pentagon chains entirely.
 """
-function idranges(grid::AbstractGrid, ids::AbstractVector; merge::Symbol=:rank)
+function idranges(grid, ids::AbstractVector; merge::Symbol=:rank)
     merge in (:rank, :step) || throw(ArgumentError(
         "the ranges merge rule is `:rank` or `:step`, not $(repr(merge))"))
     is_write_eligible(RangesEncoding(), grid, ids) || throw(DGGSFormatError(
@@ -511,13 +511,13 @@ end
 # nothing rolling over between them — the level's unit increment, `2^(3(20-L))`
 # for Z7 and 1 for HEALPix nested. Read off the first two cells of the level,
 # which every grid with a hierarchical id orders as siblings.
-function _idunit(grid::AbstractGrid)
+function _idunit(grid)
     ncells(grid) >= 2 || return one(idtype(grid))
     return idselect(grid, 1) - idselect(grid, 0)
 end
 
 """
-    rangeindex(grid::AbstractGrid, ranges::AbstractMatrix)
+    rangeindex(grid, ranges::AbstractMatrix)
         -> (starts, stops, rstart, offsets)
 
 Validate an `(n, 2)` inclusive-range array and reduce it to the rank/select
@@ -530,7 +530,7 @@ anything else is a malformed store and throws a `DGGSFormatError` naming the row
 The whole thing is `O(n * level)` digit arithmetic over an array that is
 kilobytes even for a store of tens of millions of cells, and it reads no data.
 """
-function rangeindex(grid::AbstractGrid, ranges::AbstractMatrix)
+function rangeindex(grid, ranges::AbstractMatrix)
     size(ranges, 2) == 2 || throw(DGGSFormatError(check=:invalid_ranges_shape,
         observed=size(ranges),
         detail="a ranges array is (n, 2) inclusive [start, stop] pairs, got " *
@@ -558,7 +558,7 @@ function rangeindex(grid::AbstractGrid, ranges::AbstractMatrix)
 end
 
 """
-    validate_ranges(grid::AbstractGrid, ranges::AbstractMatrix, declared::Integer)
+    validate_ranges(grid, ranges::AbstractMatrix, declared::Integer)
 
 Check an `(n, 2)` inclusive-range array against the length the store declares
 for its data arrays, and throw a `DGGSFormatError` naming the failure otherwise.
@@ -568,18 +568,18 @@ cell count is `declared`. That last comparison is what catches an
 expansion-semantics disagreement — an exclusive `stop`, a wrong step, a
 structural rather than existence count — before a single data byte is read.
 """
-function validate_ranges(grid::AbstractGrid, ranges::AbstractMatrix, declared::Integer)
+function validate_ranges(grid, ranges::AbstractMatrix, declared::Integer)
     offsets = last(rangeindex(grid, ranges))
     checkcount(grid, offsets[end], declared)
     return nothing
 end
 
 """
-    checkcount(grid::AbstractGrid, total::Integer, declared::Integer)
+    checkcount(grid, total::Integer, declared::Integer)
 
 Throw unless a closed-form cell count matches the length the store declares.
 """
-function checkcount(grid::AbstractGrid, total::Integer, declared::Integer)
+function checkcount(grid, total::Integer, declared::Integer)
     total == declared || throw(DGGSFormatError(check=:count_mismatch,
         declared=Int(declared), observed=Int(total),
         detail="the cell axis holds $total cells of level $(level(grid)) but " *

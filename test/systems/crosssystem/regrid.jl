@@ -163,7 +163,7 @@ const REGION = DGG.covering(DGG.CellVector(GRID),
     @test GR._ownedindices(a5, 1) == 1:DGG.ncells(a5)
 
     # A system that answers the level-grid contract with a grid type of its own
-    # rather than with `ncells(sys, l)` — the escape hatch `AbstractGrid`
+    # rather than with `ncells(sys, l)` — the escape hatch `levelgrid`
     # documents, and the one shipped system that takes it. Sizing a chunk level
     # and area-matching a level both have to go through `levelgrid` to see it.
     auth = DGG.AuthalicSystem(DGG.IGeo7System())
@@ -378,8 +378,8 @@ end
                             (DGG.PartialGrid(REGION), REGION),
                             (REGION, REGION))
         grid = GR.targetgrid(target, SRC)
-        @test grid isa DGG.AbstractGrid
-        target isa DGG.AbstractGrid && @test grid === target
+        @test GridInterface.isgrid(grid)
+        GridInterface.isgrid(target) && @test grid === target
         @test collect(DGG.CellVector(grid)) == collect(cells)
         @test collect(DGG.CellVector(GridInterface.gridify(target))) == collect(cells)
     end

@@ -4,6 +4,7 @@ import DiscreteGlobalGrids as DGG
 import DiscreteGlobalGrids.DE9IM as DE9IM
 import GeoInterface as GI
 import GeometryOps as GO
+import GridInterface
 
 # GeoInterface's wrapper refuses a one-point line; this one stands for it.
 struct OnePointLine end
@@ -17,16 +18,19 @@ box(x, y, r) = GI.LinearRing([(x-r, y-r), (x+r, y-r), (x+r, y+r), (x-r, y+r), (x
 
 # Cells of mixed levels: a grid that reports a system and no level, which is the
 # shape that takes GridInterface's own search.
-struct MixedLevelGrid{S,V} <: DGG.AbstractGrid
+struct MixedLevelGrid{S,V}
     system::S
     ids::V
 end
+GridInterface.isgrid(::MixedLevelGrid) = true
+GridInterface.cellshape(::MixedLevelGrid) = GridInterface.SimpleCells()
+GridInterface.best_manifold(g::MixedLevelGrid) = GridInterface.best_manifold(g.system)
 DGG.system(g::MixedLevelGrid) = g.system
 DGG.ncells(g::MixedLevelGrid) = length(g.ids)
 DGG.cell_id(g::MixedLevelGrid, i::Int) = g.ids[i]
 for f in (:cell_boundary, :cell_centroid)
-    @eval DGG.$f(g::MixedLevelGrid, c::DGG.AbstractCellID) =
-        DGG.$f(DGG.levelgrid(g.system, DGG.level(c)), c)
+    @eval DGG.$f(g::MixedLevelGrid, i::Integer) =
+        DGG.$f(DGG.levelgrid(g.system, DGG.level(g.ids[i])), g.ids[i])
 end
 
 # Brute force over every cell: the descent's bulk accept and prune must agree
@@ -110,7 +114,7 @@ end
     geom = GI.Polygon([box(10.0, 20.0, 4.0)])
     target = DGG.Engine._query_target(geom)
     for P in (DE9IM.Intersects, DE9IM.Within, DGG.CentroidIn)
-        hits = DGG.query(stored, P(geom))
+        hits = DGG.Engine._query_indices(stored, P(nothing), target)
         @test hits == oracle(stored, target, P(nothing))
         @test !isempty(hits)
     end

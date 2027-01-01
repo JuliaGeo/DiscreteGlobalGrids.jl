@@ -27,7 +27,7 @@ end
 # selects: a spatial-tree query over the grid's cells, a candidate sort and an
 # exact boundary test.
 searched(grid, p) =
-    invoke(cellat, Tuple{DGG.AbstractGrid,DGG.UnitSphericalPoint}, grid, p)
+    invoke(cellat, Tuple{Any,Any}, grid, p)
 
 # Warm bytes for one location, behind a function so the call is concretely
 # typed and `@allocated` prices the locator rather than the test's own scope.
@@ -113,8 +113,7 @@ eager_interior(sys, c, l; kw...) =
             # when `cellat` on the complete level grid reaches a method of this
             # system's own rather than the interface-wide search.
             p = cell_centroid(g, cell_id(g, 1))
-            own = which(cellat, Base.typesof(g, p)).sig.parameters[2] !==
-                  DGG.AbstractGrid
+            own = which(cellat, Base.typesof(g, p)).sig.parameters[2] !== Any
             @test DGG.has_analytic_location(g) == own
         end
     end

@@ -3,10 +3,9 @@
 
 Discrete global grid systems for the Julia geo ecosystem.
 
-[`AbstractGrid`](@ref) represents a finite global or regional cell collection.
-Implementations provide [`ncells`](@ref), [`cell_id`](@ref),
-[`cell_boundary`](@ref), and [`cell_centroid`](@ref); generic methods provide
-geometry, lookup, topology, trees, and queries.
+Its grids are [`HierarchicalLevelGrid`](@ref), [`PartialGrid`](@ref) and
+[`AuthalicGrid`](@ref), all GridInterface grids. The cell containers built over
+a grid ([`CellVector`](@ref), `CellLookup`) take any GridInterface grid.
 
 [`AbstractHierarchicalGridSystem`](@ref) adds analytic parent/child structure,
 subtree operations, and hierarchy-based query acceleration. Overrides must
@@ -109,11 +108,10 @@ import GridInterface: ncells, cell_id, cell_boundary, cell_corners, cell_centroi
 # and the hierarchy on top of it lives here, as one self-contained module that
 # depends on GridInterface alone (no system of this package is named inside
 # it). Its verbs are imported, extended and re-exported exactly like
-# GridInterface's; this package's `AbstractHierarchicalGridSystem` subtypes its
-# supertype (`interface/types.jl` says why it is not that type itself).
+# GridInterface's.
 include("Hierarchy.jl")
 using .Hierarchy: MultiLevelSet, iscontained, coarsest_contained
-import .Hierarchy: level, system,
+import .Hierarchy: AbstractHierarchicalGridSystem, level, system,
     levels, levelgrid, rootcells, children, descendant_extent, ancestor,
     descendant_range, has_sorted_subtrees, has_congruent_refinement, cell_ids
 # `neighbors` and `ring` use variable-length, fixed-capacity containers bounded
@@ -157,11 +155,11 @@ include("fallbacks/fallbacks.jl")
 include("engine/engine.jl")
 
 # Bind fallback types before including systems that extend them.
-using .Fallbacks: HierarchicalLevelGrid, AuthalicGrid, AuthalicSystem,
+using .Fallbacks: HierarchicalLevelGrid, PartialGrid, AuthalicGrid, AuthalicSystem,
+    PackageGrid,
     EdgeCellIterator, InnerCellIterator
 
-using .Engine: PartialGrid,
-    HierarchicalGridCursor, TiledRasterCursor, node_cell,
+using .Engine: HierarchicalGridCursor, TiledRasterCursor, node_cell,
     level_ranges,
     CellVector, cellset, covering, covering_indices, predicate_indices,
     CentroidIn, QueryPredicate,
@@ -308,7 +306,7 @@ systems() = (IGeo7System(), H3System(), HEALPixSystem(),
              A5System(), S2System(), ISEA4RSystem())
 
 # --- Type vocabulary -------------------------------------------------------
-export AbstractGrid, AbstractHierarchicalGridSystem, AbstractCellID
+export AbstractHierarchicalGridSystem, AbstractCellID
 export AbstractQuadFaceGridSystem
 # The region contract and its cube face: what code meaning "a set of cells at
 # one level" dispatches on, whichever backing produced it.

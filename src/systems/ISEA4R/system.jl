@@ -20,7 +20,7 @@ Ten equal-area ISEA rhombus charts refined by aperture-4 subdivision. Level
 Canonical [`LevelCell`](@ref) values store
 `diamond*4^level + morton(ix,iy)`. Morton order gives contiguous subtrees.
 Vertex connectivity has at most 9 neighbors and edge connectivity at most 4.
-Chart edges are curved and [`cell_boundary`](@ref) densifies them.
+Chart edges are curved and [`cell_boundary`](@ref DGG.cell_boundary) densifies them.
 """
 struct ISEA4RSystem <: DGG.AbstractQuadFaceGridSystem
     manifold::DGG.Sphere
@@ -103,7 +103,7 @@ _perimeter_points(ix::Integer, iy::Integer, diamond::Integer,
 Return the implicitly closed boundary counterclockwise from `(x+,y+)`, seen from
 outside the sphere. Each curved chart edge uses `BOUNDARY_SEGMENTS`
 great-circle segments. Use
-[`cell_area`](@ref) for the exact equal-area value.
+[`cell_area`](@ref DGG.cell_area) for the exact equal-area value.
 """
 function DGG.cell_boundary(sys::ISEA4RSystem, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
@@ -115,7 +115,7 @@ end
     cell_corners(grid, c) -> SmallVector{4,UnitSphericalPoint}
 
 The four chart corners of cell `c`, counterclockwise from `(x+,y+)` as
-[`cell_boundary`](@ref) visits them.
+[`cell_boundary`](@ref DGG.cell_boundary) visits them.
 """
 function DGG.cell_corners(sys::ISEA4RSystem, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
@@ -141,7 +141,7 @@ The cell centre: the chart evaluated at the lattice cell's midpoint
 
 This is the centre *by definition* — the chart is exactly equal-area, so the
 midpoint of the chart rectangle is the canonical centre — and it is strictly
-interior, as [`cell_centroid`](@ref) requires. It is not the spherical centroid
+interior, as [`cell_centroid`](@ref DGG.cell_centroid) requires. It is not the spherical centroid
 of the published 4-gon; no equal-area DGGS claims that of its cell centres.
 """
 function DGG.cell_centroid(sys::ISEA4RSystem, c::DGG.LevelCell)

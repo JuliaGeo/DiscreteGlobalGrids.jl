@@ -117,7 +117,7 @@ end
 to level-1 quintant fan-out.
 
   - `treeify` uses selection mode and materializes root indices;
-    prefer a [`PartialGrid`](@ref DiscreteGlobalGrids.Engine.PartialGrid) for
+    prefer a [`PartialGrid`](@ref DiscreteGlobalGrids.Fallbacks.PartialGrid) for
     deep grids — a complete one is O(cells) in memory and not viable past
     about level 12.
   - `MultiLevelSet` orders by `(level, index)` rather than by curve

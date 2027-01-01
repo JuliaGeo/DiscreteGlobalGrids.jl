@@ -17,13 +17,13 @@ const BASEURLCOUNT = "https://copernicus-dem-90m.s3.amazonaws.com"
 
 # Lazy concatenation of complete-grid index ranges, matching the production
 # TileIds representation without materializing tens of billions of cell ids.
-struct CountConcatIds{G<:DGG.AbstractGrid,ID} <: AbstractVector{ID}
+struct CountConcatIds{G,ID} <: AbstractVector{ID}
     grid::G
     starts::Vector{Int}
     offsets::Vector{Int}
 end
 
-function CountConcatIds(grid::DGG.AbstractGrid, ranges::Vector{UnitRange{Int}})
+function CountConcatIds(grid, ranges::Vector{UnitRange{Int}})
     starts = [first(r) for r in ranges]
     offsets = Vector{Int}(undef, length(ranges) + 1)
     offsets[1] = 0

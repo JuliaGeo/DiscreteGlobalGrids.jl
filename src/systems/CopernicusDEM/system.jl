@@ -179,7 +179,7 @@ the lattice, and tile boxes extend half a pixel west and north of the nominal ti
 
 The top row of the `lat_s = 89` tiles is clamped to +90 and the bottom row of the
 `lat_s = -90` tiles extended to -90; those cells are triangles, and
-[`cell_boundary`](@ref) emits three vertices.
+[`cell_boundary`](@ref DGG.cell_boundary) emits three vertices.
 """
 function cell_box(sys::CopernicusDEMSystem{N}, c::DGG.LevelCell) where {N}
     r, q, j, i = decode(sys, c)
@@ -222,7 +222,7 @@ corners bit-identically.
 
 A pole cell is a triangle with the duplicate corner dropped and an exact pole apex.
 
-Storage is inline, as IGeo7's rings are: the ring, its [`closed_ring`](@ref), and
+Storage is inline, as IGeo7's rings are: the ring, its [`closed_ring`](@ref DGG.Fallbacks.closed_ring), and
 the polygon built on it are `isbits`, so a boundary read never reaches the heap.
 """
 function DGG.cell_boundary(sys::CopernicusDEMSystem, c::DGG.LevelCell)

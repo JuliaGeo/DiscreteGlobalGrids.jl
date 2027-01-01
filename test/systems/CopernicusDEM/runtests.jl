@@ -864,7 +864,7 @@ end
 _cellat_bytes(g, p) = (cellat(g, p); @allocated cellat(g, p))
 
 @testset "cellat on a holding of pixels" begin
-    searched(g, p) = invoke(cellat, Tuple{DGG.AbstractGrid,GO.UnitSphericalPoint}, g, p)
+    searched(g, p) = invoke(cellat, Tuple{Any,Any}, g, p)
     complete = levelgrid(GLO90, 1)
     tile = CD.tilecell(GLO90, 46, 10)
     nc = Int(CD.ncols_at(GLO90, 46))
@@ -2114,7 +2114,7 @@ end
 # `neighbors` on the level grid now lands on this system's own hook.
 fallback_neighbors(g, c; connectivity = DGG.Vertex()) =
     invoke(DGG.one_ring,
-           Tuple{DGG.AbstractGrid,DGG.AbstractCellID,DGG.Connectivity},
+           Tuple{Any,DGG.AbstractCellID,DGG.Connectivity},
            g, c, connectivity)
 
 # Warmed-call allocations detect accidental spatial-tree fallback.

@@ -17,7 +17,7 @@ The entry point is [`dggpoly`](@ref), which reads like Makie's `poly`:
 dggpoly(cells; color = values)
 ```
 
-`cells` is anything that names a set of DGGS cells — an `AbstractGrid`, a
+`cells` is anything that names a set of DGGS cells — a GridInterface grid, a
 `CellVector`, a `CellLookup`, a `MultiLevelSet`, or a `(system, ids)` pair.
 
 ## Drawing the field instead of the cells

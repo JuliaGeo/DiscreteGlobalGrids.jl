@@ -11,22 +11,25 @@ arithmetic each one has of its own.
 
 ## Grids and systems
 
-The two root types are disjoint: neither is a subtype of the other.
-
-An `AbstractGrid` is a finite, concrete collection of cells. It has a length, and index
+A grid is a finite, concrete collection of cells. It has a length, and index
 `i` means a local index — a place in `1:ncells(grid)`. An `AbstractHierarchicalGridSystem` is a rule for
 tessellating the sphere, with analytic parent and child structure. It is not a collection
 and has no length.
 
-This split lets the package accept grids that no hierarchy produced — a tripolar
-ocean grid, a cubed sphere, anything whose neighbours must be derived geometrically. Such a
-grid supplies four methods and gets tree building, point location, adjacency, and geometry
-from GridInterface's fallbacks, and with them cell vectors, `Cells` dimensions, sweeps and
-regridding. Only the features that move between levels need a system. A grid that *is* backed by a system keeps those fallbacks as a
-floor and overrides whatever it can do faster.
+The package has three grid types: `HierarchicalLevelGrid`, one complete level;
+`PartialGrid`, a subset of one; and `AuthalicGrid`, which reads either at geodetic
+latitude. All three are GridInterface grids. There is no supertype to join: a grid of
+another package — a longitude/latitude raster, a tripolar ocean grid, a cubed sphere —
+goes into `CellVector` as it is and gets set operations, queries, neighbours, halos, `Cells`
+dimensions, sweeps and regridding through GridInterface's verbs. Only the features that move
+between levels need a system.
 
-A grid must implement exactly four things: `ncells`, `cell_id`, `cell_boundary`, and
-`cell_centroid`. Everything else in the grid interface has a working default. A system must
+A `CellVector` over such a grid holds whatever `cell_id(grid, i)` returns. For a grid that
+declares no ids that is the index itself, an `Int`. A verb that takes only ids
+(`localindex(cv, id)`, `id in cv`, the `At(id)` selector) reads an `Int` as an id; a verb that
+also takes indices (`neighbors(cv, i)`, `ring(cv, i, k)`) reads it as a local index.
+
+A system must
 implement `cellidtypes`, `levels`, `rootcells`, `parent`, `children`, and five level-grid
 primitives described below.
 
@@ -293,8 +296,9 @@ with `Any` defaults. `chunkranges` and `isknownempty` say how storage reads a ch
 `samplerstate`, `weightsat!`, `dualcellat` and `supportradius` make a grid point-samplable;
 `chunkindex`, `candidatechunks!`, `overlappairs` and `locatecell` replace discovery;
 `destinationdims`, `dimsource`, `rebuildoutput` and the missing-value hooks label the
-result; `targetgrid` resolves a `to` that needs the source grid, and every other `to` or
-`from` spelling is a `GridInterface.gridify` method. This package extends
+result; `targetgrid` resolves a `to` that needs the source grid. A raster, or a tuple of raster
+dimensions, becomes a `RasterGrid`; any other `to` or `from` goes through
+`GridInterface.gridify`. This package extends
 `targetgrid`, `destinationdims` and `dimsource` in `src/regrid_targets.jl`, and Copernicus DEM
 the point-sampling hooks.
 

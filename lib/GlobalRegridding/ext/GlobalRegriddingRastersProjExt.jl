@@ -60,7 +60,7 @@ end
 GR._default_unit_sphere_to_native(t::_GeographicChart) = _GeographicInverse(t)
 GR._native_coordinate_limits(t::_GeographicChart) =
     (360 / abs(t.xscale), (-90 / abs(t.yscale), 90 / abs(t.yscale)))
-GR._spherical_step_bounds_radians(t::_GeographicChart, dx, dy) =
+GR.spherical_step_bounds(t::_GeographicChart, dx, dy) =
     (deg2rad(abs(t.xscale) * Float64(dx)), deg2rad(abs(t.yscale) * Float64(dy)))
 
 function _geographic_chart(source)

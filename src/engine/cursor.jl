@@ -24,7 +24,7 @@ except at the leaf level, where a node is one cell and reports its own
     canonical index order. `descendant_range(sys, c, level(c))` must return
     the cell's one-element index range.
 """
-struct HierarchicalGridCursor{G<:AbstractGrid,S<:AbstractHierarchicalGridSystem,ID,X}
+struct HierarchicalGridCursor{G,S<:AbstractHierarchicalGridSystem,ID,X}
     grid::G
     system::S
     top_level::Int       # `first(levels(sys))`; `level < top_level` is the synthetic root
@@ -38,7 +38,7 @@ struct HierarchicalGridCursor{G<:AbstractGrid,S<:AbstractHierarchicalGridSystem,
     selection::X
 end
 
-function HierarchicalGridCursor(grid::AbstractGrid; bucket_size::Union{Nothing,Integer}=nothing)
+function HierarchicalGridCursor(grid; bucket_size::Union{Nothing,Integer}=nothing)
     sys = system(grid)
     sys === nothing && throw(ArgumentError(
         "$(typeof(grid)) has no hierarchical system; treeify builds an index-space tree for it"))
@@ -59,7 +59,7 @@ function HierarchicalGridCursor(grid::AbstractGrid; bucket_size::Union{Nothing,I
 end
 
 _grid_bucket_size(grid::PartialGrid) = grid.bucket_size
-_grid_bucket_size(::AbstractGrid) = 0
+_grid_bucket_size(::Any) = 0
 
 # Where descent starts: the chunk's own root where the grid names one, the
 # synthetic whole-sphere root otherwise.
@@ -67,7 +67,7 @@ function _tree_root(grid::PartialGrid, sys, top)
     _is_rooted(grid) && return (grid.root_level, grid.root_id)
     return (top - 1, _placeholder_root(sys))
 end
-_tree_root(::AbstractGrid, sys, top) = (top - 1, _placeholder_root(sys))
+_tree_root(::Any, sys, top) = (top - 1, _placeholder_root(sys))
 
 const WindowCursor{G,S,ID} = HierarchicalGridCursor{G,S,ID,Nothing}
 const SelectionCursor{G,S,ID} = HierarchicalGridCursor{G,S,ID,Vector{Int}}

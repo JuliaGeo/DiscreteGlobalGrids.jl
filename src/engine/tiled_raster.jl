@@ -110,7 +110,7 @@ Morton key of their cap centres, with a cap and a pixel count stored per node.
     quadtree begins, so its stored cap is the tile's.
   - Every cap is a merge of the caps below it, so the extents nest.
 """
-struct RasterTileTree{G<:AbstractGrid,T}
+struct RasterTileTree{G,T}
     grid::G
     tiles::Vector{T}
     tilecaps::Vector{Cap}
@@ -124,7 +124,7 @@ struct RasterTileTree{G<:AbstractGrid,T}
     node_hi_index::Vector{Int}
 end
 
-function RasterTileTree(grid::AbstractGrid, inds::AbstractUnitRange{<:Integer};
+function RasterTileTree(grid, inds::AbstractUnitRange{<:Integer};
         arity::Integer = RASTER_TILE_ARITY)
     Int(arity) >= 2 || throw(ArgumentError("arity must be at least 2, got $arity"))
     listed = raster_tiles(grid, inds)
@@ -224,7 +224,7 @@ of raster tiles. Prefer [`treeify(grid)`](@ref treeify) to direct construction.
   - Like every [`node_extent`](@ref GeometryOps.SpatialTreeInterface.node_extent) here, a node's cap bounds cell *geometry*:
     it covers the boundaries of the pixels beneath it, not their caps.
 """
-struct TiledRasterCursor{G<:AbstractGrid,T}
+struct TiledRasterCursor{G,T}
     tree::RasterTileTree{G,T}
     node::Int       # packed node index; 0 inside a tile
     slot::Int       # tile slot; 0 at a multi-tile node
@@ -369,7 +369,7 @@ The grid indices of one raster rectangle, row-major, computed on read through
 GeometryOps.SpatialTreeInterface.subtree_indices) hands back for a node inside
 a tile, with nothing materialised.
 """
-struct RasterIndices{G<:AbstractGrid,T} <: AbstractVector{Int}
+struct RasterIndices{G,T} <: AbstractVector{Int}
     grid::G
     tile::T
     j0::Int
@@ -461,7 +461,7 @@ The [`TiledRasterCursor`](@ref) root over the cells at grid indices `inds`, or
 Leaf indices are `grid`'s own, so a window's tree names its cells exactly as the
 whole grid's does.
 """
-function tiled_raster_tree(grid::AbstractGrid,
+function tiled_raster_tree(grid,
         inds::AbstractUnitRange{<:Integer} = 1:ncells(grid);
         arity::Integer = RASTER_TILE_ARITY)
     raster_tiles(grid, inds) === nothing && return nothing

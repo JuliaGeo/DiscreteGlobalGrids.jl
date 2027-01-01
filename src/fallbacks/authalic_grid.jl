@@ -74,7 +74,7 @@ end
 # ===========================================================================
 
 """
-    AuthalicGrid(grid, ellipsoid = Helpers.WGS84_AUTHALIC) <: AbstractGrid
+    AuthalicGrid(grid, ellipsoid = Helpers.WGS84_AUTHALIC)
 
 Read `grid` geometry at geodetic rather than authalic latitude. Cell ids,
 indices, hierarchy, adjacency, and winding are unchanged. [`cellat`](@ref)
@@ -95,7 +95,7 @@ ellipsoid's.
 
 Wrapping an `AuthalicGrid` throws; use `parent(grid)` before changing ellipsoid.
 
-A [`PartialGrid`](@ref DiscreteGlobalGrids.Engine.PartialGrid) is also
+A [`PartialGrid`](@ref DiscreteGlobalGrids.Fallbacks.PartialGrid) is also
 rejected. Wrap its system instead:
 
     PartialGrid(AuthalicSystem(sys), level, ids)
@@ -106,19 +106,19 @@ warping it would convert a second time.
 
 See also [`AuthalicSystem`](@ref).
 """
-struct AuthalicGrid{G<:AbstractGrid,T<:AbstractFloat} <: AbstractGrid
+struct AuthalicGrid{G,T<:AbstractFloat}
     grid::G
     transform::Helpers.AuthalicTransform{T}
 
-    function AuthalicGrid(grid::G, t::Helpers.AuthalicTransform{T}) where {G<:AbstractGrid,T}
+    function AuthalicGrid(grid::G, t::Helpers.AuthalicTransform{T}) where {G,T}
         _check_wrappable(grid)
         return new{G,T}(grid, t)
     end
 end
 
-AuthalicGrid(grid::AbstractGrid) = AuthalicGrid(grid, Helpers.WGS84_AUTHALIC)
+AuthalicGrid(grid) = AuthalicGrid(grid, Helpers.WGS84_AUTHALIC)
 
-AuthalicGrid(grid::AbstractGrid, m::GOCore.Manifold) =
+AuthalicGrid(grid, m::GOCore.Manifold) =
     AuthalicGrid(grid, Helpers.AuthalicTransform(m))
 
 """
@@ -140,13 +140,13 @@ its system's frame.
 """
 has_geodetic_geometry(::AbstractHierarchicalGridSystem) = false
 
-function has_geodetic_geometry(grid::AbstractGrid)
+function has_geodetic_geometry(grid)
     sys = system(grid)
     sys === nothing && return false
     return has_geodetic_geometry(sys)
 end
 
-function _check_wrappable(grid::AbstractGrid)
+function _check_wrappable(grid)
     sys = system(grid)
     sys === nothing && return nothing
     return _check_wrappable_system(sys)
@@ -169,10 +169,8 @@ nothing for the authalic wrapper to convert: warping it would apply the \
 authalic-to-geodetic shift a second time and move every cell about 0.13° off \
 where the system puts it. Use the system directly."))
 
-# The subset refusal is `Engine`'s: it needs the subset type, which lives there.
-
 """
-    Base.parent(grid::AuthalicGrid) -> AbstractGrid
+    Base.parent(grid::AuthalicGrid) -> grid
     Base.parent(sys::AuthalicSystem) -> AbstractHierarchicalGridSystem
 
 Return the wrapped grid or system in authalic coordinates.
@@ -187,9 +185,7 @@ Base.parent(grid::AuthalicGrid) = grid.grid
 ncells(grid::AuthalicGrid) = ncells(grid.grid)
 cell_id(grid::AuthalicGrid, i::Int) = cell_id(grid.grid, i)
 localindex(grid::AuthalicGrid, c::AbstractCellID) = localindex(grid.grid, c)
-# Delegated rather than left to the `AbstractGrid` bridge: the bridge reads a
-# grid's global index off its local one, which is only the same number when the
-# wrapped grid is complete. This wrapper does not require that.
+localindex(grid::AuthalicGrid, c::Integer) = localindex(grid.grid, c)
 globalindex(grid::AuthalicGrid, c::AbstractCellID) = globalindex(grid.grid, c)
 level(grid::AuthalicGrid) = level(grid.grid)
 
@@ -240,27 +236,13 @@ cellat(grid::AuthalicGrid, p::GO.UnitSphericalPoint) =
     cellat(grid.grid, authalic_point(grid.transform, p))
 
 # A monotone latitude warp preserves adjacency and winding.
-neighbors(grid::AuthalicGrid, c::AbstractCellID, k::Integer=1;
-    connectivity::Connectivity=Vertex()) =
-    neighbors(grid.grid, c, k; connectivity)
+disc_ids(grid::AuthalicGrid, c, k, connectivity) = disc_ids(grid.grid, c, k, connectivity)
+ring_ids(grid::AuthalicGrid, c, k, connectivity) = ring_ids(grid.grid, c, k, connectivity)
 
 # The latitude warp also preserves degree.
 neighborcount(grid::AuthalicGrid, c::AbstractCellID;
     connectivity::Connectivity=Vertex()) =
     neighborcount(grid.grid, c; connectivity)
-
-ring(grid::AuthalicGrid, c::AbstractCellID, k::Integer;
-    connectivity::Connectivity=Vertex()) =
-    ring(grid.grid, c, k; connectivity)
-
-# The `Val` forms reach the wrapped grid's own, so its stack path is kept.
-neighbors(grid::AuthalicGrid, c::AbstractCellID, ::Val{K};
-    connectivity::Connectivity=Vertex()) where {K} =
-    neighbors(grid.grid, c, Val(K); connectivity)
-
-ring(grid::AuthalicGrid, c::AbstractCellID, ::Val{K};
-    connectivity::Connectivity=Vertex()) where {K} =
-    ring(grid.grid, c, Val(K); connectivity)
 
 """
     GeometryOpsCore.best_manifold(grid::AuthalicGrid) -> GO.Spherical

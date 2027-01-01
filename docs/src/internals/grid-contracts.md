@@ -55,3 +55,18 @@ DiscreteGlobalGrids.Fallbacks.closed_ring
 DiscreteGlobalGrids.border_engine
 DiscreteGlobalGrids.lattice_decode
 ```
+
+## GridInterface names
+
+The parts of GridInterface's contract that the docstrings above refer to.
+
+```@docs
+GridInterface.Geometry.cell_boundary!
+GridInterface.Geometry.cell_contains
+GridInterface.Geometry.CurvedEdges
+GridInterface.Indices.OUTSIDE
+GridInterface.Indices.parentindices
+GridInterface.Subsets.Subset
+GridInterface.Subsets.subset_extent
+GridInterface.Trees.grid_extent
+```

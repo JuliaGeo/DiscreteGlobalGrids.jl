@@ -1,17 +1,11 @@
 # ## Grids
 
-# Every grid publishes the same positional geometry interface.  Defining the
-# conversion at that interface also covers wrappers such as `AuthalicGrid` and
-# grid implementations supplied by downstream packages.
-function Makie.convert_arguments(P::Makie.PointBased, grid::DGG.AbstractGrid)
-    Makie.convert_arguments(P,
-        GO.transform(GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid))))
-end
+Makie.convert_arguments(P::Makie.PointBased, grid::DGG.PackageGrid) = _convert_grid(P, grid)
+Makie.convert_arguments(P::Type{<:Makie.Poly}, grid::DGG.PackageGrid) = _convert_grid(P, grid)
 
-function Makie.convert_arguments(P::Type{<:Makie.Poly}, grid::DGG.AbstractGrid)
-    Makie.convert_arguments(P,
-        GO.transform(GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid))))
-end
+# Any GridInterface grid on the sphere, in lon/lat degrees.
+_convert_grid(P, grid) = Makie.convert_arguments(P, GO.transform(
+    GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid))))
 
 # ## Multi-order queries and results
 
@@ -26,11 +20,11 @@ end
 # ## Cell collections
 
 function Makie.convert_arguments(P::Makie.PointBased, vector::DGG.AbstractCellVector)
-    Makie.convert_arguments(P, DGG.PartialGrid(vector))
+    _convert_grid(P, DGG.GridInterface.gridify(vector))
 end
 
 function Makie.convert_arguments(P::Type{<:Makie.Poly}, vector::DGG.AbstractCellVector)
-    Makie.convert_arguments(P, DGG.PartialGrid(vector))
+    _convert_grid(P, DGG.GridInterface.gridify(vector))
 end
 
 function Makie.convert_arguments(P::Makie.PointBased, lookup::DGG.AbstractCellLookup)

@@ -202,7 +202,7 @@ function _adjacency_chunk(cv::CellVector, conn::Connectivity, r::UnitRange{Int},
     for k in r
         wj = _advance(w, wj, k)
         c = cell_id(cv.grid, _leaf_at(w, wj, k))
-        for nb in neighbors(cv.grid, c, 1; connectivity = conn)
+        for nb in disc_ids(cv.grid, c, 1, conn)
             # Cannot be `nothing`: `nb` is a cell OF the complete level, which
             # is the grid it came from.
             p = globalindex(cv.grid, nb)::Int
@@ -218,7 +218,7 @@ end
 # The verb
 # ===========================================================================
 
-function adjacency(region::Region; halo::Union{Integer,Symbol} = 0,
+function adjacency(region; halo::Union{Integer,Symbol} = 0,
         connectivity::Connectivity = Vertex(), threaded = true)
     cv = CellVector(region)
     thr = GOCore.booltype(threaded)
@@ -237,7 +237,7 @@ function adjacency(region::Region; halo::Union{Integer,Symbol} = 0,
         connectivity, threaded)
 end
 
-function adjacency(region::Region, halo_indices::AbstractVector{<:Integer};
+function adjacency(region, halo_indices::AbstractVector{<:Integer};
         connectivity::Connectivity = Vertex(), threaded = true)
     Helpers.strictly_increasing(halo_indices) || _adjacency_unsorted()
     cv = CellVector(region)
@@ -250,5 +250,5 @@ end
 
 # Passing the walk itself is the mistake the lazy design invites, so it is a
 # message rather than a `MethodError`.
-adjacency(::Region, ::Union{SubtreeHaloIterator,SubsetHaloIterator,
+adjacency(region, ::Union{SubtreeHaloIterator,SubsetHaloIterator,
     HaloIndexIterator}; kw...) = _adjacency_lazy()

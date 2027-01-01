@@ -103,7 +103,7 @@ function cell_area_ratios(cells)
     areas ./ (4pi / length(areas))
 end
 
-function cell_area_ratios(grid::AbstractGrid)
+function cell_area_ratios(grid)
     cells = CellVector(grid)
     areas = [cell_area(grid, cell) for cell in cells]
     areas ./ (4pi / length(areas))
@@ -113,7 +113,7 @@ end
 # reads `cell_boundary` itself and builds one mesh for the full set.  The
 # Oceananigans comparison grids are ordinary unit-sphere polygons, so they keep
 # the generic Makie path.
-plot_cells!(axis, grid::AbstractGrid; kwargs...) = dggpoly!(axis, grid; kwargs...)
+plot_cells!(axis, grid; kwargs...) = dggpoly!(axis, grid; kwargs...)
 plot_cells!(axis, cells; kwargs...) = poly!(axis, cells; source = CARTESIAN_SPHERE, kwargs...)
 
 const WEB_STYLE = Styles(

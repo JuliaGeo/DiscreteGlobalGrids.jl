@@ -7,13 +7,13 @@
 Lazy ids for `n` consecutive indices of a complete level grid. This provides
 `O(1)` construction for rooted subsets in sorted-subtree systems.
 """
-struct SubtreeIds{G<:AbstractGrid,ID} <: AbstractVector{ID}
+struct SubtreeIds{G,ID} <: AbstractVector{ID}
     grid::G
     first::Int
     n::Int
 end
 
-function SubtreeIds(grid::AbstractGrid, first::Integer, n::Integer)
+function SubtreeIds(grid, first::Integer, n::Integer)
     ID = typeof(cell_id(grid, Int(first)))
     return SubtreeIds{typeof(grid),ID}(grid, Int(first), Int(n))
 end
@@ -56,7 +56,7 @@ endpoint ancestry. For sorted subtrees, endpoint checks cover the entire vector.
 Interior ids are not individually validated; a bad one surfaces at the first
 geometry call that decodes it.
 """
-struct PartialGrid{S<:AbstractHierarchicalGridSystem,V<:AbstractVector,ID,G<:AbstractGrid} <: AbstractGrid
+struct PartialGrid{S<:AbstractHierarchicalGridSystem,V<:AbstractVector,ID,G}
     system::S
     level::Int
     ids::V
@@ -114,8 +114,8 @@ end
 
 _placeholder_root(sys::AbstractHierarchicalGridSystem) = first(rootcells(sys))
 
-# `AuthalicGrid`'s wrappability check, stated here because the subset type is.
-Fallbacks._check_wrappable(::PartialGrid) = throw(ArgumentError(
+# `AuthalicGrid`'s wrappability check.
+_check_wrappable(::PartialGrid) = throw(ArgumentError(
     "wrap the SYSTEM, not the subset: `PartialGrid(AuthalicSystem(sys), level, ids)`. \
 A subset is a property of the id set and the warp is a property of the system, and \
 only that order keeps the tree cursor's index windows correct."))
@@ -213,27 +213,6 @@ function cellat(grid::PartialGrid, p::GO.UnitSphericalPoint)
     i = cellat(grid.complete, p)
     i === nothing && return nothing
     return localindex(grid, cell_id(grid.complete, i))
-end
-
-# [`subset_span`](@ref) over a sorted id vector. Ids ascend with indices on
-# every system here — the same fact `_check_rooted` decides a whole vector's
-# ancestry by — so the block `lo:hi` maps to the id interval `[idlo, idhi]` and
-# one `searchsortedfirst` answers all three verdicts. The `ALL` case needs no
-# scan: the ids are strictly ascending, so `hi - lo + 1` of them between the two
-# endpoints inclusive is exactly the block with nothing missing.
-function subset_span(grid::PartialGrid, lo::Int, hi::Int)
-    ids = grid.ids
-    isempty(ids) && return _SPAN_NONE
-    idlo = cell_id(grid.complete, lo)
-    i = searchsortedfirst(ids, idlo)
-    i <= length(ids) || return _SPAN_NONE
-    idhi = cell_id(grid.complete, hi)
-    isless(idhi, @inbounds ids[i]) && return _SPAN_NONE
-    if @inbounds(ids[i]) == idlo
-        j = i + (hi - lo)
-        (j <= length(ids) && @inbounds(ids[j]) == idhi) && return _SPAN_ALL
-    end
-    return _SPAN_SOME
 end
 
 _is_rooted(grid::PartialGrid) = grid.root_level >= first(levels(grid.system))

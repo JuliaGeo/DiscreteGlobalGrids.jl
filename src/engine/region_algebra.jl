@@ -27,7 +27,7 @@ grow(subset, 2)                      # two rings of receptive field
 grow(subset, 1; connectivity = Edge())
 ```
 """
-function grow(region::Union{AbstractGrid,CellVector}, n::Integer;
+function grow(region::Union{PackageGrid,CellVector}, n::Integer;
         connectivity::Connectivity = Vertex())
     n >= 0 || throw(ArgumentError("grow needs a non-negative ring count, got $n"))
     cv = CellVector(region)
@@ -43,7 +43,7 @@ end
 # of one walks nothing and answers empty.
 _walkable(cv::CellVector) = cv
 _walkable(pg::PartialGrid) = pg
-_walkable(grid::AbstractGrid) = CellVector(grid)
+_walkable(grid::PackageGrid) = CellVector(grid)
 
 function _grow_once(walkable, cv::CellVector, connectivity::Connectivity)
     ivs = intervals(cv.windows)
@@ -84,12 +84,12 @@ function expand(cv::CellVector, l::Integer)
     return CellVector(_expand_windows(sys, cv, grid, target), grid, nothing)
 end
 
-expand(region::AbstractGrid, l::Integer) = expand(CellVector(region), l)
+expand(region::PackageGrid, l::Integer) = expand(CellVector(region), l)
 
 expand(set::MultiLevelSet, l::Integer) = CellVector(set; level = l)
 
 function _expand_windows(sys::AbstractHierarchicalGridSystem, cv::CellVector,
-        grid::AbstractGrid, target::Int)
+        grid, target::Int)
     if has_sorted_subtrees(sys)
         ivs = Vector{Tuple{Int,Int}}(undef, length(cv))
         for (k, c) in enumerate(cv)
@@ -162,7 +162,7 @@ function compact(cv::CellVector)
     return _sorted_cell_set(sys, kept, falses(length(kept)), level(cv))
 end
 
-compact(region::AbstractGrid) = compact(CellVector(region))
+compact(region::PackageGrid) = compact(CellVector(region))
 
 # --- Base set and concatenation verbs --------------------------------------
 #

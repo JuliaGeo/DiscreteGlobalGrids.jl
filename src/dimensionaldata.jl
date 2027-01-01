@@ -23,7 +23,7 @@ the lookup, dimension, and selectors required by DimensionalData.
 module CellLookups
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem, CellName,
     AbstractCellID, AbstractCellVector,
     ncells, cell_id, localindex, globalindex, cellat, level, system,
     levelgrid, cellidtypes, has_sorted_subtrees, descendants, query,
@@ -76,7 +76,7 @@ abstract type AbstractCellLookup{ID} <: Lookups.Lookup{ID,1} end
 """
     CellLookup(cv::CellVector)
     CellLookup(set::MultiLevelSet; level = set's reference level)
-    CellLookup(grid::AbstractGrid)
+    CellLookup(grid)
 
 A `DimensionalData` lookup naming cells at one level. Pair it with
 [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) to make a cube axis:
@@ -175,7 +175,7 @@ CellLookup(cv::CellVector{ID}) where {ID} = CellLookup{ID,typeof(cv)}(cv)
 CellLookup(set::MultiLevelSet; level::Integer=set.reference_level) =
     CellLookup(CellVector(set; level=level))
 
-CellLookup(grid::AbstractGrid) = CellLookup(CellVector(grid))
+CellLookup(grid) = CellLookup(CellVector(grid))
 
 CellLookup(lk::CellLookup) = lk
 
@@ -268,14 +268,15 @@ The one level every cell in the lookup sits at.
 level(lk::AbstractCellLookup) = level(parent(lk))
 
 """
-    localindex(lk::AbstractCellLookup, c::AbstractCellID) -> Union{Int,Nothing}
+    localindex(lk::AbstractCellLookup, c) -> Union{Int,Nothing}
 
 Index of cell `c` in the lookup, or `nothing` when the lookup does not hold
 it — including when `c` is at another level. The inverse of `lk[k]`, and the
 half of the bijection every selector ends at.
 """
 localindex(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell}) = localindex(parent(lk), c)
-globalindex(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell}) = globalindex(parent(lk), c)
+localindex(lk::AbstractCellLookup, c::Integer) = localindex(parent(lk), c)
+globalindex(lk::AbstractCellLookup, c::Union{CellName,SubsetIndexedCell}) = globalindex(parent(lk), c)
 
 """
     neighbors(lk::AbstractCellLookup, c, k = 1; connectivity = Vertex())
@@ -306,8 +307,10 @@ ring(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell}, k::Inte
 ring(lk::AbstractCellLookup, p::Int, k::Integer;
     connectivity::Connectivity=Vertex()) = ring(parent(lk), p, k; connectivity)
 
-neighborcount(lk::AbstractCellLookup, c::Union{AbstractCellID,SubsetIndexedCell};
+neighborcount(lk::AbstractCellLookup, c::AbstractCellID;
     connectivity::Connectivity=Vertex()) = neighborcount(parent(lk), c; connectivity)
+neighborcount(lk::AbstractCellLookup, h::SubsetIndexedCell;
+    connectivity::Connectivity=Vertex()) = neighborcount(parent(lk), h; connectivity)
 
 halo(lk::AbstractCellLookup; kw...) = halo(parent(lk); kw...)
 border(lk::AbstractCellLookup; kw...) = border(parent(lk); kw...)
@@ -361,7 +364,8 @@ function _rebuild(lk::CellLookup, cv::CellVector)
     return _derive(lk, windows(cv))
 end
 
-function _rebuild(lk::CellLookup, ids::AbstractVector{<:AbstractCellID})
+function _rebuild(lk::CellLookup, ids::AbstractVector{<:CellName})
+    eltype(lk) <: AbstractCellID && eltype(ids) <: Integer && _throw_no_ids(ids)
     cv = parent(lk)
     indices = Vector{Int}(undef, length(ids))
     ascending = true
@@ -376,7 +380,9 @@ function _rebuild(lk::CellLookup, ids::AbstractVector{<:AbstractCellID})
     return _derive(lk, _windows(indices))
 end
 
-@noinline _rebuild(lk::CellLookup, data) = throw(ArgumentError(
+_rebuild(lk::CellLookup, data) = _throw_no_ids(data)
+
+@noinline _throw_no_ids(data) = throw(ArgumentError(
     "a CellLookup holds cell ids at one level; it cannot be rebuilt around " *
     "$(typeof(data)). Concatenate cell axes with `vcat`/`cat`, subset them by " *
     "indexing, and replace one wholesale with `set(A, Cells => NoLookup())`."))
@@ -405,11 +411,11 @@ Lookups.promote_first(l1::AbstractCellLookup, l2::AbstractCellLookup,
     all(==(l1), (l2, ls...)) ? l1 : Lookups.NoLookup(Base.OneTo(length(l1)))
 
 # Use the window membership search instead of searching all logical cell ids.
-Lookups.hasselection(lk::AbstractCellLookup, sel::Lookups.At{<:AbstractCellID}) =
+Lookups.hasselection(lk::AbstractCellLookup, sel::Lookups.At{<:CellName}) =
     localindex(lk, Lookups.val(sel)) !== nothing
 
 Lookups.hasselection(lk::AbstractCellLookup,
-    sel::Lookups.Contains{<:AbstractCellID}) =
+    sel::Lookups.Contains{<:CellName}) =
     localindex(lk, Lookups.val(sel)) !== nothing
 
 Lookups.hasselection(lk::AbstractCellLookup,
@@ -971,11 +977,11 @@ Lookups.selectindices(lk::AbstractCellLookup, pred::QueryPredicate; kw...) =
     predicate_indices(parent(lk), pred)
 
 Lookups.selectindices(lk::AbstractCellLookup,
-    sel::Lookups.At{<:AbstractCellID}; kw...) =
+    sel::Lookups.At{<:CellName}; kw...) =
     _found(lk, localindex(lk, Lookups.val(sel)), sel)
 
 Lookups.selectindices(lk::AbstractCellLookup,
-    sel::Lookups.Contains{<:AbstractCellID}; kw...) =
+    sel::Lookups.Contains{<:CellName}; kw...) =
     _found(lk, localindex(lk, Lookups.val(sel)), sel)
 
 # Resolve a point to a leaf-grid cell, then search its index in the windows.

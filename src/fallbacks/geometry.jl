@@ -183,22 +183,18 @@ end
 # contract is in the interface docstring). The ring carries whatever
 # `closed_ring` gives it, so a system with an inline boundary gets an `isbits`
 # polygon.
-cell_geometry(grid::AbstractGrid, c::AbstractCellID) =
-    GI.Polygon(_ring_list(GI.LinearRing(closed_ring(cell_boundary(grid, c)))))
+cell_geometry(grid::PackageGrid, c::AbstractCellID) =
+    _cell_polygon(cell_boundary(grid, c))
+
+_cell_polygon(boundary) = GI.Polygon(_ring_list(GI.LinearRing(closed_ring(boundary))))
 
 # `[ring]` would wrap a ring that is itself inline in a one-element heap vector.
 _ring_list(ring::T) where {T} = Helpers.SmallList{1,T}(1, (ring,))
 
-cell_corners(grid::AbstractGrid, c::AbstractCellID) = cell_boundary(grid, c)
+cell_corners(grid::PackageGrid, c::AbstractCellID) = cell_boundary(grid, c)
 cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) = cell_boundary(sys, c)
 
-"""
-    cell_area(grid, c) -> Float64
-
-Return the cell's spherical area, computed on the exact ring on the grid's
-manifold: in `radius²` of `best_manifold(grid)`.
-"""
-cell_area(grid::AbstractGrid, c::AbstractCellID) =
+cell_area(grid::PackageGrid, c::AbstractCellID) =
     Float64(GO.area(GOCore.best_manifold(grid), cell_geometry(grid, c)))
 
 # ===========================================================================
@@ -210,7 +206,7 @@ cell_area(grid::AbstractGrid, c::AbstractCellID) =
 # crossings or enclosed poles. Not GridInterface's `cell_extent` (a
 # `SphericalCap`, `caps.jl`): `GeoInterface.extent` of a unit-sphere polygon is a
 # Cartesian box, so a lon/lat box with the arc bulges needs this walk.
-function _lonlat_extent(grid::AbstractGrid, c::AbstractCellID)
+function _lonlat_extent(grid, c)
     points, n = open_ring(cell_boundary(grid, c))
     n == 0 && throw(ArgumentError("cell $c has an empty boundary"))
 
@@ -277,16 +273,7 @@ end
 # The default node extent
 # ===========================================================================
 
-"""
-    descendant_extent(sys, c) -> SphericalCap
-
-Return the cell cap inflated by [`cap_inflation(sys)`](@ref cap_inflation).
-This `O(1)` fallback is sound when descendant overhang stays within that factor,
-where overhang is measured on descendant *boundary geometry* against the cell's
-cap. Descendant caps are separate bounds and are not covered by the result — see
-the covering law in [`descendant_extent`](@ref).
-"""
-descendant_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
+descendant_extent(sys::AbstractHierarchicalGridSystem, c) =
     inflate_cap(cell_extent(levelgrid(sys, level(c)), c), cap_inflation(sys))
 
 # ===========================================================================
@@ -294,7 +281,7 @@ descendant_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) =
 # ===========================================================================
 
 """
-    GeometryOpsCore.best_manifold(grid::AbstractGrid) -> GO.Spherical
+    GeometryOpsCore.best_manifold(grid) -> GO.Spherical
 
 The sphere the grid lies on, which is its system's. Its radius is the grid's
 unit of length: [`cell_area`](@ref) is in the square of the manifold's radius,
@@ -322,8 +309,7 @@ MySystem(; manifold = GeometryOpsCore.Spherical()) = MySystem(manifold)
 GeometryOpsCore.best_manifold(sys::MySystem) = sys.manifold
 ```
 
-A system without the method throws an `ArgumentError` naming it, and so does a
-grid that has no system and defines no method of its own. Every grid built from
+A system without the method throws an `ArgumentError` naming it. Every grid built from
 a system — a level grid, a subset, a multi-level set, a dual — reads its
 manifold through that system, so a derived grid lies on its parent's.
 
@@ -331,9 +317,7 @@ Points, boundaries and extents are on the unit sphere on every manifold. A
 system's own `cell_area` method multiplies its solid angle by
 [`area_scale`](@ref DiscreteGlobalGrids.Fallbacks.area_scale)`(grid)`.
 """
-GOCore.best_manifold(grid::AbstractGrid) = _systemmanifold(grid, system(grid))
-_systemmanifold(grid, ::Nothing) = DGG.Hierarchy._throw_nomanifold(grid)
-_systemmanifold(_, sys) = GOCore.best_manifold(sys)
+GOCore.best_manifold(grid::PackageGrid) = GOCore.best_manifold(system(grid))
 
 """
     area_scale(grid) -> Float64

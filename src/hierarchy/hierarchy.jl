@@ -7,33 +7,63 @@
     abstract type AbstractHierarchicalGridSystem
 
 A family of grids, one per level, with parent/child relations between cells of
-adjacent levels. Optional supertype; foreign systems join with
-`Hierarchy.issystem(::S) = true`.
+adjacent levels. A subtype broadcasts as one value and answers
+[`issystem`](@ref); a system that cannot subtype joins with
+`Hierarchy.issystem(::S) = true` and takes none of the defaults below.
 
-Obligations (all on typed ids `c`; the ids subtype `GridInterface.AbstractCellID` or are declared with `GridInterface.iscellid`):
+# Required
 
-| verb | contract |
+On typed ids `c`, which subtype `GridInterface.AbstractCellID`:
+
+| method | contract |
 |---|---|
 | `level(c)` | the id's level |
+| `rawid(c)` | the integer the id stores |
+| `isless(a, b)` | matches index order within a level |
+| `cellidtypes(sys)` | id types as a constant tuple, canonical first |
 | `levels(sys)` | the level numbers (an ascending range) |
 | `rootcells(sys)` | ids at the coarsest level, ascending |
-| `parent(sys, c)` | `Base.parent`; the analytic parent |
-| `children(sys, c)` | ascending canonical order |
-| `levelgrid(sys, l)` | a complete grid for level `l`; **one concrete type for every level** |
-| `system(levelgrid(sys, l))`, `level(levelgrid(sys, l))` | `sys` and `l`: how the generic cursor, chunks and multi-level sets find the hierarchy |
-| `localindex(levelgrid(sys, l), c)` | analytic (no search) |
-| `isless(a, b)` | matches index order within a level |
-| `has_sorted_subtrees(sys)` | `true` obliges an exact `descendant_range` |
-| `descendant_range(sys, c, l)` | indices in `levelgrid(sys, l)` of `c`'s descendants |
-| `descendant_extent(sys, c)` | covering law: contains the geometry of every descendant |
-| `Extents.union(e1, e2)` | defined on the `descendant_extent` type |
-| `has_congruent_refinement(sys)` | children tile their parent exactly |
-| `GeometryOpsCore.best_manifold(sys)` | the manifold the system lies on; **required, there is no default** |
+| `Base.parent(sys, c)` | the parent, by arithmetic on the id |
+| `children(sys, c)` | the children, ascending, by arithmetic on the id |
+| `GeometryOpsCore.best_manifold(sys)` | the manifold the system lies on; there is no default |
 
-Manifold rule: the system defines `best_manifold(sys)`, and every level grid
-and every grid derived from one reports that same manifold. Its radius is the
-unit of length: `cell_area` is in the square of it. A system usually stores
-the manifold in a field its constructor defaults to `GeometryOpsCore.Spherical()`:
+and the five verbs that describe a complete level, which the default
+`levelgrid` forwards GridInterface's verbs to:
+
+| method | contract |
+|---|---|
+| `ncells(sys, l)` | number of cells at level `l` |
+| `cell_id(sys, l, i)` | index to canonical typed id |
+| `globalindex(sys, c)` | id to index, or `nothing` |
+| `cell_boundary(sys, c)` | exact boundary ring, unit-sphere points |
+| `cell_centroid(sys, c)` | an interior point |
+
+A system with a level-grid type of its own overrides `levelgrid` instead of
+writing the second table. That type is a GridInterface grid, **one concrete type
+for every level**, answers `system(grid)` and `level(grid)`, and resolves
+`localindex(grid, c)` without a search.
+
+# Defaulted
+
+| method | default |
+|---|---|
+| `levelgrid(sys, l)` | a `HierarchicalLevelGrid`, after checking `l` against `levels(sys)` |
+| `descendant_extent(sys, c)` | the cell's cap inflated by `cap_inflation(sys)`; see the covering law there. `Extents.union(e1, e2)` is defined on its type |
+| `cap_inflation(sys)` | `1.2` |
+| `maxneighbors(sys, connectivity)` | `nothing`; a declared bound gives neighbourhoods fixed-capacity containers |
+| `winding(sys, connectivity)` | `Unordered()` |
+| `has_sorted_subtrees(sys)` | `false`; `true` obliges an exact `descendant_range(sys, c, l)` |
+| `has_congruent_refinement(sys)` | `false`; `true` asserts that children tile their parent |
+
+Faster methods of the grid verbs (`cellat`, `neighbors`, `cell_area`,
+`treeify`, ...) go on the grid, `HierarchicalLevelGrid{MySystem}`. They are
+optional and must return what the generic method would.
+
+# Manifold
+
+Every level grid and every grid derived from one reports `best_manifold(sys)`.
+Its radius is the unit of length: `cell_area` is in the square of it. A system
+usually stores the manifold in a field:
 
 ```julia
 struct MySystem <: AbstractHierarchicalGridSystem
@@ -73,29 +103,44 @@ issystem(::AbstractHierarchicalGridSystem) = true
 """
     levels(sys) -> AbstractUnitRange{Int}
 
-The system's level numbers, ascending.
+The system's level numbers, coarsest first: [`rootcells`](@ref) are at
+`first(levels(sys))`. The range ends at the deepest level whose ids and `Int`
+cell counts the encoding can hold.
 """
 function levels end
 
 """
     rootcells(sys)
 
-The ids at the coarsest level, ascending (an indexable collection).
+The cells at level `first(levels(sys))`, ascending: a small indexable
+collection, which the tree descent starts from.
 """
 function rootcells end
 
 """
+    Base.parent(sys, c)
+
+The cell one level above `c` whose [`children`](@ref) contain `c`: arithmetic on
+the id, since tree descents call it in inner loops. A root cell throws an
+`ArgumentError`.
+"""
+Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellID)
+
+"""
     children(sys, c)
 
-The ids one level below `c` whose parent is `c`, ascending.
+The ids one level below `c` whose parent is `c`, ascending. Their number may
+differ between cells. `c` at `last(levels(sys))` throws an `ArgumentError`.
 """
 function children end
 
 """
     levelgrid(sys, l)
 
-The complete grid of level `l`. One concrete return type for every `l`, so a
-multi-level set forwards geometry type-stably. It answers `system` and `level`.
+The complete grid of level `l`, in canonical order: a descriptor, not a list of
+cells. One concrete return type for every `l`, so a multi-level set forwards
+geometry type-stably. It answers `system` and `level`. `l` outside
+[`levels(sys)`](@ref levels) throws an `ArgumentError`.
 """
 function levelgrid end
 
@@ -103,7 +148,11 @@ function levelgrid end
     descendant_extent(sys, c)
 
 An extent (box or `SphericalCap`) containing the geometry of every descendant
-of `c` (the covering law; it need not contain a child's `descendant_extent`).
+of `c`, at every level through `last(levels(sys))`: the **covering law**, which
+tree descents prune by. It bounds descendant geometry, between sampled vertices
+too, not the descendants' own extents: it need not contain a child's
+`cell_extent` or `descendant_extent`, and the cell's own `cell_extent` is no
+substitute for it.
 """
 function descendant_extent end
 
@@ -113,34 +162,43 @@ function descendant_extent end
 Whether every cell's descendants at any finer level occupy one contiguous
 index range ([`descendant_range`](@ref)). Enables the window-mode cursor,
 chunks by level, and a `subtree` that roots at a chunk's own cell in O(depth).
-Default `false`.
+Default `false`. Declaring it falsely gives wrong subtree answers.
 """
 has_sorted_subtrees(sys) = false
 
 """
     has_congruent_refinement(sys) -> Bool
 
-Whether children tile their parent exactly (then a multi-level set is
-tessellating). Default `false`.
+Whether children tile their parent exactly. Then a multi-level set is
+tessellating, and a cell that meets a target has a parent that meets it too, so
+a covering need not descend through cells that miss. Default `false`. Declaring
+it falsely gives wrong coverings.
 """
 has_congruent_refinement(sys) = false
 
 """
     descendant_range(sys, c, l) -> UnitRange{Int}
 
-Indices in `levelgrid(sys, l)` of the level-`l` descendants of `c`
-(`l >= level(c)`). Obliged and exact when `has_sorted_subtrees(sys)`.
+Indices in `levelgrid(sys, l)` of the level-`l` descendants of `c`: exactly
+them, so sibling ranges partition their parent's. Obliged when
+`has_sorted_subtrees(sys)`; a system without sorted subtrees has no method.
+`l < level(c)` throws an `ArgumentError`.
 """
 function descendant_range end
 
 """
     ancestor(sys, c, l)
 
-The level-`l` ancestor of `c` (`l <= level(c)`). Generic: the parent loop.
+The level-`l` ancestor of `c`, for `first(levels(sys)) <= l <= level(c)`; any
+other `l` throws an `ArgumentError`. `ancestor(sys, c, level(c))` is `c`.
+Generic: the parent loop. A system that can drop `level(c) - l` digits at once
+overrides it.
 """
 function ancestor(sys, c, l::Integer)
     lc = level(c)
-    l <= lc || throw(ArgumentError("ancestor level $l is below the cell's level $lc"))
+    l <= lc || throw(ArgumentError("ancestor level $l is deeper than the cell's own level $lc"))
+    l >= first(levels(sys)) || throw(ArgumentError(
+        "ancestor level $l is above the root level $(first(levels(sys)))"))
     while lc > l
         c = Base.parent(sys, c)
         lc -= 1

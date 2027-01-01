@@ -17,7 +17,7 @@ module H3
 
 # `descendant_extent` uses the generic inflated cell cap.
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     AbstractCellID, Connectivity, Vertex, Edge, HierarchicalLevelGrid,
     ncells, cell_id, cell_boundary, cell_centroid,
     globalindex, rawid,

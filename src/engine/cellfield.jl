@@ -46,6 +46,9 @@ of called for.
     on a `Cells` dimension at the same system and level — whose cells
     are read from it and whose absent cells are computed.
 
+On a grid of another package, `f` is given the cell's local index in `cv.grid`,
+which is what that grid's geometry verbs take.
+
 The element type is `f`'s return type for one cell of `cv`, inferred once when
 the field is built; an `f` whose return type cannot be inferred is an
 `ArgumentError`, as is a `known` whose elements are not of that type or whose
@@ -59,7 +62,8 @@ computes an entry on its first read inside that window, which is why the field
 must be over the collection being swept and is rejected when it is not.
 """
 function cellfield(f::F, cv::CellVector; known = nothing) where {F}
-    T = Base.promote_op(f, typeof(cv.grid), eltype(cv))
+    G = typeof(cv.grid)
+    T = Base.promote_op(f, G, Base.promote_op(idkey, G, eltype(cv)))
     isconcretetype(T) || _field_eltype(f, cv, T)
     kn = _cellknown(known, cv, T)
     return CellField{T,F,typeof(cv),typeof(kn)}(f, cv, kn)
@@ -82,7 +86,7 @@ _fieldknown(a::CellField) = a.known
 # need to repeat. `_fieldat(a, k)` is the form for a caller that holds only
 # the index, and it is the one place the cell is decoded.
 @inline _fieldat(a::CellField{T,F,CV,Nothing}, k::Int, c) where {T,F,CV} =
-    a.f(a.cv.grid, c)::T
+    a.f(a.cv.grid, idkey(a.cv.grid, c))::T
 
 @inline _fieldat(a::CellField{T,F,CV,K}, k::Int, c) where {T,F,CV<:CellVector,
     K<:AbstractVector} = @inbounds a.known[k]
@@ -91,7 +95,7 @@ _fieldknown(a::CellField) = a.known
         c) where {T,F,CV,K<:_SubsetKnown}
     v = _knownat(a.known, c)
     v === nothing || return v::T
-    return a.f(a.cv.grid, c)::T
+    return a.f(a.cv.grid, idkey(a.cv.grid, c))::T
 end
 
 @inline _fieldat(a::CellField, k::Int) = _fieldat(a, k, @inbounds a.cv[k])

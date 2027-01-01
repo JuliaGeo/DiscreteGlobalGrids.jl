@@ -5,7 +5,7 @@ CurrentModule = DiscreteGlobalGrids
 ```
 
 Use this interface to locate cells, read their geometry and navigate between
-levels. An [`AbstractGrid`](@ref) is a finite collection of cells; an
+levels. A grid is a finite collection of cells and a GridInterface grid; an
 [`AbstractHierarchicalGridSystem`](@ref) defines grids and their hierarchy.
 [`levelgrid`](@ref) returns one complete level of a system.
 
@@ -143,9 +143,7 @@ AuthalicGrid
 ## The types the contract is stated in
 
 ```@docs
-AbstractGrid
 PartialGrid
-AbstractHierarchicalGridSystem
 AbstractQuadFaceGridSystem
 AbstractCellID
 ```
@@ -165,9 +163,8 @@ default, the Earth's mean radius in metres); pass a different manifold to work
 in other units.
 
 `GeometryOpsCore.best_manifold(sys)` is a required method of a system. There is
-no fallback: a system that does not define it, or a standalone grid with no
-system that does not define `best_manifold(grid)`, throws an `ArgumentError`
-that names the method to write.
+no fallback: a system that does not define it throws an `ArgumentError` that
+names the method to write.
 
 ```@example grid-basics
 import GeometryOpsCore

@@ -29,7 +29,7 @@ Eleven describe the system:
 | `ncells(sys, l)` | how many cells level `l` has |
 | [`cell_id`](@ref)`(sys, l, i)` | dense index → id |
 | [`globalindex`](@ref DiscreteGlobalGrids.globalindex)`(sys, c)` | id → dense index, or `nothing` for a cell outside the level |
-| `cell_boundary(sys, c)` | the cell's ring, closed and counter-clockwise, as unit-sphere points |
+| `cell_boundary(sys, c)` | the cell's ring as unit-sphere points, counter-clockwise, the first not repeated at the end |
 | `cell_centroid(sys, c)` | a point strictly inside the cell |
 | `rootcells(sys)` | the coarsest level's cells, ascending |
 | `Base.parent(sys, c)` | the cell one level up that contains `c` |
@@ -49,7 +49,7 @@ cursor from `children` and [`descendant_extent`](@ref), and GridInterface's
 `subtree(grid, cells)` restricts it to any subset; see
 [Trees](architecture.md#Trees).
 
-This page implements the thirteen for a longitude/latitude lattice, runs the
+This page implements the fourteen for a longitude/latitude lattice, runs the
 conformance suites over it, exercises the package's high-level API, and then
 adds selected optional hooks.
 

@@ -51,22 +51,14 @@ Base.hash(cs::CellSet, h::UInt) = hash(cs.cells, hash(cs.source, hash(:CellSet, 
 The cells of `grid` as a lazy vector, `cell_id(grid, i)` at index `i`.
 
 Every grid can be enumerated this way, including ones outside a hierarchy that
-have no `CellVector`. An empty standalone grid uses `AbstractCellID` as its
-element type.
+have no `CellVector`. The element type is `first(cellidtypes(grid))`.
 """
 struct GridCells{G, ID} <: AbstractVector{ID}
     grid::G
 end
 
 function GridCells(grid)
-    sys = DGG.system(grid)
-    ID = if sys !== nothing
-        first(DGG.cellidtypes(sys))
-    elseif DGG.ncells(grid) == 0
-        DGG.AbstractCellID
-    else
-        typeof(DGG.cell_id(grid, 1))
-    end
+    ID = first(DGG.cellidtypes(grid))
     return GridCells{typeof(grid), ID}(grid)
 end
 
@@ -86,7 +78,7 @@ Base.hash(gc::GridCells, h::UInt) = hash(gc.grid, hash(:GridCells, h))
 
 Read `x` as a set of cells to draw.
 
-Accepts a `CellSet`, an `AbstractGrid`, any `AbstractCellVector` or
+Accepts a `CellSet`, a GridInterface grid, any `AbstractCellVector` or
 `AbstractCellLookup` — so a cube axis read from a store as readily as one built
 in memory — a `MultiLevelSet`, one of the subtree
 iterators, or a system together with a vector of ids.  Supporting a new
@@ -95,13 +87,18 @@ container is a method here.
 function cellset end
 
 cellset(cs::CellSet) = cs
-cellset(grid::DGG.AbstractGrid) = CellSet(grid, GridCells(grid))
+function cellset(grid)
+    DGG.GridInterface.isgrid(grid) || throw(ArgumentError("$(typeof(grid)) names no cells to draw"))
+    return CellSet(grid, GridCells(grid))
+end
 cellset(set::DGG.MultiLevelSet) = CellSet(set, DGG.cell_ids(set))
 
-# A cell vector knows its system and its level but is not itself a geometry
-# source, so pair it with the level grid it indexes into.
-cellset(cv::DGG.AbstractCellVector) =
-    CellSet(DGG.levelgrid(DGG.system(cv), DGG.level(cv)), cv)
+# A cell vector is not itself a geometry source, so pair it with the grid it
+# indexes into.
+cellset(cv::DGG.AbstractCellVector) = CellSet(_sourcegrid(cv), cv)
+
+_sourcegrid(cv) = DGG.level(cv) === nothing ? DGG.region(cv).grid :
+    DGG.levelgrid(DGG.system(cv), DGG.level(cv))
 
 cellset(lookup::DGG.AbstractCellLookup) = cellset(parent(lookup))
 
@@ -160,7 +157,7 @@ Base.hash(cr::CellRegion, h::UInt) =
 
 Read `x` as a set of cells with adjacency, for [`triangulate`](@ref).
 
-Accepts a `CellRegion`, an `AbstractGrid` — `PartialGrid` included — or any
+Accepts a `CellRegion`, a GridInterface grid — `PartialGrid` included — or any
 `AbstractCellVector` or `AbstractCellLookup`.
 
 The rest of what [`cellset`](@ref) takes has no adjacency to read: a
@@ -171,18 +168,21 @@ outside of.
 function cellregion end
 
 cellregion(cr::CellRegion) = cr
-cellregion(grid::DGG.AbstractGrid) = CellRegion(grid, grid, GridCells(grid))
 
 # A cell vector is the region, but not a geometry source, so centroids come
 # from the level grid it indexes into.
 cellregion(cv::DGG.AbstractCellVector) =
-    CellRegion(cv, DGG.levelgrid(DGG.system(cv), DGG.level(cv)), cv)
+    CellRegion(cv, _sourcegrid(cv), cv)
 
 cellregion(lookup::DGG.AbstractCellLookup) = cellregion(parent(lookup))
 
-cellregion(x) = throw(ArgumentError("$(typeof(x)) names cells but not their \
-    adjacency, so it has no surface. `dggsurface` takes a grid, a `PartialGrid`, \
-    or a cell vector or lookup; `dggpoly` draws anything."))
+function cellregion(x)
+    DGG.GridInterface.isgrid(x) && !(x isa DGG.MultiLevelSet) &&
+        return CellRegion(x, x, GridCells(x))
+    throw(ArgumentError("$(typeof(x)) names cells but not their \
+        adjacency, so it has no surface. `dggsurface` takes a grid, a `PartialGrid`, \
+        or a cell vector or lookup; `dggpoly` draws anything."))
+end
 
 # # A container, or a source and its ids
 #
@@ -199,5 +199,5 @@ Everything [`cellset`](@ref) reads on its own, as a type.
 What it leaves out is the two-argument form, `cellset(system, ids)`, where the
 cells are named by a pair rather than by one object.
 """
-const CellContainer = Union{CellSet, CellRegion, DGG.AbstractGrid, DGG.AbstractCellVector,
+const CellContainer = Union{CellSet, CellRegion, DGG.PackageGrid, DGG.AbstractCellVector,
     DGG.AbstractCellLookup, DGG.MultiLevelSet, SubtreeIterator}

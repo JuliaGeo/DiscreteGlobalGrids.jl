@@ -88,8 +88,7 @@ _projected_crs_native_to_unit_sphere(crs) = throw(ArgumentError(
     "and rebuild stale precompilation with `Pkg.precompile()`."))
 
 function _with_crs_transform(A, kwargs)
-    (haskey(kwargs, :native_to_unit_sphere) || haskey(kwargs, :transform)) &&
-        return kwargs
+    haskey(kwargs, :native_to_unit_sphere) && return kwargs
     t = _crs_native_to_unit_sphere(A)
     t === _UNSET_RASTER_KEYWORD && return kwargs
     return (; kwargs..., native_to_unit_sphere = t)
@@ -105,19 +104,20 @@ _native_coordinate_limits(::Any) = (nothing, nothing)
 _native_coordinate_limits(::US.UnitSphereFromGeographic) = (360.0, (-90.0, 90.0))
 
 """
-    _spherical_step_bounds_radians(native_to_unit_sphere, dx, dy) -> (Δx, Δy)
+    spherical_step_bounds(native_to_unit_sphere, dx, dy) -> (Δx, Δy)
 
-Return angular upper bounds, in radians, for native coordinate steps `dx` and
-`dy`. These bounds are used for interpolation support discovery.
+Angular upper bounds, in radians, for native coordinate steps `dx` and `dy`.
+Interpolating on a `RasterGrid` reads them to find its support, so a chart of
+your own needs a method for its `native_to_unit_sphere` type.
 """
-_spherical_step_bounds_radians(t::Any, dx, dy) = throw(ArgumentError(
+spherical_step_bounds(t::Any, dx, dy) = throw(ArgumentError(
     "a RasterGrid using $(typeof(t)) cannot bound its native cell spacing in " *
     "radians of unit-sphere arc; define " *
-    "GlobalRegridding._spherical_step_bounds_radians(::$(typeof(t)), dx, dy) " *
+    "GlobalRegridding.spherical_step_bounds(::$(typeof(t)), dx, dy) " *
     "to interpolate on its chart."))
 
 # Longitude distance is bounded by Δλ; latitude distance equals Δφ.
-_spherical_step_bounds_radians(::US.UnitSphereFromGeographic, dx, dy) =
+spherical_step_bounds(::US.UnitSphereFromGeographic, dx, dy) =
     (deg2rad(Float64(dx)), deg2rad(Float64(dy)))
 
 """
@@ -192,7 +192,6 @@ cell of the polar row meets at the pole.
     The selected pipeline is cloned for each task.
   - `unit_sphere_to_native`: transform one unit-sphere point back to native
     coordinates; `nothing` disables `cellat`.
-  - `transform`, `inverse`: other names for the preceding two keywords.
   - `xperiod`, `ybounds`: native chart limits.
   - `manifold = GeometryOpsCore.Spherical()`: the sphere the raster lies on,
     returned by `best_manifold`. Its radius is the unit of length: `cell_area`
@@ -207,7 +206,7 @@ cell of the polar row meets at the pole.
 
 The forward chart is chosen in this order:
 
- 1. An explicit `native_to_unit_sphere` (or `transform`) keyword.
+ 1. An explicit `native_to_unit_sphere` keyword.
  2. CRS metadata on the X/Y lookups. With Rasters loaded, `Projected` lookups
     supply their `crs` and `Mapped` lookups their `mappedcrs`. Greenwich degrees
     keep the built-in chart. Other geographic coordinates need Proj to convert
@@ -291,26 +290,13 @@ RasterGrid(ds::DD.Dimension...; kwargs...) = RasterGrid(ds; kwargs...)
 function _rastergrid(xd, yd, chunks, xfast::Bool;
     native_to_unit_sphere = _UNSET_RASTER_KEYWORD,
     unit_sphere_to_native = _UNSET_RASTER_KEYWORD,
-    transform = _UNSET_RASTER_KEYWORD,
-    inverse = _UNSET_RASTER_KEYWORD,
     xperiod = _UNSET_RASTER_KEYWORD,
     ybounds = _UNSET_RASTER_KEYWORD,
     manifold::GOCore.Spherical = GOCore.Spherical())
 
-    native_to_unit_sphere !== _UNSET_RASTER_KEYWORD &&
-        transform !== _UNSET_RASTER_KEYWORD && throw(ArgumentError(
-            "pass only `native_to_unit_sphere` or its compatibility alias `transform`"))
-    unit_sphere_to_native !== _UNSET_RASTER_KEYWORD &&
-        inverse !== _UNSET_RASTER_KEYWORD && throw(ArgumentError(
-            "pass only `unit_sphere_to_native` or its compatibility alias `inverse`"))
-
-    raw_forward = native_to_unit_sphere !== _UNSET_RASTER_KEYWORD ?
-        native_to_unit_sphere : transform !== _UNSET_RASTER_KEYWORD ?
-        transform : US.UnitSphereFromGeographic()
-    raw_backward = unit_sphere_to_native !== _UNSET_RASTER_KEYWORD ?
-        unit_sphere_to_native : inverse !== _UNSET_RASTER_KEYWORD ?
-        inverse : _UNSET_RASTER_KEYWORD
-    forward, backward = _prepare_raster_transform_pair(raw_forward, raw_backward)
+    raw_forward = native_to_unit_sphere === _UNSET_RASTER_KEYWORD ?
+        US.UnitSphereFromGeographic() : native_to_unit_sphere
+    forward, backward = _prepare_raster_transform_pair(raw_forward, unit_sphere_to_native)
     default_xperiod, default_ybounds = _native_coordinate_limits(raw_forward)
     xp = xperiod === _UNSET_RASTER_KEYWORD ? default_xperiod : xperiod
     yb = ybounds === _UNSET_RASTER_KEYWORD ? default_ybounds : ybounds
@@ -1216,7 +1202,7 @@ end
 
 # The largest edge step on each axis in radians of arc.
 _rasterspacing(space::RasterGrid) =
-    _spherical_step_bounds_radians(space.native_to_unit_sphere,
+    spherical_step_bounds(space.native_to_unit_sphere,
         _maxstep(space.xedges), _maxstep(space.yedges))
 
 _maxstep(e::Vector{Float64}) =

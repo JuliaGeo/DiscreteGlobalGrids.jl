@@ -25,7 +25,7 @@ The read-only cell verbs — [`cell_boundary`](@ref), [`cell_centroid`](@ref),
 [`convertid`](@ref), [`level`](@ref) and [`rawid`](@ref) — accept a handle
 wherever they accept a cell, and answer for the cell.
 """
-struct SubsetIndexedCell{C<:AbstractCellID}
+struct SubsetIndexedCell{C}
     cell::C
     index::Int
 end
@@ -46,7 +46,7 @@ rawid(h::SubsetIndexedCell) = rawid(h.cell)
 # sets), never `Any`: an untyped slot collides with GridInterface's methods on
 # its wrappers and subsets (`localindex(GridAndTree(g), h)` was ambiguous).
 # The `CellLookup` forms widen their own cell slot (`dimensionaldata.jl`).
-const _HandleHost = Union{AbstractGrid, AbstractCellVector, AbstractHierarchicalGridSystem,
+const _HandleHost = Union{PackageGrid, AbstractCellVector, AbstractHierarchicalGridSystem,
     MultiLevelSet}
 localindex(x::_HandleHost, h::SubsetIndexedCell) = localindex(x, h.cell)
 globalindex(x::_HandleHost, h::SubsetIndexedCell) = globalindex(x, h.cell)
@@ -55,7 +55,8 @@ cell_centroid(x::_HandleHost, h::SubsetIndexedCell) = cell_centroid(x, h.cell)
 cell_geometry(x::_HandleHost, h::SubsetIndexedCell) = cell_geometry(x, h.cell)
 cell_area(x::_HandleHost, h::SubsetIndexedCell) = cell_area(x, h.cell)
 cell_extent(x::_HandleHost, h::SubsetIndexedCell) = cell_extent(x, h.cell)
-descendant_extent(x::_HandleHost, h::SubsetIndexedCell) = descendant_extent(x, h.cell)
+descendant_extent(sys::AbstractHierarchicalGridSystem, h::SubsetIndexedCell) =
+    descendant_extent(sys, h.cell)
 neighbors(x::_HandleHost, h::SubsetIndexedCell, k::Integer = 1;
     connectivity::Connectivity = Vertex()) = neighbors(x, h.cell, k; connectivity)
 ring(x::_HandleHost, h::SubsetIndexedCell, k::Integer;
@@ -66,15 +67,15 @@ convertid(T::Type{<:AbstractCellID}, sys::_HandleHost, h::SubsetIndexedCell) =
     convertid(T, sys, h.cell)
 
 Base.:(==)(a::SubsetIndexedCell, b::SubsetIndexedCell) = a.cell == b.cell
-Base.:(==)(a::SubsetIndexedCell, b::AbstractCellID) = a.cell == b
-Base.:(==)(a::AbstractCellID, b::SubsetIndexedCell) = a == b.cell
+Base.:(==)(a::SubsetIndexedCell, b::CellName) = a.cell == b
+Base.:(==)(a::CellName, b::SubsetIndexedCell) = a == b.cell
 Base.hash(h::SubsetIndexedCell, u::UInt) = hash(h.cell, u)
 # Print what it is: a bare cell here would hide both the wrapper and the
 # index, which is the pair every handle question turns on.
 Base.show(io::IO, h::SubsetIndexedCell) =
     print(io, "SubsetIndexedCell(", h.cell, ", index ", h.index, ")")
 Base.show(io::IO, ::MIME"text/plain", h::SubsetIndexedCell) = show(io, h)
-Base.convert(::Type{C}, h::SubsetIndexedCell{C}) where {C<:AbstractCellID} =
+Base.convert(::Type{C}, h::SubsetIndexedCell{C}) where {C<:CellName} =
     h.cell
 
 # ===========================================================================
@@ -190,11 +191,11 @@ _checkneighborhood(nb) = throw(ArgumentError(
 # the short-circuit every system specializes, so `Disc(1)` stays the direct
 # one-ring call.
 @inline _cells(grid, c, ::Disc{1}, conn::Connectivity) =
-    neighbors(grid, c, 1; connectivity = conn)
+    disc_ids(grid, c, 1, conn)
 @inline _cells(grid, c, ::Disc{K}, conn::Connectivity) where {K} =
-    neighbors(grid, c, Val(K); connectivity = conn)
+    disc_ids(grid, c, Val(K), conn)
 @inline _cells(grid, c, ::Ring{K}, conn::Connectivity) where {K} =
-    ring(grid, c, Val(K); connectivity = conn)
+    ring_ids(grid, c, Val(K), conn)
 
 # ===========================================================================
 # Ring buffer capacity
@@ -208,18 +209,17 @@ _checkneighborhood(nb) = throw(ArgumentError(
 # was.
 # ===========================================================================
 
-_capacity(grid::AbstractGrid, conn::Connectivity) =
+_capacity(grid, conn::Connectivity) =
     static_capacity(maxneighbors(grid, conn), first(cellidtypes(grid)))
 
-# Capacity of the selected neighbourhood. `grid` is any `AbstractGrid`;
-# `_disc_bound` recurses on `Val{K}` so the disc bound folds where
+# Capacity of the selected neighbourhood. `_disc_bound` recurses on `Val{K}` so the disc bound folds where
 # `maxneighbors(sys, k)`'s loop would not.
-_capacity(grid::AbstractGrid, ::Disc{1}, conn::Connectivity) =
+_capacity(grid, ::Disc{1}, conn::Connectivity) =
     _capacity(grid, conn)
-_capacity(grid::AbstractGrid, ::Disc{K}, conn::Connectivity) where {K} =
+_capacity(grid, ::Disc{K}, conn::Connectivity) where {K} =
     static_capacity(Fallbacks._disc_bound(grid, Val(K), conn),
         first(cellidtypes(grid)))
-_capacity(grid::AbstractGrid, ::Ring{K}, conn::Connectivity) where {K} =
+_capacity(grid, ::Ring{K}, conn::Connectivity) where {K} =
     static_capacity(maxring(grid, K, conn), first(cellidtypes(grid)))
 
 _capacity(M, ::Type{T}) where {T} = static_capacity(M, T)
@@ -418,7 +418,7 @@ reports the failure at the lowest index and drops the rest. The sequential
 path lets the callback's exception through untouched.
 """
 struct NeighborCallbackError <: Exception
-    cell::AbstractCellID
+    cell::Any
     index::Int
     err::Any
     backtrace::Any

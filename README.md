@@ -115,7 +115,7 @@ and the [regridding API](docs/src/api/regridding.md) for transfer calls and exec
 
 ## How it works
 
-Grids implement `AbstractGrid`, which describes a finite collection of cells.
+Grids implement GridInterface, which describes a finite collection of cells.
 The core interface provides cell counts, identifiers, boundaries, and centroids.
 Generic algorithms use this information for spatial queries, geometry, and
 neighborhood operations. Hierarchical systems also provide parent and child

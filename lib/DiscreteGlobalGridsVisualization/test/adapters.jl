@@ -5,16 +5,18 @@ import DiscreteGlobalGrids as DGG
 import DiscreteGlobalGridsVisualization as DGGV
 import Makie
 
-struct StandaloneGrid <: DGG.AbstractGrid
+struct StandaloneGrid
     n::Int
 end
+DGG.GridInterface.isgrid(::StandaloneGrid) = true
+DGG.GridInterface.cellidtypes(::StandaloneGrid) = (DGG.LevelCell,)
 DGG.ncells(grid::StandaloneGrid) = grid.n
 DGG.cell_id(grid::StandaloneGrid, i::Int) =
     1 <= i <= grid.n ? DGG.LevelCell(0, i - 1) : throw(BoundsError(grid, i))
-DGG.cell_boundary(::StandaloneGrid, cell::DGG.AbstractCellID) =
-    DGG.cell_boundary(DGG.levelgrid(DGG.HEALPixSystem(), 0), cell)
-DGG.cell_centroid(::StandaloneGrid, cell::DGG.AbstractCellID) =
-    DGG.cell_centroid(DGG.levelgrid(DGG.HEALPixSystem(), 0), cell)
+DGG.cell_boundary(::StandaloneGrid, i::Integer) =
+    DGG.cell_boundary(DGG.levelgrid(DGG.HEALPixSystem(), 0), i)
+DGG.cell_centroid(::StandaloneGrid, i::Integer) =
+    DGG.cell_centroid(DGG.levelgrid(DGG.HEALPixSystem(), 0), i)
 
 @testset "standalone grid adapters" begin
     grid = StandaloneGrid(2)
@@ -29,7 +31,7 @@ DGG.cell_centroid(::StandaloneGrid, cell::DGG.AbstractCellID) =
         emptycells = adapter(StandaloneGrid(0))
         @test length(emptycells) == 0
         @test isempty(collect(emptycells.cells))
-        @test eltype(emptycells.cells) == DGG.AbstractCellID
+        @test eltype(emptycells.cells) == DGG.LevelCell
     end
 end
 

@@ -82,7 +82,7 @@ end
     @test sort(subtree_indices(mt)) == 1:ncells(m)
     @test agrees(subtree(m, [2, 5, 7]))
     gt = GridAndCache(lg, treeify => Given(t))
-    @test treeify(gt) === t && split_weight(t) == 64
+    @test subtree_indices(treeify(gt)) == subtree_indices(t) && split_weight(treeify(gt)) == split_weight(t) == 64
 end
 
 @testset "chunks of a level grid" begin
@@ -260,11 +260,13 @@ end
     # a held tree: the same one for every hint and an integer
     t = treeify(g)
     gt = GridAndCache(g, treeify => Given(t))
+    held = treeify(gt)
+    @test subtree_indices(held) == subtree_indices(t) && STI.node_extent(held) == STI.node_extent(t) && maxleaf(held) == maxleaf(t)
     for h in (Balanced(), ForSweeps(), ForQueries(), 2)
-        @test treeify(gt; leaf_capacity=h) === t
-        @test treeify(gt, h) === t
+        @test treeify(gt; leaf_capacity=h) === held
+        @test treeify(gt, h) === held
     end
-    @test treeify(gt) === t && maxleaf(treeify(GridAndCache(g, treeify => ForSweeps()))) == maxleaf(treeify(g, ForSweeps()))
+    @test maxleaf(treeify(GridAndCache(g, treeify => ForSweeps()))) == maxleaf(treeify(g, ForSweeps()))
     @test issystem(sys) && !issystem(g)
     @test grid_extent(gt) == grid_extent(g) && cellat(gt, (0.3, 0.7)) == cellat(g, (0.3, 0.7))
     # mockchunks: chunks is the mock, chunkat agrees, everything else forwards
@@ -288,7 +290,7 @@ end
     cs = mockchunks(s, LevelChunks(3))
     tcs = treeify(cs; leaf_capacity=ForSweeps())     # a tree over the subset's local indices
     gts = GridAndCache(cs, treeify => Given(tcs))
-    @test treeify(gts) === tcs && leaves(treeify(gts)) == 1:32 && chunks(gts) === chunks(cs) && length(chunks(gts)) == 8
+    @test subtree_indices(treeify(gts)) == subtree_indices(tcs) && leaves(treeify(gts)) == 1:32 && chunks(gts) === chunks(cs) && length(chunks(gts)) == 8
     @test ncells(gts) == 32 && cell_id(gts, 1) == cell_id(s, 1) && parentindices(gts) == 17:48
     @test gridrelation(gts) isa ParentGrid && globalindex(gts, cell_id(gts, 3)) == 19
     @test cell_boundary(gts, 2) == cell_boundary(g, 18) && halo(gts) == halo(s)

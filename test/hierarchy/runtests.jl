@@ -264,7 +264,7 @@ end
         @test treeify(gt; leaf_capacity=h) === t
         @test treeify(gt, h) === t
     end
-    @test treeify(gt) === t && treeify(GridAndCache(g, treeify => ForSweeps())).bucket == 8
+    @test treeify(gt) === t && maxleaf(treeify(GridAndCache(g, treeify => ForSweeps()))) == maxleaf(treeify(g, ForSweeps()))
     @test issystem(sys) && !issystem(g)
     @test grid_extent(gt) == grid_extent(g) && cellat(gt, (0.3, 0.7)) == cellat(g, (0.3, 0.7))
     # mockchunks: chunks is the mock, chunkat agrees, everything else forwards

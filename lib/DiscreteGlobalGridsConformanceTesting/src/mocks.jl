@@ -192,6 +192,7 @@ struct SysGrid{G,S} <: GridInterface.AbstractWrappedGrid
     sys::S
 end
 Base.parent(g::SysGrid) = g.grid
+GridInterface.overriddenverbs(::SysGrid) = ()
 H.system(g::SysGrid) = g.sys
 
 """

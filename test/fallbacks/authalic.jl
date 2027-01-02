@@ -141,7 +141,7 @@ end
 @testset "every forwarded verb is one the warp does not change" begin
     forwarded = (:ncells, :best_manifold, :cellidtypes, :cell_id, :localindex, :globalindex,
         :gridrelation, :parentindices, :cellshape, :edgekind, :tessellation, :isglobal,
-        :cellsize, :has_expensive_cell_geometry, :leaf_capacity, :has_analytic_location,
+        :cellsize, :has_expensive_cell_geometry, :has_expensive_cell_extent, :leaf_capacity, :has_analytic_location,
         :has_analytic_neighbors, :maxneighbors, :maxring, :neighbors, :ring, :halo, :border,
         :interior, :conformity, :has_analytic_vertices, :has_analytic_vertex_numbering,
         :nvertices, :cell_vertices, :cell_vertex_keys, :vertex_cells, :vertex_isopen,
@@ -160,6 +160,7 @@ end
             isforwarded = firstslot(m) === GridInterface.AbstractWrappedGrid
             @test (f, Ts, isforwarded) == (f, Ts, f in forwarded)
             @test xor(f in forwarded, f in own)
+            @test !(f in own) || getproperty(GridInterface, f) in GridInterface.overriddenverbs(levelgrid(SYS, 2))
         end
     end
 end

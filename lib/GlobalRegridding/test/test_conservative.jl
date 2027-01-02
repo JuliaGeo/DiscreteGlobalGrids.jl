@@ -57,6 +57,7 @@ end
 CellCountSpace(space::ToyLonLatSpace) =
     CellCountSpace(space, Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
 Base.parent(cs::CellCountSpace) = cs.space
+GridInterface.overriddenverbs(::CellCountSpace) = (GridInterface.cell_geometry, GridInterface.subtree, GridInterface.treeify)
 
 GridInterface.cell_geometry(cs::CellCountSpace, i::Integer) =
     (Threads.atomic_add!(cs.cells, 1); GridInterface.cell_geometry(cs.space, i))

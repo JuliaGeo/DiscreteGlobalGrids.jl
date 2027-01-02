@@ -345,6 +345,7 @@ end
 
 CountingSpace(space) = CountingSpace(space, Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
 Base.parent(cs::CountingSpace) = cs.space
+GridInterface.overriddenverbs(::CountingSpace) = (GridInterface.chunks, GridInterface.subtree, GridInterface.treeify)
 GridInterface.chunks(cs::CountingSpace) =
     (Threads.atomic_add!(cs.chunkreads, 1); GridInterface.chunks(cs.space))
 
@@ -374,6 +375,7 @@ struct ToyCellAxisSpace{S} <: GridInterface.AbstractWrappedGrid
 end
 
 Base.parent(cs::ToyCellAxisSpace) = cs.space
+GridInterface.overriddenverbs(::ToyCellAxisSpace) = ()
 Base.show(io::IO, cs::ToyCellAxisSpace) =
     print(io, "ToyCellAxisSpace(", cs.space, ")")
 

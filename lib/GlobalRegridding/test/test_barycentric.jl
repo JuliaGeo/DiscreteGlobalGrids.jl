@@ -165,6 +165,7 @@ function P1DualSpace(space::ToyLonLatSpace, order::Vector{Int}, kind::GR.BasisKi
 end
 
 Base.parent(s::P1DualSpace) = s.space
+GridInterface.overriddenverbs(::P1DualSpace) = ()
 
 GR.samplerstate(::AbstractRegriddingMethod, s::P1DualSpace) = s.cell
 GR.dualcellat(smp::GR.Sampler{<:P1DualSpace}, p) = smp.state

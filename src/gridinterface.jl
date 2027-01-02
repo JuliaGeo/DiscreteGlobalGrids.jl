@@ -62,6 +62,8 @@ tessellation(::HierarchicalLevelGrid) = Tessellating()
 # The verbs left to GridInterface, which a `GridInterface.GridAndCache` computes from what it holds.
 GridInterface.derivedverbs(::HierarchicalLevelGrid) = (cell_contains, subtree, GridInterface.grid_extent,
     GridInterface.cellsat, GridInterface.query_candidates, GridInterface.Structured.blockextent)
+# A leaf of the lon/lat lattice's tree bounds a block of pixels by its box.
+GridInterface.has_cell_extent_leaves(grid::HierarchicalLevelGrid) = !(system(grid) isa CopernicusDEMSystem)
 
 # --- geometry, by index ---------------------------------------------------
 

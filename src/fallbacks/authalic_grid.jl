@@ -236,9 +236,20 @@ end
 GridInterface.cell_boundary!(buf::AbstractVector, grid::AuthalicGrid, i::Integer) =
     invoke(GridInterface.cell_boundary!, Tuple{AbstractVector,Any,Integer}, buf, grid, i)
 
-# Of those, the verbs a `GridInterface.GridAndCache` computes from what it holds.
+# Every verb above and below that is not the wrapped grid's answer, and the verbs that take the
+# handle of a cell here (`SubsetIndexedCell`) beside its index.
+GridInterface.overriddenverbs(::AuthalicGrid) = (GridInterface.cell_boundary, GridInterface.cell_geometry,
+    GridInterface.cell_corners, GridInterface.cell_centroid, GridInterface.cell_area, GridInterface.cell_extent,
+    GridInterface.cell_contains, GridInterface.treeify, GridInterface.subtree, GridInterface.grid_extent,
+    GridInterface.cellat, GridInterface.cellsat, GridInterface.query, GridInterface.query_candidates,
+    GridInterface.winding, GridInterface.chunks, GridInterface.chunkat, GridInterface.dual,
+    GridInterface.vertex_point, GridInterface.vertex_table, GridInterface.vertexat,
+    GridInterface.localindex, GridInterface.globalindex, GridInterface.neighbors, GridInterface.ring)
+# Of those, the verbs that run GridInterface's method, which a `GridInterface.GridAndCache` computes
+# from what it holds.
 GridInterface.derivedverbs(::AuthalicGrid) = (GridInterface.cell_contains, GridInterface.cellsat,
     GridInterface.query_candidates, GridInterface.subtree, GridInterface.grid_extent)
+GridInterface.has_cell_extent_leaves(::AuthalicGrid) = true
 
 # A partition is the wrapped grid's, into subsets of this one.
 chunks(grid::AuthalicGrid, spec) = [GridInterface.Subset(grid, GridInterface.parentindices(c))

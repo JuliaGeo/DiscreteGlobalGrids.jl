@@ -210,7 +210,6 @@ edgekind(s::MultiLevelSet) = edgekind(_refgrid(s))
 has_expensive_cell_geometry(s::MultiLevelSet) = has_expensive_cell_geometry(_refgrid(s))
 tessellation(s::MultiLevelSet) = has_congruent_refinement(s.system) ? Tessellating() : Overlapping()
 conformity(s::MultiLevelSet) = NonConforming()
-winding(s::MultiLevelSet, ::Connectivity) = tessellation(s) isa Tessellating ? CounterClockwise() : Unordered()
 # Members of different levels have no neighbour arithmetic in common.
 has_analytic_neighbors(::MultiLevelSet) = false
 # Analytic through the reference level. Under non-congruent refinement members
@@ -219,9 +218,9 @@ has_analytic_neighbors(::MultiLevelSet) = false
 has_analytic_location(s::MultiLevelSet) = s.sorted && has_analytic_location(_refgrid(s))
 
 # The verbs left to GridInterface, which a `GridInterface.GridAndCache` computes from what it holds.
-GridInterface.derivedverbs(::MultiLevelSet) = (GridInterface.cellsize, grid_extent, GridInterface.cellsat,
-    GridInterface.query, GridInterface.query_candidates, GridInterface.halo, GridInterface.border,
-    GridInterface.interior, GridInterface.Structured.blockextent)
+GridInterface.derivedverbs(::MultiLevelSet) = GridInterface.derivedverbs_except(cell_geometry, cell_corners,
+    cell_centroid, cell_area, cell_extent, cell_contains, treeify, subtree, cellat)
+GridInterface.has_cell_extent_leaves(::MultiLevelSet) = true
 
 # Geometry: one forwarding step, type stable iff `levelgrid(sys, ::Int)` has one
 # concrete return type for every level.

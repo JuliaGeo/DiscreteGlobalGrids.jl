@@ -230,6 +230,7 @@ end
 
 T6LocateCount(space) = T6LocateCount(space, Threads.Atomic{Int}(0))
 Base.parent(cs::T6LocateCount) = cs.space
+GridInterface.overriddenverbs(::T6LocateCount) = (GridInterface.cellat,)
 
 function GridInterface.cellat(cs::T6LocateCount, p)
     Threads.atomic_add!(cs.located, 1)

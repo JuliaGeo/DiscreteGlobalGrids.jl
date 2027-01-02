@@ -26,26 +26,21 @@ Add an entry when a design question is settled "for now" and the other answer is
 - **A grid's outline.** No function returns it; callers walk the border vertices.
 - **`query_candidates` at a point.** It takes a region, so a point is passed as a zero-radius cap.
 - **`neighbors` of a foreign grid by id.** There is no generic method for a typed id.
-
 - **A held tree's type is part of the type of a `GridAndCache`**, which defeats a compile barrier such
   as the untyped tree field in GlobalRegridding's destination cache.
 - **`OnRead()` on a very large grid.** It takes a page of cells only where cells are read, but its
   page table has an entry per 1024 cells of the grid, so a level grid with trillions of cells cannot
   be held outside a tile.
-- **A held tree replaces a grid's own `query`.** `GridAndCache` runs the generic method when it holds a
-  tree, and for a `Subset` whatever it holds. A package with a query engine must add a method for the
-  pair, as `src/engine/query.jl` does.
-- **`derivedverbs` does not tell an index from an id.** A grid with a method of a verb for its typed
-  ids has its own method for the verb, even where it leaves the index form to GridInterface.
-- **`derivedverbs` of a provider's own wrapper.** The conformance suite does not check the list, and
-  a wrapper that changes nothing must forward it by hand.
-- **Ties of a structured grid's `cellat`.** At a point on an edge the bare grid can name another of the
-  touching cells than the same grid with a held tree, which names the lowest index.
+- **A package's own `query` does not read what is held.** `GridAndCache` calls it on the bare grid. Run
+  on the pair instead, this package's engine ranges from 2.6 times faster (ISEA4R, with cells,
+  extents and tree held) to 2 times slower (A5, with the tree alone).
+- **`overriddenverbs` counts a method for a typed handle.** A wrapper must list `localindex` for a
+  method that takes an object of its package, because the forwarded form takes `Any`.
 
 ## DiscreteGlobalGrids
 
-- **Cell verbs of a level grid do not read a held polygon.** `cell_area`, `cell_extent` and
-  `cell_centroid` go through the typed id, so a `GridAndCache` that holds `cell_geometry` still
+- **Cell verbs of a level grid do not read a held polygon.** Every level grid has its own index form of
+  `cell_area`, `cell_extent` and `cell_centroid`, so a `GridAndCache` that holds `cell_geometry` still
   computes them from the system. Name each verb that is read often.
 - **`scripts/copdem_*`** call `DGG.DGGSpace`, which no longer exists.
 - **`regrid-notes/`** uses the vocabulary from before the GridInterface port.

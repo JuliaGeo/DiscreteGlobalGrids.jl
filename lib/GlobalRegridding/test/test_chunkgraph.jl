@@ -46,6 +46,7 @@ mutable struct G4ProbeSpace{S} <: GridInterface.AbstractWrappedGrid
 end
 G4ProbeSpace(space) = G4ProbeSpace(space, 0)
 Base.parent(p::G4ProbeSpace) = p.space
+GridInterface.overriddenverbs(::G4ProbeSpace) = ()
 GR._chunkextents(p::G4ProbeSpace) = (p.queries += 1; GR._chunkextents(p.space))
 
 # A source chunk index that counts the queries a builder makes of it. ONE query
@@ -74,6 +75,7 @@ E2QuerySpace(space) =
     E2QuerySpace(space, E2QueryIndex(GR.chunkindex(space), Threads.Atomic{Int}(0)))
 
 Base.parent(s::E2QuerySpace) = s.space
+GridInterface.overriddenverbs(::E2QuerySpace) = ()
 GR.chunkindex(s::E2QuerySpace) = s.index
 
 # A grid that genuinely IS a sub-grid of another: its chunks are `chunks` of

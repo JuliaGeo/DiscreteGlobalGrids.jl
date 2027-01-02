@@ -24,8 +24,8 @@ if HAS_ZARR
 
 import DimensionalData as DD
 using DimensionalData: Lookups
-using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
-    levelgrid, ncells, cellindex, Cells, CellVector, CellLookup, DGGSFormatError,
+using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
+    levelgrid, ncells, cell_id, Cells, CellVector, CellLookup, DGGSFormatError,
     dggread, dggwrite, StoreDescription
 using DiscreteGlobalGrids.Encodings: idselect, idranges, DenseEncoding,
     RangesEncoding, ImplicitEncoding
@@ -604,13 +604,13 @@ end
 
         lk = DD.lookup(st[:tas], Cells)
         @test length(lk) == ncells(grid)
-        @test collect(lk) == [cellindex(grid, i) for i in 1:ncells(grid)]
+        @test collect(lk) == [cell_id(grid, i) for i in 1:ncells(grid)]
 
         # A non-cell dimension is an ordinary Dim, and Julia's dimension order
         # is the reverse of the store's.
         @test DD.name.(DD.dims(st[:tas])) == (:Cells, :time)
         @test collect(DD.lookup(st[:tas], DD.Dim{:time})) == [2020, 2021, 2022]
-        @test st[:tas][Cells(DD.At(cellindex(grid, 7))), DD.Dim{:time}(DD.At(2021))] ==
+        @test st[:tas][Cells(DD.At(cell_id(grid, 7))), DD.Dim{:time}(DD.At(2021))] ==
               Float32(ncells(grid) + 7)
     end
 end
@@ -630,8 +630,8 @@ end
         end
 
         st = dggread(joinpath(dir, "nested.zarr"))
-        @test collect(DD.lookup(st[:t2m], Cells)) == [cellindex(grid, i) for i in 1:n]
-        @test st[:t2m][Cells(DD.At(cellindex(grid, 42)))] == 42.0f0
+        @test collect(DD.lookup(st[:t2m], Cells)) == [cell_id(grid, i) for i in 1:n]
+        @test st[:t2m][Cells(DD.At(cell_id(grid, 42)))] == 42.0f0
 
         # The same integers in another order are another axis, and reading them
         # as nested would misplace every cell without saying so.

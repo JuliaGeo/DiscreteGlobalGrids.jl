@@ -17,20 +17,20 @@ The [grid interface](api/grid-interface.md) documents both abstractions.
 [Writing a grid system](extending.md) implements a complete example, and the
 [architecture guide](architecture.md) describes the generic algorithms.
 
-## Cell ids and array positions
+## Cell ids and array indices
 
 A **cell id** identifies a cell independently of the array that stores its
-value. A **local index** identifies a position in one collection. Selecting
-a region changes local positions while preserving cell ids.
+value. A **local index** is a cell's slot in one collection. Selecting
+a region changes local indices while preserving cell ids.
 
 A `Cells` dimension connects those identities to array values. Use it to
 [select data by point or region](api/selecting-cells.md), while ordinary
-integer indexing selects positions in the current array.
+integer indexing selects by index in the current array.
 
 ## Choose a container
 
 A `PartialGrid` provides grid operations on a subset. A `CellVector` provides
 ordered cell identities. A `CellLookup` attaches those identities to a `Cells`
-dimension. A `MultiOrderCellSet` can store cells at different levels.
+dimension. A `MultiLevelSet` can store cells at different levels.
 Use the [conversion table](api/selecting-cells.md#cell-collections) to move
 between these forms without changing the association between cells and values.

@@ -139,8 +139,8 @@ Invalid cube-corner diagonals are omitted. Duplicate cells are removed while
 retaining the first occurrence, preserving rotational order.
 """
 @inline _neighbor_value(::Type{Int64}, ::Integer, h::Int64) = h
-@inline _neighbor_value(::Type{DGG.LevelIndex}, level::Integer, h::Int64) =
-    DGG.LevelIndex(level, h)
+@inline _neighbor_value(::Type{DGG.LevelCell}, level::Integer, h::Int64) =
+    DGG.LevelCell(level, h)
 
 function _lattice_neighbors(::Type{T}, ordinal::Integer, level::Integer,
         connectivity::DGG.Connectivity) where {T}

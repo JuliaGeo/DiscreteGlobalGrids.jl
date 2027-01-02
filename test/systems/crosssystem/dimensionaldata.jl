@@ -78,8 +78,8 @@ end
 function expand(sys, set, l::Int)
     grid = DGG.levelgrid(sys, l)
     DGG.has_sorted_subtrees(sys) &&
-        return [DGG.cellindex(grid, p) for r in DGG.level_ranges(set, l) for p in r]
-    return sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in set]))
+        return [DGG.cell_id(grid, p) for r in DGG.level_ranges(set, l) for p in r]
+    return sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in DGG.cell_ids(set)]))
 end
 
 # ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ end
 # ---------------------------------------------------------------------------
 
 @testset "a multi-order cell axis: $(syslabel(sys))" for (sys, leaf, deeper) in SWEEP
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     grid = DGG.levelgrid(sys, leaf)
     lk = DGG.CellLookup(set)
     ids = expand(sys, set, leaf)
@@ -99,14 +99,14 @@ end
         # `parent` is the VALUES, per DimensionalData's contract, and the
         # backing has its own name. The whole of the DD machinery reads the
         # former, so the two must not be confused.
-        @test parent(lk) isa AbstractVector{DGG.cellindextype(sys)}
+        @test parent(lk) isa AbstractVector{first(DGG.cellidtypes(sys))}
         @test parent(lk) == ids
         @test DGG.cellset(lk) === set
         @test length(lk) == length(ids)
-        @test eltype(lk) === DGG.cellindextype(sys)
+        @test eltype(lk) === first(DGG.cellidtypes(sys))
         # A mixed-level backing standing for a single-level axis is the whole
         # premise; a set that happened to be flat would make the rest vacuous.
-        @test length(unique(DGG.level.(collect(set)))) > 1
+        @test length(unique(DGG.level.(DGG.cell_ids(set)))) > 1
         @test all(==(leaf), DGG.level.(collect(lk)))
     end
 
@@ -124,7 +124,7 @@ end
 
     @testset "index <-> id round trips" begin
         @test all(DGG.localindex(lk, lk[k]) == k for k in eachindex(ids))
-        outside = DGG.cellat(grid, FARAWAY...)
+        outside = DGG.cell_id(grid, DGG.cellat(grid, FARAWAY...))
         @test outside !== nothing
         @test DGG.localindex(lk, outside) === nothing
         # An id from another level names no index here, rather than the
@@ -138,7 +138,7 @@ end
         complete = DGG.CellLookup(grid)
         @test length(complete) == DGG.ncells(grid)
         @test CL.nwindows(CL.windows(complete)) == 1
-        @test all(complete[k] == DGG.cellindex(grid, k) for k in (1, 7, DGG.ncells(grid)))
+        @test all(complete[k] == DGG.cell_id(grid, k) for k in (1, 7, DGG.ncells(grid)))
 
         # PARTIAL ⊂ COMPLETE: the subset lookup and the whole-level lookup
         # agree about every cell of the subset, and the whole-level lookup's
@@ -155,7 +155,7 @@ end
 
         # A rooted subtree, which is the one shape both backings can hold.
         root = DGG.ancestor(sys, first(ids), leaf - 1)
-        rooted = DGG.CellLookup(DGG.subtree(sys, root, leaf))
+        rooted = DGG.CellLookup(DGG.descendant_grid(sys, root, leaf))
         @test collect(rooted) == DGG.descendants(sys, root, leaf)
         @test DGG.localindex(rooted, first(ids)) !== nothing
     end
@@ -163,7 +163,7 @@ end
     @testset "the lookup read as a grid" begin
         pg = DGG.PartialGrid(lk)
         @test DGG.ncells(pg) == length(lk)
-        @test all(DGG.cellindex(pg, k) == lk[k] for k in eachindex(ids))
+        @test all(DGG.cell_id(pg, k) == lk[k] for k in eachindex(ids))
         @test all(DGG.localindex(pg, lk[k]) == k for k in eachindex(ids))
         @test DGG.level(pg) == leaf
     end
@@ -174,7 +174,7 @@ end
 # ---------------------------------------------------------------------------
 
 @testset "selectors on a cell axis: $(syslabel(sys))" for (sys, leaf, _) in SWEEP
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     grid = DGG.levelgrid(sys, leaf)
     lk = DGG.CellLookup(set)
     ids = expand(sys, set, leaf)
@@ -187,7 +187,7 @@ end
     end
 
     @testset "Where sees the axis, not the backing" begin
-        @test length(ids) != length(set)
+        @test length(ids) != DGG.ncells(set)
         @test length(A[DGG.Cells(DD.Where(c -> true))]) == length(ids)
         @test length(A[DGG.Cells(DD.Where(c -> DGG.level(c) == leaf))]) == length(ids)
         # A predicate false at RUNTIME, not one Julia can fold: a literally
@@ -203,7 +203,7 @@ end
         for k in (1, length(ids) ÷ 2, length(ids))
             @test A[DGG.Cells(DD.At(ids[k]))] == Float64(k)
         end
-        outside = DGG.cellat(grid, FARAWAY...)
+        outside = DGG.cell_id(grid, DGG.cellat(grid, FARAWAY...))
         @test_throws DD.Lookups.SelectorError A[DGG.Cells(DD.At(outside))]
     end
 
@@ -220,7 +220,7 @@ end
     @testset "Covering(region) is the coverage expansion, intersected" begin
         for target in (ZURICH, REGION)
             byhand = Int[]
-            for c in expand(sys, DGG.query(sys, DGG.MultiOrderCoverage(target); level=leaf), leaf)
+            for c in expand(sys, DGG.MultiLevelSet(sys, target; level=leaf), leaf)
                 k = DGG.localindex(lk, c)
                 k === nothing || push!(byhand, k)
             end
@@ -248,8 +248,11 @@ end
     # A query predicate is a selector: the query's answer, intersected with the
     # lookup, in index order — exact where `Covering` over-covers.
     @testset "a DE9IM predicate selects the query's cells, intersected" begin
-        for pred in (DGG.Intersects(ZURICH), DGG.Within(ZURICH), DGG.CentroidCovered(ZURICH))
-            byhand = sort!(Int[k for k in (DGG.localindex(lk, c) for c in DGG.query(grid, pred))
+        # The system form answers ids for every predicate (on a grid,
+        # GridInterface's `CentroidIn` answers indices).
+        query_ids(pred) = DGG.cell_ids(sys, pred; level = DGG.level(grid))
+        for pred in (DGG.Intersects(ZURICH), DGG.Within(ZURICH), DGG.CentroidIn(ZURICH))
+            byhand = sort!(Int[k for k in (DGG.localindex(lk, c) for c in query_ids(pred))
                 if k !== nothing])
             sub = A[DGG.Cells(pred)]
             @test parent(sub) == Float64.(byhand)
@@ -259,10 +262,10 @@ end
             # The index-space verb the selector resolves to.
             @test DGG.predicate_indices(parent(lk), pred) == byhand
         end
-        # `Within` is a subset of `CentroidCovered`, that of `Intersects`, and
+        # `Within` is a subset of `CentroidIn`, that of `Intersects`, and
         # `Intersects` of `Covering`.
         within = Set(collect(DD.lookup(A[DGG.Cells(DGG.Within(ZURICH))], DGG.Cells)))
-        centred = Set(collect(DD.lookup(A[DGG.Cells(DGG.CentroidCovered(ZURICH))], DGG.Cells)))
+        centred = Set(collect(DD.lookup(A[DGG.Cells(DGG.CentroidIn(ZURICH))], DGG.Cells)))
         meets = Set(collect(DD.lookup(A[DGG.Cells(DGG.Intersects(ZURICH))], DGG.Cells)))
         covers = Set(collect(DD.lookup(A[DGG.Cells(DGG.Covering(ZURICH))], DGG.Cells)))
         @test within ⊆ centred ⊆ meets ⊆ covers
@@ -287,21 +290,22 @@ end
     # Level-4 cells are a few degrees wide, so the polygon is sized to hold some.
     alps = GI.Polygon([GI.LinearRing([(0.0, 35.0), (25.0, 35.0), (25.0, 55.0),
         (0.0, 55.0), (0.0, 35.0)])])
-    for target in (cap, alps), P in (DGG.Intersects, DGG.Within, DGG.CentroidCovered)
+    for target in (cap, alps), P in (DGG.Intersects, DGG.Within, DGG.CentroidIn)
         pred = P(target)
-        byhand = sort!([DGG.localindex(grid, c) for c in DGG.query(grid, pred)])
+        ids = DGG.cell_ids(sys, pred; level = 4)
+        byhand = sort!([DGG.localindex(grid, c) for c in ids])
         @test !isempty(byhand)
         sub = A[DGG.Cells(pred)]
         @test parent(sub) == Float64.(byhand)
         @test DD.lookup(sub, DGG.Cells) isa DGG.CellLookup
-        @test collect(DD.lookup(sub, DGG.Cells)) == DGG.query(grid, pred)
+        @test collect(DD.lookup(sub, DGG.Cells)) == ids
         # The selection composes: selecting again on the subset is the identity.
         @test parent(sub[DGG.Cells(pred)]) == parent(sub)
     end
     # The predicates nest, and a cap's `Within` is strictly inside its
-    # `CentroidCovered`, which is strictly inside its `Intersects`.
+    # `CentroidIn`, which is strictly inside its `Intersects`.
     @test length(A[DGG.Cells(DGG.Within(cap))]) <
-        length(A[DGG.Cells(DGG.CentroidCovered(cap))]) <
+        length(A[DGG.Cells(DGG.CentroidIn(cap))]) <
         length(A[DGG.Cells(DGG.Intersects(cap))])
     # A predicate `query` refuses for the target stays refused as a selector.
     @test_throws ArgumentError A[DGG.Cells(DGG.Touches(cap))]
@@ -327,7 +331,7 @@ end
         continue
     end
 
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     shallow = DGG.CellLookup(set)
     deep = DGG.CellLookup(set; level=leaf + deeper)
 
@@ -358,18 +362,18 @@ end
 @testset "A5 stores indices because it has no descendant ranges" begin
     sys = DGG.A5System()
     leaf = 9
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
 
     # The premise, stated rather than assumed.
     @test !DGG.has_sorted_subtrees(sys)
-    @test_throws MethodError DGG.descendant_range(sys, first(set), leaf)
+    @test_throws MethodError DGG.descendant_range(sys, first(DGG.cell_ids(set)), leaf)
     @test_throws ArgumentError DGG.level_ranges(set, leaf)
 
     # The decision: the lookup exists anyway, and it is exactly the
-    # `descendants` expansion — the pattern `subtree(sys, cell, level)`
+    # `descendants` expansion — the pattern `descendant_grid(sys, cell, level)`
     # already uses.
     lk = DGG.CellLookup(set)
-    ids = sort!(reduce(vcat, [DGG.descendants(sys, c, leaf) for c in set]))
+    ids = sort!(reduce(vcat, [DGG.descendants(sys, c, leaf) for c in DGG.cell_ids(set)]))
     @test collect(lk) == ids
     @test all(DGG.localindex(lk, lk[k]) == k for k in eachindex(ids))
 
@@ -382,10 +386,10 @@ end
     @test Base.summarysize(deep) <= 8 * length(deep)
 
     A = DD.DimArray(Float64.(eachindex(ids)), DGG.Cells(lk))
-    inner = DGG.query(sys, DGG.MultiOrderCoverage(ZURICH); level=leaf)
+    inner = DGG.MultiLevelSet(sys, ZURICH; level=leaf)
     byhand = sort!(filter!(!isnothing,
         [DGG.localindex(lk, c) for c in sort!(reduce(vcat,
-            [DGG.descendants(sys, c, leaf) for c in inner]))]))
+            [DGG.descendants(sys, c, leaf) for c in DGG.cell_ids(inner)]))]))
     @test parent(A[DGG.Cells(DGG.Covering(ZURICH))]) == Float64.(byhand)
 end
 
@@ -397,7 +401,7 @@ end
     sys = DGG.IGeo7System()
     leaf = 5
     grid = DGG.levelgrid(sys, leaf)
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     lk = DGG.CellLookup(set)
     ids = collect(lk)
 
@@ -437,7 +441,7 @@ end
 
     # Membership without selecting.
     @test DD.Lookups.hasselection(lk, DD.At(ids[3]))
-    @test !DD.Lookups.hasselection(lk, DD.At(DGG.cellat(grid, FARAWAY...)))
+    @test !DD.Lookups.hasselection(lk, DD.At(DGG.cell_id(grid, DGG.cellat(grid, FARAWAY...))))
     @test DD.Lookups.hasselection(lk, DD.Contains(ids[3]))
 
     @test issorted(ids)
@@ -483,7 +487,7 @@ end
 
     # A level deeper than the set's coarsest cell is refused by the expansion,
     # and a level above it by `level_ranges`' own bound.
-    @test_throws ArgumentError DGG.CellLookup(set; level=minimum(DGG.level, set) - 1)
+    @test_throws ArgumentError DGG.CellLookup(set; level=minimum(DGG.level, DGG.cell_ids(set)) - 1)
 end
 
 
@@ -491,7 +495,7 @@ end
     sys = DGG.IGeo7System()
     leaf = 5
     grid = DGG.levelgrid(sys, leaf)
-    lk = DGG.CellLookup(DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf))
+    lk = DGG.CellLookup(DGG.MultiLevelSet(sys, REGION; level=leaf))
     ids = collect(lk)
     A = DD.DimArray(Float64.(eachindex(ids)), DGG.Cells(lk); name=:demo)
 
@@ -613,11 +617,11 @@ end
     grid = DGG.levelgrid(sys, 4)
     lk = DGG.CellLookup(DGG.CellVector(grid))
     A = DD.DimArray(collect(1.0:DGG.ncells(grid)), DGG.Cells(lk))
-    coarse = DGG.cellindex(DGG.levelgrid(sys, 3), 1)
-    foreign = DGG.cellindex(DGG.levelgrid(DGG.IGeo7System(), 4), 5)
+    coarse = DGG.cell_id(DGG.levelgrid(sys, 3), 1)
+    foreign = DGG.cell_id(DGG.levelgrid(DGG.IGeo7System(), 4), 5)
 
     @test_throws "not the axis's level 4" A[DGG.Cells(DD.At(coarse))]
-    @test_throws "names cells as LevelIndex" A[DGG.Cells(DD.At(foreign))]
+    @test_throws "names cells as LevelCell" A[DGG.Cells(DD.At(foreign))]
     # The regression: `SelectorError`'s own message prints the lookup's full
     # parameterised type instead of what it holds.
     message = try

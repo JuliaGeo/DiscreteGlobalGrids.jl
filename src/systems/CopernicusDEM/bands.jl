@@ -7,6 +7,7 @@
 """
     CopernicusDEMSystem(30)   # GLO-30, 1 arcsec latitude spacing
     CopernicusDEMSystem(90)   # GLO-90, 3 arcsec latitude spacing
+    CopernicusDEMSystem(30; manifold = Spherical())
 
 The Copernicus DEM lattice as a two-level `AbstractHierarchicalGridSystem`.
 
@@ -15,20 +16,29 @@ GLO-30 and 1200 for GLO-90. Any positive `N` divisible by 30 is structurally val
 
 `levels(sys) == 0:1`: level 0 is a 1°x1° tile, level 1 is a pixel.
 """
-struct CopernicusDEMSystem{N} <: DGG.AbstractHierarchicalGridSystem end
+struct CopernicusDEMSystem{N} <: DGG.AbstractHierarchicalGridSystem
+    manifold::DGG.Sphere
+    CopernicusDEMSystem{N}(; manifold::GOCore.Spherical=GOCore.Spherical()) where {N} =
+        new{N}(DGG.sphere(manifold))
+end
 
-function CopernicusDEMSystem(spacing::Integer)
-    spacing == 30 && return CopernicusDEMSystem{3600}()
-    spacing == 90 && return CopernicusDEMSystem{1200}()
+GOCore.best_manifold(sys::CopernicusDEMSystem) = sys.manifold
+
+function CopernicusDEMSystem(spacing::Integer; manifold::GOCore.Spherical=GOCore.Spherical())
+    spacing == 30 && return CopernicusDEMSystem{3600}(; manifold)
+    spacing == 90 && return CopernicusDEMSystem{1200}(; manifold)
     throw(ArgumentError(
         "Copernicus DEM ships GLO-30 and GLO-90; got a nominal spacing of $spacing m. " *
         "For a scaled twin, name the lattice directly: CopernicusDEMSystem{N}()"))
 end
 
-Base.show(io::IO, ::CopernicusDEMSystem{3600}) = print(io, "CopernicusDEMSystem(30)")
-Base.show(io::IO, ::CopernicusDEMSystem{1200}) = print(io, "CopernicusDEMSystem(90)")
-Base.show(io::IO, ::CopernicusDEMSystem{N}) where {N} =
-    print(io, "CopernicusDEMSystem{", N, "}()")
+_showname(::CopernicusDEMSystem{3600}) = "CopernicusDEMSystem(30"
+_showname(::CopernicusDEMSystem{1200}) = "CopernicusDEMSystem(90"
+_showname(::CopernicusDEMSystem{N}) where {N} = "CopernicusDEMSystem{$N}("
+Base.show(io::IO, sys::CopernicusDEMSystem) =
+    sys.manifold == GOCore.Spherical() ? print(io, _showname(sys), ")") :
+    print(io, _showname(sys), "; manifold = Spherical(; radius = ",
+        sys.manifold.radius, "))")
 
 "Latitude intervals per degree: 3600 for GLO-30, 1200 for GLO-90."
 lat_intervals(::CopernicusDEMSystem{N}) where {N} = N
@@ -152,7 +162,7 @@ tilebase(sys::CopernicusDEMSystem{N}, r::Integer, q::Integer) where {N} =
     tables(sys).rowbase[Int(r) + 1] + Int64(q) * ncols(sys, r) * Int64(N)
 
 """
-    tilecell(sys, lat_s, lon_w) -> LevelIndex
+    tilecell(sys, lat_s, lon_w) -> LevelCell
 
 The level-0 tile whose lower-left integer-degree corner is `(lat_s, lon_w)`, as
 encoded by AWS filenames: `N50_00_E006_00` is `(50, 6)`.
@@ -160,7 +170,7 @@ encoded by AWS filenames: `N50_00_E006_00` is `(50, 6)`.
 function tilecell(::CopernicusDEMSystem, lat_s::Integer, lon_w::Integer)
     -90 <= lat_s <= 89 || throw(ArgumentError("tile latitude $lat_s is outside -90:89"))
     -180 <= lon_w <= 179 || throw(ArgumentError("tile longitude $lon_w is outside -180:179"))
-    return DGG.LevelIndex(0, tileordinal(_row(lat_s), _col(lon_w)))
+    return DGG.LevelCell(0, tileordinal(_row(lat_s), _col(lon_w)))
 end
 
 """
@@ -169,18 +179,18 @@ end
 The lower-left integer degree corner of the tile `c` (level 0) or of the tile
 containing the pixel `c` (level 1). Inverse of [`tilecell`](@ref).
 """
-function tilecorner(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function tilecorner(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     r, q, _, _ = decode(sys, c)
     return (_lat_s(r), _lon_w(q))
 end
 
 """
-    pixelcell(sys, tile, j, i) -> LevelIndex
+    pixelcell(sys, tile, j, i) -> LevelCell
 
 The level-1 cell of the pixel at raster row `j` (0-based, **north row first**) and
 raster column `i` (0-based, west to east) of `tile`.
 """
-function pixelcell(sys::CopernicusDEMSystem{N}, tile::DGG.LevelIndex,
+function pixelcell(sys::CopernicusDEMSystem{N}, tile::DGG.LevelCell,
         j::Integer, i::Integer) where {N}
     DGG.level(tile) == 0 || throw(ArgumentError(
         "$tile is not a level-0 tile, so it has no raster of its own"))
@@ -188,7 +198,7 @@ function pixelcell(sys::CopernicusDEMSystem{N}, tile::DGG.LevelIndex,
     nc = ncols(sys, r)
     0 <= j < N || throw(ArgumentError("raster row $j is outside 0:$(N - 1)"))
     0 <= i < nc || throw(ArgumentError("raster column $i is outside 0:$(nc - 1)"))
-    return DGG.LevelIndex(1, tilebase(sys, r, q) + Int64(j) * nc + Int64(i))
+    return DGG.LevelCell(1, tilebase(sys, r, q) + Int64(j) * nc + Int64(i))
 end
 
 """
@@ -197,7 +207,7 @@ end
 Tile row, tile column, and — for a level-1 cell — raster row and column within the
 tile. A level-0 cell returns `(r, q, 0, 0)`.
 """
-function decode(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex) where {N}
+function decode(sys::CopernicusDEMSystem{N}, c::DGG.LevelCell) where {N}
     index = _checked_index(sys, c)
     if DGG.level(c) == 0
         r, q = divrem(index, Int64(NCOLS_TILES))
@@ -213,10 +223,10 @@ function decode(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex) where {N}
 end
 
 # Reject invalid ids and levels; `globalindex` returns `nothing` instead.
-@inline function _checked_index(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+@inline function _checked_index(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     l = DGG.level(c)
     n = DGG.ncells(sys, l)
-    0 <= c.index < n || throw(ArgumentError(
-        "Copernicus DEM id $(c.index) is out of range 0:$(n - 1) at level $l"))
-    return c.index
+    0 <= c.cell_number < n || throw(ArgumentError(
+        "Copernicus DEM id $(c.cell_number) is out of range 0:$(n - 1) at level $l"))
+    return c.cell_number
 end

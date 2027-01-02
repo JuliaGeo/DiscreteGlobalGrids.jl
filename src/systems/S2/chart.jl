@@ -16,7 +16,7 @@
 # - Row-major id — 0-BASED: `face * nside² + iy * nside + ix`.
 # - Hilbert id — 0-BASED: `face * nside² + hilbert_position`, which at
 #   `nside = 2^level` is exactly the SCAFFOLD ORDINAL this system's canonical
-#   `LevelIndex` carries (`face * 4^level + hilbert_position`).
+#   `LevelCell` carries (`face * 4^level + hilbert_position`).
 #
 # Both ids are 0-based; complete-grid index is `id + 1`. Argument order is
 # `(ix, iy, face, nside)` and inverse codecs take the id first.
@@ -330,7 +330,7 @@ must be a power of two — throws `ArgumentError` otherwise.
 
 The id is `face * nside² + hilbert_position`, i.e. the **scaffold ordinal**
 `face * 4^level + hilbert_position` that this system's canonical
-[`LevelIndex`](@ref) carries. Within a face the position is built two bits per
+[`LevelCell`](@ref) carries. Within a face the position is built two bits per
 level, most significant first, by walking [`IJ_TO_POS`](@ref) and advancing the
 orientation state through [`POS_TO_ORIENTATION`](@ref); odd faces start at
 `SWAP_MASK`.

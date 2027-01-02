@@ -58,7 +58,7 @@ Base.show(io::IO, ::MIME"text/plain", t::AdjacencyTable) = show(io, t)
 
 """
     haloindices(t::AdjacencyTable) -> Vector{Int}
-    halocells(t::AdjacencyTable) -> Vector{<:AbstractCellIndex}
+    halocells(t::AdjacencyTable) -> Vector{<:AbstractCellID}
 
 The second half of the buffer `t`'s entries address, as complete-level global
 indices or as cell ids: slot `length(t) + j` of a row is element `j` of these,
@@ -72,7 +72,7 @@ resolves ids from the indices on each call.
 haloindices(t::AdjacencyTable) = t.halo
 
 @doc (@doc haloindices)
-halocells(t::AdjacencyTable) = [cellindex(t.grid, p) for p in t.halo]
+halocells(t::AdjacencyTable) = [cell_id(t.grid, p) for p in t.halo]
 
 # ===========================================================================
 # The three row shapes
@@ -155,7 +155,7 @@ function _adjacency_rows(cv::CellVector, conn::Connectivity, shape, thr)
     offsets = Vector{Int}(undef, n + 1)
     @inbounds offsets[1] = 1
     n == 0 && return (offsets, Int[])
-    cap = _capacity(system(cv), conn)
+    cap = _capacity(cv.grid, conn)
     ranges = thr isa GOCore.True ? _chunk_ranges(n) : [1:n]
     parts = Vector{Vector{Int}}(undef, length(ranges))
     if thr isa GOCore.True
@@ -201,8 +201,8 @@ function _adjacency_chunk(cv::CellVector, conn::Connectivity, r::UnitRange{Int},
     sizehint!(loc, length(r) * _hint_degree(cap))
     for k in r
         wj = _advance(w, wj, k)
-        c = cellindex(cv.grid, _leaf_at(w, wj, k))
-        for nb in neighbors(cv.grid, c, 1; connectivity = conn)
+        c = cell_id(cv.grid, _leaf_at(w, wj, k))
+        for nb in disc_ids(cv.grid, c, 1, conn)
             # Cannot be `nothing`: `nb` is a cell OF the complete level, which
             # is the grid it came from.
             p = globalindex(cv.grid, nb)::Int
@@ -218,7 +218,7 @@ end
 # The verb
 # ===========================================================================
 
-function adjacency(region::Region; halo::Union{Integer,Symbol} = 0,
+function adjacency(region; halo::Union{Integer,Symbol} = 0,
         connectivity::Connectivity = Vertex(), threaded = true)
     cv = CellVector(region)
     thr = GOCore.booltype(threaded)
@@ -237,18 +237,18 @@ function adjacency(region::Region; halo::Union{Integer,Symbol} = 0,
         connectivity, threaded)
 end
 
-function adjacency(region::Region, hpos::AbstractVector{<:Integer};
+function adjacency(region, halo_indices::AbstractVector{<:Integer};
         connectivity::Connectivity = Vertex(), threaded = true)
-    Helpers.strictly_increasing(hpos) || _adjacency_unsorted()
+    Helpers.strictly_increasing(halo_indices) || _adjacency_unsorted()
     cv = CellVector(region)
-    shape = BufferedRows(hpos, length(cv))
+    shape = BufferedRows(halo_indices, length(cv))
     offsets, indices = _adjacency_rows(cv, connectivity, shape,
         GOCore.booltype(threaded))
-    return AdjacencyTable(offsets, indices, length(cv), collect(Int, hpos),
+    return AdjacencyTable(offsets, indices, length(cv), collect(Int, halo_indices),
         cv.grid, :buffer)
 end
 
 # Passing the walk itself is the mistake the lazy design invites, so it is a
 # message rather than a `MethodError`.
-adjacency(::Region, ::Union{SubtreeHaloIterator,SubsetHaloIterator,
+adjacency(region, ::Union{SubtreeHaloIterator,SubsetHaloIterator,
     HaloIndexIterator}; kw...) = _adjacency_lazy()

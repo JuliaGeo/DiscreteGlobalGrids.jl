@@ -208,7 +208,7 @@ tile's own index order: raster row `j` north first, column `i` west to east,
 Posts are pixel-is-point: column `i` sits at `lon_w + i/ncols`, row `j` at
 `lat_s + 1 - j/nrows`.
 """
-function synthetic_tile(sys, tile::DGG.LevelIndex, mask)
+function synthetic_tile(sys, tile::DGG.LevelCell, mask)
     lat_s, lon_w = CD.tilecorner(sys, tile)
     nc = Int(CD.ncols_at(sys, lat_s))
     nrows = Int(CD.lat_intervals(sys))
@@ -262,8 +262,8 @@ end
 @inline function hassource(s::SourceMask, p::GO.UnitSphericalPoint)
     lon, lat = US.GeographicFromUnitSphere()(p)
     island(s.mask, lon, lat) || return false
-    t = DGG.cellat(s.g0, p)
-    return t !== nothing && Int(t.index) in s.listed
+    i = DGG.cellat(s.g0, p)
+    return i !== nothing && Int(DGG.cell_id(s.g0, i).cell_number) in s.listed
 end
 
 """
@@ -341,7 +341,7 @@ function verify(config, sys7, layout, chunks, sm, real, dem, written)
         for k in 1:stride:length(vals)
             c = cells[k]
             # Only cells fed exclusively by synthetic tiles have an oracle.
-            Int(DGG.cellat(g0, DGG.cell_centroid(g12, c)).index) in keys(real) && continue
+            Int(DGG.cell_id(g0, DGG.cellat(g0, DGG.cell_centroid(g12, c))).cell_number) in keys(real) && continue
             kind = cellsource(g12, c, sm)
             if kind === :none
                 nnone += 1
@@ -394,10 +394,11 @@ function verify(config, sys7, layout, chunks, sm, real, dem, written)
     # longitude but that degree pinches to nothing at 90°, so the S90 row is 360
     # slivers meeting at a point — the one degenerate source geometry.
     for (o, _) in sort!(collect(real))
-        t = DGG.LevelIndex(0, o)
+        t = DGG.LevelCell(0, o)
         lat, lon = CD.tilecorner(dem.builder.sys, t)
-        c = DGG.cellat(g12, US.UnitSphereFromGeographic()((lon + 0.5, lat + 0.5)))
-        c === nothing && continue
+        i = DGG.cellat(g12, US.UnitSphereFromGeographic()((lon + 0.5, lat + 0.5)))
+        i === nothing && continue
+        c = DGG.cell_id(g12, i)
         ch = DGG.columnindex(layout, DGG.ancestor(sys7, c, ancestor))
         ch in written || continue
         stack = DGG.dggread(storepath; ancestors = [DGG.columncell(layout, ch)])

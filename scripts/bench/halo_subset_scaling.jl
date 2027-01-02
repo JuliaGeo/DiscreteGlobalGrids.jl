@@ -22,12 +22,12 @@ best(f, reps = 3) = minimum(begin
 end for _ in 1:reps)
 
 sys = HEALPixSystem()
-root = cellindex(levelgrid(sys, 0), 1)
+root = cell_id(levelgrid(sys, 0), 1)
 
 # Stable control that does not use the subset path.
-whole = subtree(sys, root, 10)
+whole = descendant_grid(sys, root, 10)
 control = best(() -> collect(halo(whole)))
-@printf("control  halo(subtree(HEALPix, level-0 root, l = 10))  %8.3f ms\n\n", control)
+@printf("control  halo(descendant_grid(HEALPix, level-0 root, l = 10))  %8.3f ms\n\n", control)
 
 # Former batching boundary.
 
@@ -35,7 +35,7 @@ println("the batch cliff — a contiguous block of the level-8 grid")
 @printf("%10s %10s %10s %8s\n", "members", "halo", "ms", "xctl")
 grid8 = levelgrid(sys, 8)
 for n in (2047, 2048, 2049, 4096)
-    pg = PartialGrid(sys, 8, [cellindex(grid8, p) for p in 1:n])
+    pg = PartialGrid(sys, 8, [cell_id(grid8, p) for p in 1:n])
     h = length(collect(halo(pg)))
     ms = best(() -> collect(halo(pg)))
     @printf("%10d %10d %10.3f %8.1f\n", n, h, ms, ms / control)
@@ -46,7 +46,7 @@ end
 function holed(sys, c, l)
     r = descendant_range(sys, c, l)
     g = levelgrid(sys, l)
-    ids = [cellindex(g, p) for p in r]
+    ids = [cell_id(g, p) for p in r]
     deleteat!(ids, length(ids) ÷ 2)          # create an interior halo component
     return PartialGrid(sys, l, ids; root = c)
 end
@@ -61,9 +61,9 @@ for l in 5:10
     h = length(collect(halo(pg)))
     mg = best(() -> collect(halo(pg)))
     mv = best(() -> collect(halo(cv)))
-    push!(ns, length(pg.ids)); push!(halos, h); push!(tg, mg); push!(tv, mv)
+    push!(ns, ncells(pg)); push!(halos, h); push!(tg, mg); push!(tv, mv)
     @printf("%4d %10d %8d %10.3f %8.1f %10.3f %8.1f\n",
-        l, length(pg.ids), h, mg, mg / control, mv, mv / control)
+        l, ncells(pg), h, mg, mg / control, mv, mv / control)
 end
 
 slope(x, y) = ((n = length(x); mx = sum(log, x) / n; my = sum(log, y) / n);
@@ -77,7 +77,7 @@ println("(a walk sized by the input reads ~1.0 and ~2.0; one sized by the")
 println(" answer reads ~0.5 and ~1.0 — the halo of a block is its perimeter.")
 println(" The two containers differ by their membership search: a `CellVector`")
 println(" keeps a holed subtree as two windows, so its search is O(1) here,")
-println(" while a `PartialGrid` binary-searches an id vector that is growing.)")
+println(" while a `PartialGrid` binary-searches an index vector that is growing.)")
 
 # Scattered subsets have no compact boundary to follow.
 # A subset scattered uniformly over the whole sphere has a halo of the same
@@ -92,7 +92,7 @@ rng = MersenneTwister(7)
 for frac in (0.02, 0.1, 0.5)
     k = round(Int, ncells(grid7) * frac)
     ps = sort(randperm(rng, ncells(grid7))[1:k])
-    pg = PartialGrid(sys, 7, [cellindex(grid7, p) for p in ps])
+    pg = PartialGrid(sys, 7, [cell_id(grid7, p) for p in ps])
     cv = CellVector(pg)
     h = length(collect(halo(cv)))
     mg = best(() -> collect(halo(pg)))

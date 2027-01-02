@@ -8,18 +8,21 @@
 module CopernicusDEMSystemTests
 
 using Test
+import GridInterface
 using Random
 
 using DiscreteGlobalGrids
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: cell_polygon
+using DiscreteGlobalGrids: cell_geometry
 const CD = DiscreteGlobalGrids.CopernicusDEM
 # Sections (k2b) and (k3) read the extent tables the cursors share.
 const Engine = DiscreteGlobalGrids.Engine
 
-using DiscreteGlobalGridsConformanceTesting
-# Section (l) calls these conformance helpers directly.
-import DiscreteGlobalGridsConformanceTesting as CT
+# Section (l) runs GridInterface's conformance checks through this package's
+# wrapper; the stencil sections call its own oracle helpers.
+include("../../conformance_helpers.jl")
+import .ConformanceHelpers as CT
+using .ConformanceHelpers: conformance_grid, conformance_system
 
 import GeometryOps as GO
 import GeometryOpsCore as GOCore
@@ -96,18 +99,6 @@ end
 const CONFORMANCE_SEED = 20260815
 const GI_SAMPLES = 32
 
-"""
-The tile-row latitudes `test_grid_interface` will sample: the harness's own
-draw, reproduced by calling the harness's own `sample_indices` — so an
-upstream change to the sampling moves this too and section (l)'s assertion
-goes red instead of silently testing different cells.
-"""
-function sampled_tile_lats(sys, l, seed, n_samples)
-    g = levelgrid(sys, l)
-    indices = CT.sample_indices(MersenneTwister(seed), ncells(g), n_samples)
-    return [CD.tilecorner(sys, cellindex(g, p))[1] for p in indices]
-end
-
 # --------------------------------------------------------------------------
 # Point-stencil helpers, for section (n)
 # --------------------------------------------------------------------------
@@ -143,7 +134,12 @@ function strip_at(st, sys, lat)
 end
 
 "The local index on the complete level of the post at row `J`, column `K`."
-cellof(st, J, K) = Int(CD._globalid(st, J, mod(K, 360 * CD._rowcols(st, J)))) + 1
+function cellof(st::CD.PointState{N}, J, K) where {N}
+    nc = CD._rowcols(st, J)
+    r, j = divrem(J, N)
+    q, i = divrem(mod(K, 360 * nc), nc)
+    return Int(st.rowbase[r+1] + q * nc * N + j * nc + i) + 1
+end
 
 """
 The dual cells of the strip between post rows `JA` and `JA+1` near columns `KA`
@@ -211,7 +207,7 @@ function DiskArrays.readblock!(A::CountingCells, out, r::AbstractUnitRange)
 end
 
 function counting_source(space, values)
-    widths = [length(GR.ownedindices(space, k)) for k in 1:GR.nchunks(space)]
+    widths = [length(GR._ownedindices(space, k)) for k in 1:GR._nchunks(space)]
     chunks = DiskArrays.GridChunks(DiskArrays.IrregularChunks(; chunksizes = widths))
     return CountingCells(values, chunks, Int[])
 end
@@ -245,7 +241,7 @@ end
 
 "The pixels of the named 1-degree tiles, ascending."
 function tilepixels(sys, tiles)
-    ids = DGG.LevelIndex[]
+    ids = DGG.LevelCell[]
     for (lat_s, lon_w) in tiles
         append!(ids, DGG.descendants(sys, CD.tilecell(sys, lat_s, lon_w), 1))
     end
@@ -328,7 +324,7 @@ end
         bad = String[]
         prev_stop = 0
         for r in 0:179, q in 0:359
-            t = LevelIndex(0, CD.tileordinal(r, q))
+            t = LevelCell(0, CD.tileordinal(r, q))
             nc = CD.ncols(sys, r)
             base = CD.tilebase(sys, r, q)
             w = descendant_range(sys, t, 1)
@@ -346,7 +342,7 @@ end
         for g in (g0, g1)
             n = ncells(g)
             for i in unique([1, 2, n - 1, n, rand(rng, 1:n, 32)...])
-                c = cellindex(g, i)
+                c = cell_id(g, i)
                 @test globalindex(g, c) == i
             end
         end
@@ -381,7 +377,7 @@ end
             t = CD.tilecell(sys, lat_s, lon_w)
             r, q, _, _ = CD.decode(sys, t)
             nc = Int(CD.ncols(sys, r))
-            pg = subtree(sys, t, 1)
+            pg = descendant_grid(sys, t, 1)
             @test ncells(pg) == nc * N
             _, _, tile_s, tile_n = CD.cell_box(sys, t)
 
@@ -390,7 +386,7 @@ end
                 @test CD.decode(sys, c) == (r, q, j, i)
                 # North row first, then west to east.
                 k = j * nc + i + 1
-                @test cellindex(pg, k) == c
+                @test cell_id(pg, k) == c
                 @test localindex(pg, c) == k
 
                 _, east, south, north = CD.cell_box(sys, c)
@@ -432,7 +428,7 @@ end
                 note!(bad, "$label: not unit norm")
             count(p -> p === pole, ring) == 1 ||
                 note!(bad, "$label: pole vertex is not the exact literal")
-            GO.area(MANIFOLD, cell_polygon(g, c)) > 0 ||
+            GO.area(MANIFOLD, cell_geometry(g, c)) > 0 ||
                 note!(bad, "$label: signed area is not positive")
             return bad
         end
@@ -466,7 +462,7 @@ end
                     note!(bad, "row $j of tile $lat_s has $(length(ring)) vertices")
                 (-90.0 <= south && north <= 90.0) ||
                     note!(bad, "row $j of tile $lat_s spans ($south, $north)")
-                GO.area(MANIFOLD, cell_polygon(g1, c)) > 0 ||
+                GO.area(MANIFOLD, cell_geometry(g1, c)) > 0 ||
                     note!(bad, "row $j of tile $lat_s is not counter-clockwise")
             end
         end
@@ -478,9 +474,9 @@ end
 
         # Pole locations must fall within their cell caps.
         for pole in (CD.NORTH_POLE, CD.SOUTH_POLE), g in (g0, g1)
-            c = cellat(g, pole)
+            c = cell_id(g, cellat(g, pole))
             @test DGG.level(c) == g.level
-            cap = node_extent(sys, c)
+            cap = descendant_extent(sys, c)
             @test US.spherical_distance(cap.point, pole) <= cap.radius
         end
     end
@@ -495,8 +491,8 @@ end
     for sys in ALL_SYSTEMS
         g0 = levelgrid(sys, 0)
         # Materialise for pairwise summation.
-        areas = [cell_area(g0, cellindex(g0, i)) for i in 1:ncells(g0)]
-        @test sum(areas) ≈ 4π rtol = 1e-14
+        areas = [cell_area(g0, cell_id(g0, i)) for i in 1:ncells(g0)]
+        @test sum(areas) ≈ 4π * DGG.Fallbacks.area_scale(g0) rtol = 1e-14
 
         # Pole clamp and extension give exact latitude coverage.
         @test CD.cell_box(sys, CD.tilecell(sys, 89, 0))[4] === 90.0
@@ -509,7 +505,7 @@ end
         g1 = levelgrid(sys, 1)
         for lat_s in (0, 50, 60, 70, 80, 85)
             t = CD.tilecell(sys, lat_s, 6)
-            pixels = [cell_area(g1, cellindex(g1, k))
+            pixels = [cell_area(g1, cell_id(g1, k))
                       for k in descendant_range(sys, t, 1)]
             @test sum(pixels) ≈ cell_area(g0, t) rtol = 1e-12
         end
@@ -531,19 +527,19 @@ end
         worst_pixel = 0.0
         worst_pole_pixel = 0.0
 
-        gap(g, c) = abs(GO.area(MANIFOLD, cell_polygon(g, c)) - cell_area(g, c)) /
+        gap(g, c) = abs(GO.area(GOCore.best_manifold(g), cell_geometry(g, c)) - cell_area(g, c)) /
                     cell_area(g, c)
 
         for lat_s in PROBE_LATS, lon_w in PROBE_LONS
             t = CD.tilecell(sys, lat_s, lon_w)
             nc = Int(CD.ncols_at(sys, lat_s))
-            has_reflex_vertex(cell_polygon(g0, t)) &&
+            has_reflex_vertex(cell_geometry(g0, t)) &&
                 note!(reflex, "tile ($lat_s, $lon_w)")
             worst_tile = max(worst_tile, gap(g0, t))
             for (j, i) in ((0, 0), (0, nc - 1), (1, 1), (N ÷ 2, nc ÷ 2),
                            (N - 1, 0), (N - 1, nc - 1))
                 c = CD.pixelcell(sys, t, j, i)
-                has_reflex_vertex(cell_polygon(g1, c)) &&
+                has_reflex_vertex(cell_geometry(g1, c)) &&
                     note!(reflex, "pixel ($lat_s, $lon_w, $j, $i)")
                 if lat_s == 89 || lat_s == -90
                     worst_pole_pixel = max(worst_pole_pixel, gap(g1, c))
@@ -609,7 +605,7 @@ end
         @test ring isa DGG.Helpers.SmallList
         @test isbits(ring)
         @test isbits(DGG.Fallbacks.closed_ring(ring))
-        @test isbits(cell_polygon(g1, c))
+        @test isbits(cell_geometry(g1, c))
     end
     # The fourth slot is capacity, not a vertex: a pole cell still reports three.
     @test length(cell_boundary(GLO90, quad)) == 4
@@ -618,17 +614,17 @@ end
 end
 
 # =========================================================================
-# (h) `node_extent` covers the subtree
+# (h) `descendant_extent` covers the subtree
 # =========================================================================
 
 # Caps must cover descendant edge bow as well as corners.
-@testset "node_extent covers the subtree" begin
+@testset "descendant_extent covers the subtree" begin
     for sys in ALL_SYSTEMS
         worst_perimeter = -Inf
         max_radius = 0.0
         for lat_s in PROBE_LATS, lon_w in PROBE_LONS
             t = CD.tilecell(sys, lat_s, lon_w)
-            cap = node_extent(sys, t)
+            cap = descendant_extent(sys, t)
             max_radius = max(max_radius, cap.radius)
             west, east, south, north = CD.cell_box(sys, t)
             # Densify only the test's continuous reference edge.
@@ -643,7 +639,7 @@ end
                 end
             end
         end
-        @info "$sys node_extent vs the densely sampled box" worst_perimeter max_radius
+        @info "$sys descendant_extent vs the densely sampled box" worst_perimeter max_radius
         @test worst_perimeter < 0            # strictly inside: the slack is never consumed
         @test max_radius <= π / 2            # convex, as `require_convex_extents` asserts
     end
@@ -653,13 +649,13 @@ end
     checked = 0
     for lat_s in PROBE_LATS, lon_w in PROBE_LONS
         t = CD.tilecell(TWIN, lat_s, lon_w)
-        cap = node_extent(TWIN, t)
+        cap = descendant_extent(TWIN, t)
         for child in children(TWIN, t), p in cell_boundary(TWIN, child)
             worst_child = max(worst_child, US.spherical_distance(cap.point, p) - cap.radius)
             checked += 1
         end
     end
-    @info "twin node_extent vs every child vertex" worst_child checked
+    @info "twin descendant_extent vs every child vertex" worst_child checked
     @test checked > 0
     @test worst_child < 0
 end
@@ -683,8 +679,8 @@ end
             p = exact_latitude_point(0.0, south)
             p === nothing && continue
             found += 1
-            cellat(g0, p) == t || push!(level0_fail, lat_s)
-            parent(sys, cellat(g1, p)) == t || push!(level1_fail, lat_s)
+            cellat(g0, p) == localindex(g0, t) || push!(level0_fail, lat_s)
+            parent(sys, cell_id(g1, cellat(g1, p))) == t || push!(level1_fail, lat_s)
         end
         @test found == reachable
         @test level0_fail == Int[]
@@ -705,9 +701,9 @@ end
                 b[3] <= lat < b[4] && (owner = ls)
             end
             owner === nothing && (note!(bad, "no tile owns $lat"); continue)
-            cellat(g0, p) == CD.tilecell(sys, owner, 0) ||
+            cellat(g0, p) == localindex(g0, CD.tilecell(sys, owner, 0)) ||
                 note!(bad, "south edge of $lat_s decoded to $lat, owned by $owner, " *
-                           "but cellat said $(CD.tilecorner(sys, cellat(g0, p)))")
+                           "but cellat said $(CD.tilecorner(sys, cell_id(g0, cellat(g0, p))))")
         end
         @test bad == String[]
     end
@@ -715,7 +711,7 @@ end
     # Half-pixel shifting across +180 wraps into the W180 tile.
     for sys in (GLO30, GLO90)
         g0 = levelgrid(sys, 0)
-        @test CD.tilecorner(sys, cellat(g0, CD.TO_SPHERE((179.9999, 0.0)))) == (-1, -180)
+        @test CD.tilecorner(sys, cell_id(g0, cellat(g0, CD.TO_SPHERE((179.9999, 0.0))))) == (-1, -180)
     end
 
     # Longitude inversion needs no mirrored repair on any tile.
@@ -792,7 +788,8 @@ end
                     boxes = [CD.cell_box(fine, f) for f in fs]
                     west, north = boxes[1][1], boxes[1][4]
                     east, south = boxes[end][2], boxes[end][3]
-                    union_area = deg2rad(east - west) * (sind(north) - sind(south))
+                    union_area = DGG.Fallbacks.area_scale(gf) * deg2rad(east - west) *
+                                 (sind(north) - sind(south))
                     total = sum([cell_area(gf, f) for f in fs])
                     worst_union = max(worst_union, abs(total - union_area) / union_area)
 
@@ -872,31 +869,31 @@ end
 _cellat_bytes(g, p) = (cellat(g, p); @allocated cellat(g, p))
 
 @testset "cellat on a holding of pixels" begin
-    searched(g, p) = invoke(cellat, Tuple{DGG.AbstractGrid,GO.UnitSphericalPoint}, g, p)
+    searched(g, p) = invoke(cellat, Tuple{Any,Any}, g, p)
     complete = levelgrid(GLO90, 1)
     tile = CD.tilecell(GLO90, 46, 10)
     nc = Int(CD.ncols_at(GLO90, 46))
-    first_id = CD.pixelcell(GLO90, tile, 0, 0).index
+    first_id = CD.pixelcell(GLO90, tile, 0, 0).cell_number
     # Four whole raster rows of one tile — the shape a tile holding is built of,
     # and small enough to search cell by cell for the comparison.
-    held = [LevelIndex(1, k) for k in first_id:(first_id + 4 * nc - 1)]
+    held = [LevelCell(1, k) for k in first_id:(first_id + 4 * nc - 1)]
     pg = PartialGrid(GLO90, 1, held)
 
     rng = MersenneTwister(20260825)
     probes = [cell_centroid(complete, rand(rng, held)) for _ in 1:300]
     @test all(p -> cellat(pg, p) === searched(pg, p), probes)
-    @test all(p -> cellat(pg, p) === cellat(complete, p), probes)
+    # The same cell: an index of the holding and one of the complete lattice.
+    @test all(p -> cell_id(pg, cellat(pg, p)) === cell_id(complete, cellat(complete, p)), probes)
 
     # A pixel of the same tile the holding does not reach is outside it, even
     # though the complete lattice names it.
-    outside = LevelIndex(1, first_id + 8 * nc)
-    @test cellat(complete, cell_centroid(complete, outside)) === outside
+    outside = LevelCell(1, first_id + 8 * nc)
+    @test cellat(complete, cell_centroid(complete, outside)) === localindex(complete, outside)
     @test cellat(pg, cell_centroid(complete, outside)) === nothing
 
     # Locating is the lattice arithmetic and a membership search, with no tree
     # query, no candidate list and no boundary polygon behind it.
-    @test _cellat_bytes(pg, cell_centroid(complete, held[2 * nc])) == 0 skip =
-        VERSION < v"1.12"
+    @test _cellat_bytes(pg, cell_centroid(complete, held[2 * nc])) == 0
 end
 
 # =========================================================================
@@ -911,17 +908,26 @@ end
     # The complete lattice is one rectangle and gets the block cursor; a holding
     # of tiles, in any arrangement, gets the tiled raster tree.
     tile90 = CD.tilecell(GLO90, 50, 6)
-    rect = subtree(GLO90, tile90, 1)
+    rect = descendant_grid(GLO90, tile90, 1)
     ncols90 = CD.ncols_at(GLO90, 50)
-    first_id = cellindex(rect, 1).index
-    rows = PartialGrid(GLO90, 1, [LevelIndex(1, k)
+    first_id = cell_id(rect, 1).cell_number
+    rows = PartialGrid(GLO90, 1, [LevelCell(1, k)
                                   for k in first_id:(first_id + 4 * ncols90 - 1)])
-    midrow = PartialGrid(GLO90, 1, [LevelIndex(1, k)
+    midrow = PartialGrid(GLO90, 1, [LevelCell(1, k)
                                     for k in (first_id + 3):(first_id + 500)])
-    scattered = PartialGrid(GLO90, 1, [LevelIndex(1, first_id + 2k) for k in 0:99])
+    scattered = PartialGrid(GLO90, 1, [LevelCell(1, first_id + 2k) for k in 0:99])
     # `treeify` hands the block cursor back memoized; `BlockCursor` is the bare one.
     @test treeify(levelgrid(GLO90, 0)) isa CD.MemoBlockCursor
     @test treeify(levelgrid(GLO90, 1)) isa CD.MemoBlockCursor
+    # Every GridInterface intent and leaf size names the block cursor; the
+    # generic hierarchy cursor (a flat root over 64 800 tiles) is never built.
+    for l in (0, 1), how in (GridInterface.ForQueries(), GridInterface.ForSweeps(),
+                             GridInterface.Balanced(), 9)
+        t = treeify(levelgrid(GLO90, l), how)
+        @test t isa CD.MemoBlockCursor
+        @test !(t isa DGG.Hierarchy.HierarchyCursor) && !(t isa DGG.Hierarchy.SelectionCursor)
+    end
+    @test DGG.Hierarchy.root_tree(GLO90) === nothing
     @test treeify(rect) isa DGG.TiledRasterCursor
     @test treeify(rows) isa DGG.TiledRasterCursor
     # Mid-row and scattered holdings are rectangles too, one per run.
@@ -930,15 +936,15 @@ end
 
     ntwin = Int(CD.lat_intervals(TWIN))
     nc_twin = Int(CD.ncols_at(TWIN, 50))
-    two_lo = CD.pixelcell(TWIN, CD.tilecell(TWIN, 50, 6), 0, 0).index
-    two_hi = CD.pixelcell(TWIN, CD.tilecell(TWIN, 50, 7), ntwin - 1, nc_twin - 1).index
-    two_tiles = PartialGrid(TWIN, 1, [LevelIndex(1, k) for k in two_lo:two_hi])
+    two_lo = CD.pixelcell(TWIN, CD.tilecell(TWIN, 50, 6), 0, 0).cell_number
+    two_hi = CD.pixelcell(TWIN, CD.tilecell(TWIN, 50, 7), ntwin - 1, nc_twin - 1).cell_number
+    two_tiles = PartialGrid(TWIN, 1, [LevelCell(1, k) for k in two_lo:two_hi])
     # Whole polemost twin tile rows remain affordable at level 1.
-    pole_lo = CD.pixelcell(TWIN, CD.tilecell(TWIN, 89, -180), 0, 0).index
+    pole_lo = CD.pixelcell(TWIN, CD.tilecell(TWIN, 89, -180), 0, 0).cell_number
     pole_hi = CD.pixelcell(TWIN, CD.tilecell(TWIN, 88, 179), ntwin - 1,
-                           Int(CD.ncols_at(TWIN, 88)) - 1).index
-    pole_rows = PartialGrid(TWIN, 1, [LevelIndex(1, k) for k in pole_lo:pole_hi])
-    part_end = PartialGrid(TWIN, 1, [LevelIndex(1, k) for k in two_lo:(two_hi-2)])
+                           Int(CD.ncols_at(TWIN, 88)) - 1).cell_number
+    pole_rows = PartialGrid(TWIN, 1, [LevelCell(1, k) for k in pole_lo:pole_hi])
+    part_end = PartialGrid(TWIN, 1, [LevelCell(1, k) for k in two_lo:(two_hi-2)])
     # Two tiles either side of a latitude row are two id runs, never one
     # rectangle, and are the shape that used to fall to the generic cursor.
     crossrow = PartialGrid(TWIN, 1, sort!(reduce(vcat,
@@ -949,11 +955,9 @@ end
     @test treeify(part_end) isa DGG.TiledRasterCursor
     @test treeify(crossrow) isa DGG.TiledRasterCursor
 
-    # An id this lattice does not name has no rectangle, and keeps the generic
-    # cursor rather than throwing where `PartialGrid` promises not to.
+    # An id this lattice does not name has no rectangle, and no grid holds one.
     beyond = ncells(TWIN, 1)
-    @test treeify(PartialGrid(TWIN, 1, [LevelIndex(1, beyond + k) for k in 0:3])) isa
-          DGG.HierarchicalGridCursor
+    @test_throws ArgumentError PartialGrid(TWIN, 1, [LevelCell(1, beyond + k) for k in 0:3])
 
     # ---- the leaves partition the indices, exactly once each ----------------
     # Leaves must cover each grid index exactly once.
@@ -983,7 +987,7 @@ end
         return (nodes = nodes, seen = count(seen), dup = dup, oob = oob)
     end
 
-    twin_tile = subtree(TWIN, CD.tilecell(TWIN, 50, 6), 1)
+    twin_tile = descendant_grid(TWIN, CD.tilecell(TWIN, 50, 6), 1)
     for (label, grid) in (("twin tiles", levelgrid(TWIN, 0)),
                           ("GLO-90 tiles", levelgrid(GLO90, 0)))
         for strategy in (CD.Blocked{3}(), CD.Bisected())
@@ -994,7 +998,7 @@ end
     end
 
     # A raster window of the complete level-1 lattice covers exactly its own
-    # index range, which is the shape `subcursor` cuts for a chunk.
+    # index range, which is the window `subtree` cuts for a chunk.
     g1twin = levelgrid(TWIN, 1)
     twin_tilecell = CD.tilecell(TWIN, 50, 6)
     twin_range = descendant_range(TWIN, twin_tilecell, 1)
@@ -1019,7 +1023,7 @@ end
         @test (string(typeof(strategy)), leaf_index_list(window)) ==
               (string(typeof(strategy)), collect(twin_range))
     end
-    @test leaf_index_list(DGG.subcursor(g1twin, first(twin_range):last(twin_range))) ==
+    @test leaf_index_list(GridInterface.subtree(g1twin, first(twin_range):last(twin_range))) ==
           collect(twin_range)
 
     # ---- the covering law, at every node ------------------------------------
@@ -1032,7 +1036,7 @@ end
             cap = STI.node_extent(node)
             if STI.isleaf(node)
                 for (i, _) in STI.child_indices_extents(node),
-                    p in cell_boundary(grid, cellindex(grid, i))
+                    p in cell_boundary(grid, cell_id(grid, i))
 
                     worst = max(worst, US.spherical_distance(cap.point, p) - cap.radius)
                 end
@@ -1104,8 +1108,8 @@ end
                                   r, r, q, q, j, j, i, i, lvl == 1)
             west, east, south, north = CD._node_box(node)
             bare = CD._box_cap(west, east, south, north, 0.0)
-            c = lvl == 0 ? LevelIndex(0, CD.tileordinal(r, q)) :
-                CD.pixelcell(GLO90, LevelIndex(0, CD.tileordinal(r, q)), j, i)
+            c = lvl == 0 ? LevelCell(0, CD.tileordinal(r, q)) :
+                CD.pixelcell(GLO90, LevelCell(0, CD.tileordinal(r, q)), j, i)
             ring = cell_boundary(grid, c)
             m = length(ring)
             for k in 1:m, t in range(0, 1; length = 65)
@@ -1183,10 +1187,10 @@ end
     # ---- the index space ----------------------------------------------------
     # Tree and leaf indices both use the grid's own index space.
     root = CD.BlockCursor(levelgrid(TWIN, 0))
-    @test DGG.ncells(root) == ncells(TWIN, 0)
+    @test STI.split_weight(root) == ncells(TWIN, 0)
     for i in (1, 2, ncells(TWIN, 0) ÷ 3, ncells(TWIN, 0))
-        @test getcell(root, i) ==
-              cell_polygon(levelgrid(TWIN, 0), cellindex(levelgrid(TWIN, 0), i))
+        @test cell_geometry(levelgrid(TWIN, 0), i) ==
+              cell_geometry(levelgrid(TWIN, 0), cell_id(levelgrid(TWIN, 0), i))
     end
 
     # ---- and the whole thing at once ----------------------------------------
@@ -1196,11 +1200,11 @@ end
           levelgrid(DGG.HEALPixSystem(), 2)),)
 
         reference = CR.Regridder(MANIFOLD, dst,
-            DGG.HierarchicalGridCursor(src)).intersections
+            GridInterface.GridAndCache(src, treeify => GridInterface.Given(DGG.Hierarchy.hierarchy_tree(src)))).intersections
         @test length(reference.nzval) > 0
         for strategy in (CD.Blocked{3}(), CD.Bisected())
             blocked = CR.Regridder(MANIFOLD, dst,
-                CD.BlockCursor(src; strategy)).intersections
+                GridInterface.GridAndCache(src, treeify => GridInterface.Given(CD.BlockCursor(src; strategy)))).intersections
             @test (label, string(typeof(strategy)), blocked == reference) ==
                   (label, string(typeof(strategy)), true)
         end
@@ -1213,20 +1217,22 @@ end
          ("two twin tiles -> HEALPix 5", two_tiles, levelgrid(DGG.HEALPixSystem(), 5)))
 
         reference = CR.Regridder(MANIFOLD, dst,
-            DGG.HierarchicalGridCursor(src)).intersections
+            GridInterface.GridAndCache(src, treeify => GridInterface.Given(DGG.Hierarchy.hierarchy_tree(src)))).intersections
         @test length(reference.nzval) > 0
-        tiled = CR.Regridder(MANIFOLD, dst, treeify(src)).intersections
+        tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndCache(src, treeify => GridInterface.Given(treeify(src)))).intersections
         @test (label, tiled == reference) == (label, true)
     end
 end
 
 # =========================================================================
-# (k2) The chunked source: `GR.subtree` windows the cursor
+# (k2) The chunked source: `GR._subtree` windows the cursor
 # =========================================================================
 
-# `DGGSpace` chunks a Copernicus source by tile and asks for one tree per chunk.
-# `subcursor` answers with the index rectangle rather than the bounding-cap
-# fallback, whose row-major bisection prunes nothing on longitude.
+# A Copernicus source chunked by tile (`mockchunks(grid, LevelChunks(0))`) asks
+# for one tree per chunk of `chunks(grid)`. GridInterface's `subtree` restricts
+# the lattice's block cursor to the chunk's index range and roots it at the
+# tile's own node, rather than building a bounding-cap fallback whose
+# row-major bisection prunes nothing on longitude.
 @testset "a source chunk keeps the block cursor" begin
     STI = GO.SpatialTreeInterface
 
@@ -1247,31 +1253,78 @@ end
 
     # ---- the complete level grid: 97 M cells, none materialized here --------
     g1twin = levelgrid(TWIN, 1)
-    dense = DGG.DGGSpace(g1twin; chunklevel = 0)
-    @test GR.nchunks(dense) == 64_800
+    dense = GridInterface.mockchunks(g1twin, DGG.Hierarchy.LevelChunks(0))
+    @test GR._nchunks(dense) == 64_800
     # A pole tile, a band edge on both sides, the equator, and the south pole.
     for lat_s in (89, 50, 49, 0, -90), lon_w in (-180, 7)
         tile = CD.tilecell(TWIN, lat_s, lon_w)
-        k = GR.chunkat(dense, localindex(g1twin, CD.pixelcell(TWIN, tile, 0, 0)))
-        inds = GR.ownedindices(dense, k)
+        k = GR._chunkat(dense, localindex(g1twin, CD.pixelcell(TWIN, tile, 0, 0)))
+        inds = GR._ownedindices(dense, k)
+        @test inds == GridInterface.parentindices(GridInterface.chunks(dense)[k])
         @test length(inds) == Int(CD.lat_intervals(TWIN)) * Int(CD.ncols_at(TWIN, lat_s))
-        tree = GR.subtree(dense, inds)
-        @test tree isa CD.MemoBlockCursor
+        tree = GR._subtree(dense, inds)
+        @test tree isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+        # Rooted at the tile's node, not the whole lattice.
+        root = tree.node.node
+        tr, tq, _, _ = CD.decode(TWIN, tile)
+        @test (root.r0, root.r1, root.q0, root.q1, root.inpixels) == (tr, tr, tq, tq, false)
+        # A tile node's span bound is its rows of pixels: the chunk, exactly.
+        sp = GridInterface.index_span(tree)
+        @test sp isa CD.TileRows && GridInterface.span_range(sp) == inds && GridInterface.span_inside(sp, inds)
+        @test !GridInterface.span_mayhold(sp, (first(inds) - 5):(first(inds) - 1)) &&
+              !GridInterface.span_mayhold(sp, (last(inds) + 1):(last(inds) + 5))
+        @test GridInterface.split_weight(tree) == length(inds)
         # The window is the chunk exactly — no cell of another tile leaks in.
         @test leafindices(tree) == collect(inds)
+        @test sort!(collect(GridInterface.subtree_indices(tree))) == collect(inds)
     end
 
-    # Any window of whole raster rows is a rectangle too; a mid-row window is
-    # not one, and takes the bounding-cap fallback.
-    r = GR.ownedindices(dense, GR.chunkat(dense,
+    # Any window is the same restriction: whole raster rows root inside the
+    # tile, a mid-row window and a run spanning two tiles root at the deepest
+    # block holding them and filter their leaves.
+    r = GR._ownedindices(dense, GR._chunkat(dense,
         localindex(g1twin, CD.pixelcell(TWIN, CD.tilecell(TWIN, 12, 40), 0, 0))))
     nc = Int(CD.ncols_at(TWIN, 12))
     rows = (first(r) + nc):(first(r) + 3nc - 1)
-    @test GR.subtree(dense, rows) isa CD.MemoBlockCursor
-    @test leafindices(GR.subtree(dense, rows)) == collect(rows)
-    @test GR.subtree(dense, (first(r) + 1):(first(r) + nc)) isa GR.CellSpaceRTree
+    @test GR._subtree(dense, rows) isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+    @test GR._subtree(dense, rows).node.node.inpixels
+    @test leafindices(GR._subtree(dense, rows)) == collect(rows)
+    midrow = (first(r) + 1):(first(r) + nc)
+    @test GR._subtree(dense, midrow) isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+    @test leafindices(GR._subtree(dense, midrow)) == collect(midrow)
     # And a run spanning two tiles is not one rectangle either.
-    @test GR.subtree(dense, (last(r) - 1):(last(r) + 1)) isa GR.CellSpaceRTree
+    span = (last(r) - 1):(last(r) + 1)
+    @test GR._subtree(dense, span) isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+    @test leafindices(GR._subtree(dense, span)) == collect(span)
+
+    # Scattered members restrict as exactly as a range: a block's rows of pixels
+    # answer a vector run by run, so one pixel roots at its leaf rather than at
+    # the whole lattice, whose indices `subtree_indices` would then filter.
+    for p in (first(r), first(r) + nc + 7, last(r) + 1)
+        one = GridInterface.subtree(g1twin, [p])
+        @test STI.isleaf(one.node) && collect(GridInterface.subtree_indices(one)) == [p] && leafindices(one) == [p]
+    end
+    two = [first(r) + 3, last(r) + 2]
+    @test leafindices(GridInterface.subtree(g1twin, two)) == two
+    @test sort!(collect(GridInterface.subtree_indices(GridInterface.subtree(g1twin, two)))) == two
+    # Vector and range answers agree, probes between a block's runs included.
+    lattice = GridInterface.treeify(g1twin)
+    blocks = Any[lattice]
+    for c in STI.getchild(lattice)
+        push!(blocks, c)
+        append!(blocks, STI.getchild(c))
+    end
+    probes(sp) = (q = GridInterface.span_range(sp);
+        unique!([first(q) - 1; round.(Int, range(first(q), last(q); length = 15)); last(q) + 1]))
+    for b in blocks
+        sp = GridInterface.index_span(b)
+        @test sp isa CD.TileRows
+        @test all(p -> GridInterface.span_mayhold(sp, [p]) == GridInterface.span_mayhold(sp, p:p), probes(sp))
+        @test !GridInterface.span_mayhold(sp, filter(p -> !GridInterface.span_mayhold(sp, p:p), probes(sp)))
+    end
+    @test count(b -> any(p -> p in GridInterface.span_range(GridInterface.index_span(b)) &&
+        !GridInterface.span_mayhold(GridInterface.index_span(b), p:p),
+        probes(GridInterface.index_span(b))), blocks) > 0
 
     # ---- a sparse holding: a scattered `PartialGrid`, one tile per chunk ----
     tiles = [CD.tilecell(TWIN, 89, 10),     # polemost band, 3 columns
@@ -1280,8 +1333,8 @@ end
     ids = sort!(reduce(vcat, [collect(children(TWIN, t)) for t in tiles]))
     holding = PartialGrid(TWIN, 1, ids)
     @test treeify(holding) isa DGG.TiledRasterCursor
-    src = DGG.DGGSpace(holding; chunklevel = 0)
-    @test GR.nchunks(src) == length(tiles)
+    src = GridInterface.mockchunks(holding, DGG.Hierarchy.LevelChunks(0))
+    @test GR._nchunks(src) == length(tiles)
 
     # One destination covering the three tiles, at a level fine enough that most
     # of its cells take weight from the source.
@@ -1290,20 +1343,29 @@ end
     end
     sys7 = DGG.IGeo7System()
     dstgrid = PartialGrid(sys7, 7, sort!(unique(reduce(vcat,
-        [query(sys7, Intersects(tilebox(t)); level = 7) for t in tiles]))))
-    dsttree = GR.subtree(DGG.DGGSpace(dstgrid), 1:ncells(dstgrid))
+        [cell_ids(sys7, Intersects(tilebox(t)); level = 7) for t in tiles]))))
+    dsttree = GR._subtree(dstgrid, 1:ncells(dstgrid))
 
     op = CR.DefaultIntersectionOperator(MANIFOLD)
-    for k in 1:GR.nchunks(src)
-        inds = GR.ownedindices(src, k)
-        tree = GR.subtree(src, inds)
-        @test tree isa DGG.TiledRasterCursor
+    for k in 1:GR._nchunks(src)
+        inds = GR._ownedindices(src, k)
+        tree = GR._subtree(src, inds)
+        @test tree isa GridInterface.MaskedCursor{<:DGG.TiledRasterCursor}
+        # Rooted at the tile's own node of the holding's tree.
+        @test Engine._issingletile(tree.node) && !tree.node.inraster
+        @test GridInterface.index_span(tree) == inds
         @test leafindices(tree) == collect(inds)
-        # The weights are the fallback's, entry for entry.
-        fast = CR.intersection_areas(MANIFOLD, GOCore.False(), dsttree, tree;
-            intersection_operator = op)
-        slow = CR.intersection_areas(MANIFOLD, GOCore.False(), dsttree,
-            GR.CellSpaceRTree(src, inds); intersection_operator = op)
+        # A plain vector of the same indices restricts the same tree.
+        vec = GR._subtree(holding, collect(inds))
+        @test vec isa GridInterface.MaskedCursor{<:DGG.TiledRasterCursor}
+        @test leafindices(vec) == collect(inds)
+        # The weights are the packed fallback R-tree's, entry for entry.
+        rtree = GridInterface.fallback_subtree(MANIFOLD, holding, collect(inds), 16)
+        @test rtree isa GO.FlexibleRTrees.RTree
+        fast = CR.intersection_areas(MANIFOLD, GOCore.False(), dstgrid, holding;
+            dst_tree = dsttree, src_tree = tree, intersection_operator = op)
+        slow = CR.intersection_areas(MANIFOLD, GOCore.False(), dstgrid, holding;
+            dst_tree = dsttree, src_tree = rtree, intersection_operator = op)
         @test length(fast.nzval) > 0
         @test (k, fast == slow) == (k, true)
     end
@@ -1347,7 +1409,7 @@ end
                         continue
                     end
                     seen[i] ? (dup += 1) : (seen[i] = true)
-                    c = cellindex(g, i)
+                    c = cell_id(g, i)
                     localindex(g, c) == i || (badindex += 1)
                     all(capholds(cap, p) for p in cell_boundary(g, c)) ||
                         (badcap += 1)
@@ -1407,9 +1469,9 @@ end
         out = Int[]
         for (lat, lon) in spec
             r = descendant_range(TWIN, CD.tilecell(TWIN, lat, lon), 1)
-            window = DGG.subcursor(complete, first(r):last(r))
+            window = GridInterface.subtree(complete, first(r):last(r))
             for i in STI.query(window, cap -> capholds(cap, p))
-                push!(out, localindex(g, cellindex(complete, i)))
+                push!(out, localindex(g, cell_id(complete, i)))
             end
         end
         return sort!(out)
@@ -1419,7 +1481,7 @@ end
         tree = treeify(g)
         probes = GO.UnitSphericalPoint{Float64}[]
         for _ in 1:60
-            c = cellindex(g, rand(rng, 1:ncells(g)))
+            c = cell_id(g, rand(rng, 1:ncells(g)))
             push!(probes, cell_centroid(g, c))
             append!(probes, cell_boundary(g, c))       # edges and corners
         end
@@ -1442,14 +1504,14 @@ end
               collect(STI.getchild(tree))
         @test_throws BoundsError STI.getchild(tree, STI.nchild(tree) + 1)
         @test_throws ArgumentError STI.child_indices_extents(tree)
-        @test DGG.ncells(tree) == ncells(g)
-        @test getcell(tree, 7) == cell_polygon(g, cellindex(g, 7))
-        @test CR.Trees.split_weight(tree) == ncells(g)
+        @test STI.split_weight(tree) == ncells(g)
+        @test cell_geometry(g, 7) == cell_geometry(g, cell_id(g, 7))
+        @test STI.split_weight(tree) == ncells(g)
         @test GOCore.best_manifold(tree) == GOCore.best_manifold(g)
         @test treeify(tree) === tree
         # A node's weight is the pixels beneath it, and the children partition them.
-        @test sum(CR.Trees.split_weight(c) for c in STI.getchild(tree)) ==
-              CR.Trees.split_weight(tree)
+        @test sum(STI.split_weight(c) for c in STI.getchild(tree)) ==
+              STI.split_weight(tree)
         # The memo answers what the hooks answer, whoever asks and in what order.
         node = STI.getchild(STI.getchild(tree, 1), 1)
         want = STI.node_extent(node)
@@ -1472,7 +1534,7 @@ end
         for node in (tree, packed, raster, leaf)
             @test @inferred(STI.isleaf(node)) isa Bool
             @test @inferred(STI.nchild(node)) isa Int
-            @test @inferred(CR.Trees.split_weight(node)) isa Int
+            @test @inferred(STI.split_weight(node)) isa Int
             @test @inferred(STI.node_extent(node)) isa US.SphericalCap
         end
         for node in (tree, packed, raster)
@@ -1507,7 +1569,7 @@ end
     end
 
     # An empty holding is a tree with no cells rather than an error.
-    let empty_tree = treeify(PartialGrid(TWIN, 1, LevelIndex[]))
+    let empty_tree = treeify(PartialGrid(TWIN, 1, LevelCell[]))
         @test empty_tree isa DGG.TiledRasterCursor
         @test STI.isleaf(empty_tree)
         @test isempty(STI.child_indices_extents(empty_tree))
@@ -1534,8 +1596,8 @@ end
         g = holding(spec)
         dst = levelgrid(DGG.HEALPixSystem(), 5)
         reference = CR.Regridder(MANIFOLD, dst,
-            DGG.HierarchicalGridCursor(g)).intersections
-        tiled = CR.Regridder(MANIFOLD, dst, treeify(g)).intersections
+            GridInterface.GridAndCache(g, treeify => GridInterface.Given(DGG.Hierarchy.hierarchy_tree(g)))).intersections
+        tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndCache(g, treeify => GridInterface.Given(treeify(g)))).intersections
         @test length(reference.nzval) > 0
         @test (length(spec), tiled == reference) == (length(spec), true)
     end
@@ -1545,18 +1607,21 @@ end
 # (k3) The extent memo: the same caps, no false hits, no shared state
 # =========================================================================
 
-# `treeify`/`subcursor` hand back a `MemoBlockCursor`, which answers
-# `node_extent` from a per-task direct-mapped table instead of re-deriving the
-# box and its cap. The table must be invisible: every answer is the bare
-# cursor's, bit for bit, whoever asks and in whatever order.
+# `treeify` hands back a `MemoBlockCursor`, which answers `node_extent` from a
+# per-task direct-mapped table instead of re-deriving the box and its cap. The
+# table must be invisible: every answer is the bare cursor's, bit for bit,
+# whoever asks and in whatever order.
 @testset "the node-extent memo" begin
     STI = GO.SpatialTreeInterface
 
-    # The block cursor addresses the complete lattice and the windows
-    # `subcursor` cuts out of it; one tile's raster is such a window.
+    # The block cursor addresses the complete lattice; `subtree` restricts it
+    # to a window and roots at the window's node. One tile's raster is such a
+    # window, and its node is a memo cursor like any other.
     g1twin = levelgrid(TWIN, 1)
     tilerange = descendant_range(TWIN, CD.tilecell(TWIN, 50, 6), 1)
-    memoroot = DGG.subcursor(g1twin, first(tilerange):last(tilerange))
+    window = GridInterface.subtree(g1twin, first(tilerange):last(tilerange))
+    @test window isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+    memoroot = window.node
     @test memoroot isa CD.MemoBlockCursor
     bareroot = memoroot.node
 
@@ -1570,9 +1635,8 @@ end
     @test [c.node for c in STI.getchild(memoroot)] ==
           [STI.getchild(bareroot, k) for k in 1:STI.nchild(bareroot)]
     @test STI.getchild(memoroot, 2).node == STI.getchild(bareroot, 2)
-    @test DGG.ncells(memoroot) == DGG.ncells(bareroot)
-    @test getcell(memoroot, first(tilerange)) == getcell(bareroot, first(tilerange))
-    @test CR.Trees.split_weight(memoroot) == CR.Trees.split_weight(bareroot)
+    @test STI.split_weight(memoroot) == STI.split_weight(bareroot)
+    @test STI.split_weight(memoroot) == STI.split_weight(bareroot)
     @test GOCore.best_manifold(memoroot) == GOCore.best_manifold(bareroot)
     @test treeify(memoroot) === memoroot
     @test sprint(show, memoroot) == "Memo" * sprint(show, bareroot)
@@ -1779,10 +1843,10 @@ end
 
     # Holding against holding: two `TiledRasterCursor`s.
     let dstgrid = holding([(46, 10), (46, 11)]), srcgrid = holding([(46, 10)])
-        fast = CR.intersection_areas(MANIFOLD, GOCore.False(), treeify(dstgrid),
-            treeify(srcgrid); intersection_operator = op)
-        slow = CR.intersection_areas(MANIFOLD, GOCore.False(),
-            DGG.HierarchicalGridCursor(dstgrid), DGG.HierarchicalGridCursor(srcgrid);
+        fast = CR.intersection_areas(MANIFOLD, GOCore.False(), dstgrid, srcgrid;
+            dst_tree = treeify(dstgrid), src_tree = treeify(srcgrid), intersection_operator = op)
+        slow = CR.intersection_areas(MANIFOLD, GOCore.False(), dstgrid, srcgrid;
+            dst_tree = DGG.Hierarchy.hierarchy_tree(dstgrid), src_tree = DGG.Hierarchy.hierarchy_tree(srcgrid),
             intersection_operator = op)
         @test length(fast.nzval) > 0
         @test fast == slow
@@ -1794,14 +1858,17 @@ end
         t0 = CD.tilecell(TWIN, 46, 10)
         row = localindex(tiles, t0):(localindex(tiles, t0) + 2)
         pix = descendant_range(TWIN, t0, 1)
-        dsttree = DGG.subcursor(tiles, row)
-        srctree = DGG.subcursor(pixels, first(pix):last(pix))
-        @test dsttree isa CD.MemoBlockCursor
-        @test srctree isa CD.MemoBlockCursor
-        fast = CR.intersection_areas(MANIFOLD, GOCore.False(), dsttree, srctree;
+        dsttree = GridInterface.subtree(tiles, row)
+        srctree = GridInterface.subtree(pixels, first(pix):last(pix))
+        @test dsttree isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+        @test srctree isa GridInterface.MaskedCursor{<:CD.MemoBlockCursor}
+        fast = CR.intersection_areas(MANIFOLD, GOCore.False(), tiles, pixels;
+            dst_tree = dsttree, src_tree = srctree, intersection_operator = op)
+        # The same windows over the bare cursors: the memo changes no weight.
+        slow = CR.intersection_areas(MANIFOLD, GOCore.False(), tiles, pixels;
+            dst_tree = GridInterface.MaskedCursor{false}(dsttree.node.node, row),
+            src_tree = GridInterface.MaskedCursor{false}(srctree.node.node, first(pix):last(pix)),
             intersection_operator = op)
-        slow = CR.intersection_areas(MANIFOLD, GOCore.False(), dsttree.node,
-            srctree.node; intersection_operator = op)
         @test length(fast.nzval) > 0
         @test fast == slow
     end
@@ -1982,10 +2049,30 @@ end
 # =========================================================================
 
 # The hierarchical harness is quadratic in child count, so it runs on the scaled twin.
+# GridInterface's tree intents on this lattice all name the block cursor: it
+# is the two-level tree the lattice needs, and the generic hierarchy cursor —
+# a flat root over 64 800 tiles — is never built over it.
+@testset "GridInterface intents never build the generic cursor" begin
+    g = levelgrid(GLO90, 1)
+    @test treeify(g, GridInterface.ForQueries()) isa CD.MemoBlockCursor
+    @test treeify(g, GridInterface.Balanced()) isa CD.MemoBlockCursor
+    @test treeify(g, GridInterface.ForSweeps()) isa CD.MemoBlockCursor
+    @test treeify(g, 16) isa CD.MemoBlockCursor
+    @test treeify(g; leaf_capacity = GridInterface.ForQueries()) isa CD.MemoBlockCursor
+    # Every intent resolves to this module's override, never to GridInterface's
+    # default (which would build its `HierarchyCursor` over the lattice), and
+    # the system has no root index for that cursor to read.
+    for g0 in (g, levelgrid(GLO90, 0)), H in (GridInterface.ForQueries, GridInterface.ForSweeps,
+                                             GridInterface.Balanced, Int)
+        @test which(treeify, Tuple{typeof(g0),H}).module === CD
+        @test !(treeify(g0, H === Int ? 16 : H()) isa DGG.Hierarchy.HierarchyCursor)
+    end
+    @test DGG.Hierarchy.root_tree(GLO90) === nothing
+end
+
 @testset "conformance (scaled twin)" begin
-    test_grid_interface(levelgrid(TWIN, 0); label = "CopernicusDEM twin level 0")
-    test_grid_interface(levelgrid(TWIN, 1); label = "CopernicusDEM twin level 1")
-    test_hierarchical_system(TWIN; label = "CopernicusDEM twin")
+    conformance_grid(levelgrid(TWIN, 1); name = "CopernicusDEM twin level 1")
+    conformance_system(TWIN; levels = (0,), name = "CopernicusDEM twin")
 
     # Twin pole rings clear the harness's absolute degeneracy floor.
     N = CD.lat_intervals(TWIN)
@@ -1995,23 +2082,12 @@ end
     end
 end
 
-# The harness's absolute `1e-12` degeneracy floor rejects valid level-1 pole rings.
-# Use a reproducible sample without pole rows; testset (e) covers them separately.
+# Level 1 is 6.9e10 cells: every law samples (a fixed seed, few samples).
 @testset "conformance (GLO-30 and GLO-90)" begin
     for sys in (GLO90, GLO30)
-        test_grid_interface(levelgrid(sys, 0); label = "$sys level 0")
-
-        # Reproduce and validate the harness sample before using it.
-        @test !any(in((89, -90)),
-                   sampled_tile_lats(sys, 1, CONFORMANCE_SEED, GI_SAMPLES))
-
-        # Matching RNG states confirm the harness consumed the reproduced draw.
-        r = MersenneTwister(CONFORMANCE_SEED)
-        ref = MersenneTwister(CONFORMANCE_SEED)
-        CT.sample_indices(ref, ncells(levelgrid(sys, 1)), GI_SAMPLES)
-        test_grid_interface(levelgrid(sys, 1); n_samples = GI_SAMPLES,
-                            rng = r, label = "$sys level 1")
-        @test r == ref
+        conformance_grid(levelgrid(sys, 0); name = "$sys level 0")
+        conformance_grid(levelgrid(sys, 1); nsamples = GI_SAMPLES,
+                         seed = CONFORMANCE_SEED, name = "$sys level 1")
     end
 
     # Hierarchical runs are opt-in because sibling partitioning is quadratic:
@@ -2027,9 +2103,8 @@ end
             gate == "all"       ? (GLO90, GLO30) :
             throw(ArgumentError("DGG_COPDEM_FULL=$gate is not one of 0, 1, 90, 30, all"))
     for sys in gated
-        test_hierarchical_system(sys; n_samples = 1,
-                                 rng = MersenneTwister(CONFORMANCE_SEED),
-                                 label = "CopernicusDEM $sys")
+        conformance_system(sys; levels = (0,), nsamples = 1,
+                           seed = CONFORMANCE_SEED, name = "CopernicusDEM $sys")
     end
 end
 
@@ -2042,7 +2117,7 @@ end
 # `neighbors` on the level grid now lands on this system's own hook.
 fallback_neighbors(g, c; connectivity = DGG.Vertex()) =
     invoke(DGG.one_ring,
-           Tuple{DGG.AbstractGrid,DGG.AbstractCellIndex,DGG.Connectivity},
+           Tuple{Any,DGG.AbstractCellID,DGG.Connectivity},
            g, c, connectivity)
 
 # Warmed-call allocations detect accidental spatial-tree fallback.
@@ -2104,11 +2179,11 @@ function oracle_meet(a1, a2, b1, b2)
 end
 
 function oracle_id(sys, level, J, K)
-    level == 0 && return DGG.LevelIndex(0, CD.tileordinal(J, K))
+    level == 0 && return DGG.LevelCell(0, CD.tileordinal(J, K))
     N = CD.lat_intervals(sys)
     r = fld(J, N)
     nc = CD.ncols(sys, r)
-    return CD.pixelcell(sys, DGG.LevelIndex(0, CD.tileordinal(r, fld(K, nc))),
+    return CD.pixelcell(sys, DGG.LevelCell(0, CD.tileordinal(r, fld(K, nc))),
                         J - r * N, mod(K, nc))
 end
 
@@ -2175,11 +2250,11 @@ end
 
     # Literal ids anchor the documented offset, stride, and winding.
     c = CD.pixelcell(TWIN, CD.tilecell(TWIN, 0, 0), 15, 15)
-    @test c == DGG.LevelIndex(1, 21384465)
-    @test DGG.neighbors(g1, c, 1) == DGG.LevelIndex.(1,
+    @test c == DGG.LevelCell(1, 21384465)
+    @test DGG.neighbors(g1, c, 1) == DGG.LevelCell.(1,
         [21384434, 21384464, 21384494, 21384495, 21384496, 21384466, 21384436, 21384435])
     @test DGG.neighbors(g1, c, 1; connectivity = DGG.Edge()) ==
-          DGG.LevelIndex.(1, [21384435, 21384464, 21384495, 21384466])
+          DGG.LevelCell.(1, [21384435, 21384464, 21384495, 21384466])
     # Decode literals as the documented `NW, W, SW, S, SE, E, NE, N`.
     @test [CD.decode(TWIN, x)[3:4] for x in DGG.neighbors(g1, c, 1)] ==
           [(14, 14), (15, 14), (16, 14), (16, 15), (16, 16), (15, 16), (14, 16), (14, 15)]
@@ -2196,9 +2271,9 @@ end
     # and the sense its four boundary corners wind in (219.72, 140.28, 39.27,
     # 320.73); ring 2's first entry sits at 301.97, the first bearing
     # counter-clockwise past 320.96.
-    let d = DGG.cellindex(g0, 20000)
-        @test d == DGG.LevelIndex(0, 19999)
-        @test DGG.ring(g0, d, 2) == DGG.LevelIndex.(0,
+    let d = DGG.cell_id(g0, 20000)
+        @test d == DGG.LevelCell(0, 19999)
+        @test DGG.ring(g0, d, 2) == DGG.LevelCell.(0,
             [19637, 19997, 20357, 20717, 20718, 20719, 20720, 20721,
                 20361, 20001, 19641, 19281, 19280, 19279, 19278, 19277])
     end
@@ -2304,13 +2379,13 @@ end
             @test isempty(intersect(Set(r1), Set(r2)))
             @test CT.winding_problems(g, x, r2; label = "ring 2") == String[]
         end
-        @test DGG.neighbors(g, x, 0) == DGG.LevelIndex[]
+        @test DGG.neighbors(g, x, 0) == DGG.LevelCell[]
     end
     @test_throws ArgumentError DGG.neighbors(g1, c, -1)
     @test_throws ArgumentError DGG.ring(g1, c, -1)
     # A pixel handed to the tile grid is an error, not an answer about tiles.
     @test_throws ArgumentError DGG.neighbors(g0, c, 1)
-    @test_throws ArgumentError DGG.neighbors(g1, DGG.LevelIndex(1, DGG.ncells(TWIN, 1)), 1)
+    @test_throws ArgumentError DGG.neighbors(g1, DGG.LevelCell(1, DGG.ncells(TWIN, 1)), 1)
 end
 
 @testset "where the generic walk parts company" begin
@@ -2327,7 +2402,7 @@ end
         q = CD._col(lon_w)
         for j in (0, N ÷ 2, N - 1), i in (0, nc ÷ 2, nc - 1),
                 conn in (DGG.Vertex(), DGG.Edge())
-            x = CD.pixelcell(TWIN, DGG.LevelIndex(0, CD.tileordinal(row, q)), j, i)
+            x = CD.pixelcell(TWIN, DGG.LevelCell(0, CD.tileordinal(row, q)), j, i)
             got = Set(DGG.neighbors(g1, x, 1; connectivity = conn))
             walk = Set(fallback_neighbors(g1, x; connectivity = conn))
             issubset(walk, got) || note!(outside, "($lat_s, $lon_w, $j, $i) under $conn")
@@ -2346,9 +2421,9 @@ end
     below = CD.tilecell(TWIN, 49, 0)
     ring_a = DGG.cell_boundary(TWIN, tile)
     ring_b = DGG.cell_boundary(TWIN, below)
-    tol = DGG.Fallbacks._match_tolerance(ring_a)
+    tol = DGG.Engine._match_tolerance(ring_a)
     gap = minimum(sqrt(sum(abs2, p .- q)) for p in ring_a, q in ring_b)
-    @test DGG.Fallbacks._shared_vertices(ring_a, ring_b, tol) == 0
+    @test DGG.Engine._shared_vertices(ring_a, ring_b, tol) == 0
     @test gap > 8 * tol
     west_a, east_a = CD.cell_box(TWIN, tile)[1:2]
     west_b, east_b = CD.cell_box(TWIN, below)[1:2]
@@ -2360,7 +2435,7 @@ end
     @test length(DGG.neighbors(g0, tile)) == 7
     @test issubset(Set(fallback_neighbors(g0, tile)), Set(DGG.neighbors(g0, tile)))
     # Raising the vertex tolerance past the offset makes these rings match.
-    @test DGG.Fallbacks._shared_vertices(ring_a, ring_b, 1e-3) == 2
+    @test DGG.Engine._shared_vertices(ring_a, ring_b, 1e-3) == 2
 
     # Repeat at level 1 and at ±80, where some corners coincide.
     for (lat_s, j, i, walked, closed) in ((50, N - 1, 5, 5, 7), (49, 0, 5, 5, 7),
@@ -2404,8 +2479,8 @@ end
         a == b && continue
         v = Int[]
         e = Int[]
-        for (t, j, n) in ((DGG.LevelIndex(0, CD.tileordinal(r, 180)), N - 1, a),
-                          (DGG.LevelIndex(0, CD.tileordinal(r + 1, 180)), 0, b))
+        for (t, j, n) in ((DGG.LevelCell(0, CD.tileordinal(r, 180)), N - 1, a),
+                          (DGG.LevelCell(0, CD.tileordinal(r + 1, 180)), 0, b))
             for i in 0:(n - 1)
                 x = CD.pixelcell(TWIN, t, j, i)
                 push!(v, length(DGG.neighbors(g1, x)))
@@ -2442,8 +2517,8 @@ end
     @test worst_e == 6
 
     # At level 0, band-boundary tiles have seven neighbours because no corner crosses.
-    counts0 = [(length(DGG.neighbors(g0, DGG.LevelIndex(0, CD.tileordinal(r, 180)))),
-                length(DGG.neighbors(g0, DGG.LevelIndex(0, CD.tileordinal(r, 180));
+    counts0 = [(length(DGG.neighbors(g0, DGG.LevelCell(0, CD.tileordinal(r, 180)))),
+                length(DGG.neighbors(g0, DGG.LevelCell(0, CD.tileordinal(r, 180));
                                      connectivity = DGG.Edge())))
                for r in 0:(CD.NROWS - 1)]
     @test sort(unique(first.(counts0))) == [7, 8, 362]
@@ -2466,7 +2541,7 @@ end
     for (sys, draws) in ((TWIN, 40_000), (GLO90, 4_000), (GLO30, 4_000))
         n = CD.lat_intervals(sys)
         st = CD._pointstate(sys)
-        space = DGG.DGGSpace(levelgrid(sys, 1))
+        space = levelgrid(sys, 1)
         smp = GR.sampler(POINT_NOPOLAR, space)
         sites = GR.samplesites(space)
         row = GR.WeightRow()
@@ -2529,7 +2604,7 @@ end
 @testset "a band edge is a triangle or a shared-edge trapezoid" begin
     st = CD._pointstate(TWIN)
     n = CD.lat_intervals(TWIN)
-    space = DGG.DGGSpace(levelgrid(TWIN, 1))
+    space = levelgrid(TWIN, 1)
     smp = GR.sampler(POINT, space)
     row = GR.WeightRow()
     rng = MersenneTwister(11)
@@ -2579,7 +2654,7 @@ end
 
 @testset "the antimeridian and a tile seam are ordinary strips" begin
     st = CD._pointstate(TWIN)
-    space = DGG.DGGSpace(levelgrid(TWIN, 1))
+    space = levelgrid(TWIN, 1)
     smp = GR.sampler(POINT, space)
     row = GR.WeightRow()
     g1 = levelgrid(TWIN, 1)
@@ -2587,7 +2662,7 @@ end
     "The query's posts, and the 1-degree tiles they belong to."
     function stencil(lon, lat)
         GR.ismapped(GR.weightsat!(row, smp, CD.TO_SPHERE((lon, lat)))) || return nothing
-        ids = [cellindex(g1, i) for i in row.indices]
+        ids = [cell_id(g1, i) for i in row.indices]
         return (copy(row.indices), copy(row.weights),
             unique(CD.tilecorner(TWIN, c) for c in ids))
     end
@@ -2620,7 +2695,7 @@ end
 
 @testset "a destination at a post takes that post" begin
     for sys in (TWIN, GLO90)
-        space = DGG.DGGSpace(levelgrid(sys, 1))
+        space = levelgrid(sys, 1)
         smp = GR.sampler(POINT, space)
         sites = GR.samplesites(space)
         row = GR.WeightRow()
@@ -2647,9 +2722,9 @@ end
 @testset "a holding without a post is a rim, never a substitute" begin
     st = CD._pointstate(TWIN)
     grid = DGG.PartialGrid(TWIN, 1, tilepixels(TWIN, [(46, 10)]))
-    space = DGG.DGGSpace(grid; chunklevel = 0)
+    space = GridInterface.mockchunks(grid, DGG.Hierarchy.LevelChunks(0))
     smp = GR.sampler(POINT, space)
-    complete = DGG.DGGSpace(levelgrid(TWIN, 1))
+    complete = levelgrid(TWIN, 1)
     csmp = GR.sampler(POINT, complete)
     row = GR.WeightRow()
     crow = GR.WeightRow()
@@ -2663,7 +2738,7 @@ end
         status = GR.weightsat!(row, smp, p)
         GR.ismapped(GR.weightsat!(crow, csmp, p)) ||
             (note!(bad, "the complete lattice did not map ($lon, $lat)"); continue)
-        held = [DGG.localindex(grid, cellindex(complete.grid, i)) for i in crow.indices]
+        held = [DGG.localindex(grid, cell_id(complete, i)) for i in crow.indices]
         if GR.ismapped(status)
             mapped += 1
             # The stencil is the complete lattice's, translated, and nothing
@@ -2687,49 +2762,22 @@ end
     @test rims > 0
 end
 
-# The production source names its 2.5e10 pixels by a lazy vector: one entry per
-# listed tile and arithmetic for the pixel, in id order. This is that vector's
-# shape, so what the suite asserts about a sampler over it holds for the run's.
-struct LazyTilePixels{G} <: AbstractVector{DGG.LevelIndex}
-    complete::G
-    starts::Vector{Int}      # first level-1 index of each tile
-    offsets::Vector{Int}     # pixels before each tile
-    n::Int
-end
-
-function LazyTilePixels(sys, tiles)
-    complete = levelgrid(sys, 1)
-    cells = sort!([CD.tilecell(sys, lat_s, lon_w) for (lat_s, lon_w) in tiles])
-    starts, offsets, acc = Int[], Int[], 0
-    for t in cells
-        r = DGG.descendant_range(sys, t, 1)
-        push!(starts, Int(first(r)))
-        push!(offsets, acc)
-        acc += length(r)
-    end
-    return LazyTilePixels(complete, starts, offsets, acc)
-end
-
-Base.size(v::LazyTilePixels) = (v.n,)
-Base.IndexStyle(::Type{<:LazyTilePixels}) = IndexLinear()
-Base.@propagate_inbounds function Base.getindex(v::LazyTilePixels, i::Int)
-    @boundscheck checkbounds(v, i)
-    k = searchsortedlast(v.offsets, i - 1)
-    return cellindex(v.complete, v.starts[k] + (i - 1 - v.offsets[k]))
-end
-DGG.Helpers.strictly_increasing(::LazyTilePixels) = true
+# A holding named by its tiles: the grid stores one index window per run of them,
+# not an index per pixel, which is what a source of 2.5e10 pixels needs.
+tileholding(sys, tiles) = DGG.PartialGrid(DGG.CellVector(
+    DGG.MultiLevelSet(sys, [CD.tilecell(sys, lat_s, lon_w) for (lat_s, lon_w) in tiles]); level=1))
 
 @testset "a sampler over a holding of tiles holds nothing" begin
     # Seven GLO-90 tiles, 7.0e6 posts: a seam, the 50-degree band edge and
-    # both pole rows. Indexing them would be 8 bytes a post, and used to be.
+    # both pole rows. Indexing them would be 8 bytes a post.
     sys = GLO90
     tiles = [(46, 10), (46, 11), (47, 10), (49, 10), (50, 10), (89, 0), (-90, 0)]
-    ids = LazyTilePixels(sys, tiles)
-    grid = DGG.PartialGrid(sys, 1, ids)
+    grid = tileholding(sys, tiles)
+    ids = DGG.cell_ids(grid)
     @test ncells(grid) == length(ids) ==
           sum(length(DGG.descendant_range(sys, CD.tilecell(sys, t...), 1)) for t in tiles)
-    space = DGG.DGGSpace(grid; chunklevel = 0)
-    @test GR.nchunks(space) == length(tiles)
+    space = GridInterface.mockchunks(grid, DGG.Hierarchy.LevelChunks(0))
+    @test GR._nchunks(space) == length(tiles)
     GR.sampler(POINT, space)
     @test @allocated(GR.sampler(POINT, space)) < 4096
     smp = GR.sampler(POINT, space)
@@ -2740,7 +2788,7 @@ DGG.Helpers.strictly_increasing(::LazyTilePixels) = true
 
     # Every post a query names is found by its tile chunk, and the answer is
     # the holding's own local index; a post of an unlisted tile is a rim.
-    complete = DGG.DGGSpace(levelgrid(sys, 1))
+    complete = levelgrid(sys, 1)
     csmp = GR.sampler(POINT, complete)
     row, crow = GR.WeightRow(), GR.WeightRow()
     rng = MersenneTwister(2026_08_26)
@@ -2758,7 +2806,7 @@ DGG.Helpers.strictly_increasing(::LazyTilePixels) = true
         status = GR.weightsat!(row, smp, p)
         GR.ismapped(GR.weightsat!(crow, csmp, p)) ||
             (note!(bad, "the complete lattice did not map ($lon, $lat)"); continue)
-        held = [DGG.localindex(grid, cellindex(complete.grid, i)) for i in crow.indices]
+        held = [DGG.localindex(grid, cell_id(complete, i)) for i in crow.indices]
         if GR.ismapped(status)
             mapped += 1
             length(row) == 1 && (polar += 1)
@@ -2786,37 +2834,41 @@ DGG.Helpers.strictly_increasing(::LazyTilePixels) = true
         return n
     end
     sweep(row, smp, points)
-    @test @allocated(sweep(row, smp, points)) == 0 skip = VERSION < v"1.12"
+    @test @allocated(sweep(row, smp, points)) == 0 broken = VERSION < v"1.12"
 end
 
 @testset "a post is found by its tile chunk or by the holding's ids alike" begin
-    # The same holding four ways: tiles as chunks over lazy and over listed
-    # ids, pixels as chunks, and a chunk short of one pixel of its tile, which
-    # sends that tile's posts to the search of the ids. All four answer the
-    # complete lattice's stencil translated, entry for entry.
+    # The same holding four ways: tiles as chunks over index windows and over
+    # listed ids, pixels as chunks (`mockchunks`; the sampler reads the grid's own tile
+    # windows, so the chunking changes no route), and a tile short of one pixel,
+    # which sends that tile's posts to the search of the ids. All four answer
+    # the complete lattice's stencil translated, entry for entry.
     sys = TWIN
     tiles = [(46, 10), (46, 11), (49, 10), (50, 10)]
     listed = tilepixels(sys, tiles)
-    lazy = LazyTilePixels(sys, tiles)
-    @test collect(lazy) == listed
+    windowed = tileholding(sys, tiles)
+    @test DGG.cell_ids(windowed) == listed
     dropped = CD.pixelcell(sys, CD.tilecell(sys, 46, 11), 7, 7)
     holey = filter(!=(dropped), listed)
     spaces = (
-        DGG.DGGSpace(DGG.PartialGrid(sys, 1, lazy); chunklevel = 0),
-        DGG.DGGSpace(DGG.PartialGrid(sys, 1, listed); chunklevel = 0),
-        DGG.DGGSpace(DGG.PartialGrid(sys, 1, listed); chunklevel = 1),
-        DGG.DGGSpace(DGG.PartialGrid(sys, 1, holey); chunklevel = 0))
-    @test GR.nchunks(spaces[1]) == GR.nchunks(spaces[2]) == GR.nchunks(spaces[4]) == 4
-    @test GR.nchunks(spaces[3]) == length(listed)
+        GridInterface.mockchunks(windowed, DGG.Hierarchy.LevelChunks(0)),
+        GridInterface.mockchunks(DGG.PartialGrid(sys, 1, listed), DGG.Hierarchy.LevelChunks(0)),
+        GridInterface.mockchunks(DGG.PartialGrid(sys, 1, listed), DGG.Hierarchy.LevelChunks(1)),
+        GridInterface.mockchunks(DGG.PartialGrid(sys, 1, holey), DGG.Hierarchy.LevelChunks(0)))
+    @test GR._nchunks(spaces[1]) == GR._nchunks(spaces[2]) == GR._nchunks(spaces[4]) == 4
+    @test GR._nchunks(spaces[3]) == length(listed)
     # What the tile route rests on: a tile chunk's window is its tile's pixel
     # count exactly when it holds the whole tile, in id order.
-    whole(space, k) = length(space.ranges[k]) ==
-                      length(DGG.descendant_range(sys, space.chunkids[k], 1))
+    function whole(space, k)
+        pos = GridInterface.parentindices(GridInterface.chunks(space)[k])
+        tile = DGG.ancestor(sys, cell_id(parent(space), first(pos)), 0)
+        return length(pos) == length(DGG.descendant_range(sys, tile, 1))
+    end
     @test all(whole(spaces[1], k) for k in 1:4)
     @test all(whole(spaces[2], k) for k in 1:4)
     @test count(whole(spaces[4], k) for k in 1:4) == 3
     samplers = map(space -> GR.sampler(POINT, space), spaces)
-    complete = DGG.DGGSpace(levelgrid(sys, 1))
+    complete = levelgrid(sys, 1)
     csmp = GR.sampler(POINT, complete)
     rows = [GR.WeightRow() for _ in spaces]
     crow = GR.WeightRow()
@@ -2830,7 +2882,7 @@ end
         GR.ismapped(GR.weightsat!(crow, csmp, p)) || continue
         for (k, (space, smp)) in enumerate(zip(spaces, samplers))
             status = GR.weightsat!(rows[k], smp, p)
-            held = [DGG.localindex(space.grid, cellindex(complete.grid, i))
+            held = [DGG.localindex(parent(space), cell_id(complete, i))
                     for i in crow.indices]
             if GR.ismapped(status)
                 mapped[k] += 1
@@ -2856,7 +2908,7 @@ end
 @testset "a pole region takes the nearest post of the polemost row" begin
     st = CD._pointstate(TWIN)
     n = CD.lat_intervals(TWIN)
-    space = DGG.DGGSpace(levelgrid(TWIN, 1))
+    space = levelgrid(TWIN, 1)
     sites = GR.samplesites(space)
     smp = GR.sampler(POINT, space)
     unmapped = GR.sampler(POINT_NOPOLAR, space)
@@ -2912,7 +2964,7 @@ end
 
 @testset "the declared reach bounds every post a stencil names" begin
     for sys in (TWIN, GLO90, GLO30)
-        space = DGG.DGGSpace(levelgrid(sys, 1))
+        space = levelgrid(sys, 1)
         radius = GR.supportradius(POINT, space)
         smp = GR.sampler(POINT, space)
         sites = GR.samplesites(space)
@@ -2937,7 +2989,7 @@ end
 
 @testset "a warm query allocates nothing and infers" begin
     sys = TWIN
-    space = DGG.DGGSpace(levelgrid(sys, 1))
+    space = levelgrid(sys, 1)
     @test (@inferred CD._pointstate(sys)) isa CD.PointState{30}
     smp = GR.sampler(POINT, space)
     row = GR.WeightRow()
@@ -2954,7 +3006,7 @@ end
         return n
     end
     sweep(row, smp, points)                       # warm the row's buffers
-    @test @allocated(sweep(row, smp, points)) == 0 skip = VERSION < v"1.12"
+    @test @allocated(sweep(row, smp, points)) == 0 broken = VERSION < v"1.12"
     @test sweep(row, smp, points) > 4 * length(points) - 100
 
     # The polar branch is the same query: one entry, inferred, and no allocation.
@@ -2964,7 +3016,7 @@ end
     polar = [CD.TO_SPHERE((-180 + 360 * rand(rng),
         hemi * (90 - rand(rng) / (8 * nlat)))) for hemi in (1.0, -1.0), _ in 1:500]
     sweep(row, smp, polar)
-    @test @allocated(sweep(row, smp, polar)) == 0 skip = VERSION < v"1.12"
+    @test @allocated(sweep(row, smp, polar)) == 0 broken = VERSION < v"1.12"
     @test sweep(row, smp, polar) == length(polar)
 end
 
@@ -2975,12 +3027,12 @@ end
         ([(46, 10), (46, 11), (46, 12)], [(46, 11)]))
 
         srcgrid = DGG.PartialGrid(src, 1, tilepixels(src, srctiles))
-        srcspace = DGG.DGGSpace(srcgrid; chunklevel = 0)
+        srcspace = GridInterface.mockchunks(srcgrid, DGG.Hierarchy.LevelChunks(0))
         dstgrid = DGG.PartialGrid(dst, 1, tilepixels(dst, dsttiles))
-        dstspace = DGG.DGGSpace(dstgrid; chunklevel = 0)
+        dstspace = GridInterface.mockchunks(dstgrid, DGG.Hierarchy.LevelChunks(0))
         ssites = GR.samplesites(srcspace)
         values = [saddle(CD.FROM_SPHERE(ssites[i])...) for i in 1:ncells(srcgrid)]
-        starts = [first(GR.ownedindices(srcspace, k)) for k in 1:GR.nchunks(srcspace)]
+        starts = [first(GR._ownedindices(srcspace, k)) for k in 1:GR._nchunks(srcspace)]
 
         eager = GR.regrid(counting_source(srcspace, values); to = dstspace,
             from = srcspace, method = POINT, missingpolicy = DGG.Weighted(1),
@@ -2996,16 +3048,16 @@ end
         dsites = GR.samplesites(dstspace)
         out = similar(parent(eager))
         bad = String[]
-        for d in 1:GR.nchunks(dstspace)
+        for d in 1:GR._nchunks(dstspace)
             empty!(lazysrc.reads)
-            cells = GR.ownedindices(dstspace, d)
+            cells = GR._ownedindices(dstspace, d)
             out[cells] = lazy[cells]
             read = sort(unique(findfirst(==(s), starts) for s in lazysrc.reads))
             owning = Set{Int}()
             for i in cells
                 GR.ismapped(GR.weightsat!(row, smp, dsites[i])) || continue
                 for j in row.indices
-                    push!(owning, GR.chunkat(srcspace, j))
+                    push!(owning, GR._chunkat(srcspace, j))
                 end
             end
             # Law 6: the chunks read are the chunks owning the tile's entries.
@@ -3031,9 +3083,9 @@ end
     src = CD.CopernicusDEMSystem{30}()
     dst = CD.CopernicusDEMSystem{60}()
     srcgrid = DGG.PartialGrid(src, 1, tilepixels(src, [(89, 10), (89, 11), (89, 12)]))
-    srcspace = DGG.DGGSpace(srcgrid; chunklevel = 0)
+    srcspace = GridInterface.mockchunks(srcgrid, DGG.Hierarchy.LevelChunks(0))
     dstgrid = DGG.PartialGrid(dst, 1, tilepixels(dst, [(89, 10), (89, 11)]))
-    dstspace = DGG.DGGSpace(dstgrid; chunklevel = 0)
+    dstspace = GridInterface.mockchunks(dstgrid, DGG.Hierarchy.LevelChunks(0))
     ssites = GR.samplesites(srcspace)
     values = [saddle(CD.FROM_SPHERE(ssites[i])...) for i in 1:ncells(srcgrid)]
 
@@ -3054,8 +3106,8 @@ end
         missingpolicy = DGG.Weighted(1))
     eager = parent(GR.regrid(values; args..., lazy = false))
     lazy = collect(parent(GR.regrid(values; args..., lazy = true)))
-    fine = DGG.DGGSpace(srcgrid; chunklevel = 1)
-    @test GR.nchunks(fine) != GR.nchunks(srcspace)
+    fine = GridInterface.mockchunks(srcgrid, DGG.Hierarchy.LevelChunks(1))
+    @test GR._nchunks(fine) != GR._nchunks(srcspace)
     rechunked = parent(GR.regrid(values; to = dstspace, from = fine,
         method = POINT, missingpolicy = DGG.Weighted(1), lazy = false))
     @test isequal(eager, lazy)

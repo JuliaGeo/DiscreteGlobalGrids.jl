@@ -241,10 +241,7 @@ function _chunkhalo(cv::CellVector, r::UnitRange{Int}, width::Int,
     isempty(r) && return out
     sub = cv[r]
     if width == 1
-        for p in halo(sub; connectivity=conn)
-            q = Engine.windowindex(cv.windows, p)
-            q === nothing || push!(out, q)
-        end
+        _axishalo!(out, cv.windows, halo(sub; connectivity=conn))
     else
         # Wider than one ring has no single boundary walk, so the region is
         # grown and what it gained outside the chunk is the halo.
@@ -254,6 +251,22 @@ function _chunkhalo(cv::CellVector, r::UnitRange{Int}, width::Int,
             (q === nothing || first(r) <= q <= last(r)) && continue
             push!(out, q)
         end
+    end
+    return out
+end
+
+# The halo walk behind a function barrier. `cv[r]` is typed by its index's
+# VALUES — a windowed vector in either backing, or a plain `Vector` of ids for
+# an index that does not ascend — so `halo(sub)` infers as one walk per shape,
+# and the plain-vector shape lands on GridInterface's untyped `halo(grid)`,
+# which answers a `Vector{Int}`. Iterated in place, that union's `iterate`
+# states have nothing in common and every step boxes its
+# `(index, OutsideWalk)` pair; here the walk's type is an argument, so the
+# loop is compiled for the one walk a range slice actually produces.
+function _axishalo!(out::Vector{Int}, windows, walk)
+    for p in walk
+        q = Engine.windowindex(windows, p)
+        q === nothing || push!(out, q)
     end
     return out
 end
@@ -331,28 +344,11 @@ in the cube's own cell order: entry `k` is the axis index of the cube's cell
 itself and the halo above it are stored in that order.
 
 This is the translation between the two numberings, and it is what lets a
-sweep over a chunk report indices the caller can use: `Index(Local())` on a
+sweep over a chunk report indices the caller can use: `LocalIndex()` on a
 chunk is `Value(axisindices(cc))`, so a request answered chunk by chunk names
 the same cells the whole-axis sweep would have.
 """
 axisindices(cc::ChunkCube) = cc.axisindices
-
-# `globalindices` is the old name of `ownedindices` and forwards to it, so a
-# call of the old name answers the same with a deprecation warning. It was
-# never the complete level's numbering that `globalindex` answers — the word
-# meant "the whole axis", which is now said as the axis.
-
-"""
-    globalindices(mc::MapChunk) -> UnitRange{Int}
-    globalindices(cc::ChunkCube) -> UnitRange{Int}
-
-Deprecated. Use [`ownedindices`](@ref), which this forwards to, so existing
-calls keep their old behaviour exactly.
-"""
-function globalindices end
-
-@deprecate globalindices(mc::MapChunk) ownedindices(mc) false
-@deprecate globalindices(cc::ChunkCube) ownedindices(cc) false
 
 """
     chunkhalo(cc::ChunkCube) -> Vector{Int}
@@ -449,11 +445,12 @@ end
 # scalar.
 function _readcells(data, dnum::Int, below, r::UnitRange{Int}, above,
         bounds::Vector{UnitRange{Int}})
-    parts = Any[]
+    parts = Array{eltype(data),ndims(data)}[]
     isempty(below) || push!(parts, _readindices(data, dnum, below, bounds))
     push!(parts, _readrange(data, dnum, r))
     isempty(above) || push!(parts, _readindices(data, dnum, above, bounds))
-    return length(parts) == 1 ? only(parts) : cat(parts...; dims=dnum)
+    length(parts) == 1 && return only(parts)
+    return cat(parts...; dims=dnum)::eltype(parts)
 end
 
 # Read one chunk and its halo into an ordinary cube.
@@ -484,14 +481,15 @@ end
 # between.
 function _readindices(data, dnum::Int, idx::AbstractVector{Int},
         bounds::Vector{UnitRange{Int}})
-    parts = Any[]
+    parts = Array{eltype(data),ndims(data)}[]
     for run in _indexruns(idx, bounds)
         block = _readrange(data, dnum, run)
         take = [p - first(run) + 1 for p in idx if first(run) <= p <= last(run)]
         inds = ntuple(i -> i == dnum ? take : Colon(), Val(ndims(block)))
         push!(parts, block[inds...])
     end
-    return length(parts) == 1 ? only(parts) : cat(parts...; dims=dnum)
+    length(parts) == 1 && return only(parts)
+    return cat(parts...; dims=dnum)::eltype(parts)
 end
 
 # Group ascending indices by the storage chunk they fall in, so each chunk a
@@ -538,23 +536,23 @@ end
 # `map` over the request: each need either does not depend on the collection
 # at all, or is a `Value` whose vector is restricted to the chunk's cells.
 #
-# `Index(Local())` is the whole point. The caller's axis index of every cell of
+# `LocalIndex()` is the whole point. The caller's axis index of every cell of
 # the chunk's cube is `axisindices(cc)`, so the request becomes a `Value` of
 # that vector and the sweep's existing machinery answers it — for the visited
 # cell and for every ring slot — with the number the whole-axis sweep would
 # have reported. No per-need code, and the pin holds by construction.
 
-_chunkneeds(needs::Tuple, cc::ChunkCube) = map(n -> _chunkneed(n, cc), needs)
+_chunkneeds(needs::Tuple, cc::ChunkCube) =
+    map(n -> _chunkneed(n, cc), needs)
 
 # A cell id, the complete level's numbering and a centroid are properties of
 # the cell, not of the collection it was found in: a chunk answers them
 # unchanged.
 _chunkneed(n::Engine.Cell, ::ChunkCube) = n
-_chunkneed(n::Engine.Index{Engine.Global}, ::ChunkCube) = n
-_chunkneed(n::Engine.Index{Type{T}}, ::ChunkCube) where {T} = n
+_chunkneed(n::Union{Engine.GlobalIndex,Engine.CellID}, ::ChunkCube) = n
 _chunkneed(n::Engine.Centroid, ::ChunkCube) = n
 
-_chunkneed(::Engine.Index{Engine.Local}, cc::ChunkCube) =
+_chunkneed(::Engine.LocalIndex, cc::ChunkCube) =
     Engine.Value(axisindices(cc))
 
 _chunkneed(n::Engine.Value, cc::ChunkCube) = Engine.Value(_restrict(n.data, cc))
@@ -656,7 +654,7 @@ function CellLookups._map_needs_chunked(f::F, A, dnum::Int,
     # about, before a chunk is read, so an error names the request as written.
     Engine._checkneeds(needs, cv)
     # The translated request's element types are the request's own: every rule
-    # in `_chunkneed` preserves the need's element type — `Index(Local())`
+    # in `_chunkneed` preserves the need's element type — `LocalIndex()`
     # becomes a `Value` of `Int`s, a `Value` keeps its array's eltype, a field
     # keeps the one it was built with, and the rest are unchanged — so the
     # callback's argument types are the same on every chunk AND the same as
@@ -709,7 +707,7 @@ rings; a narrower plan raises `ArgumentError`. A wider halo is allowed.
 `dest` must support range writes along the cell dimension and hold the result
 shape. It can be an array, a dimensional cube, or writable stored data.
 
-`Index(Local())` names positions on the original cube's cell axis, not positions
+`LocalIndex()` names indices on the original cube's cell axis, not indices
 inside a temporary chunk. Results match the whole-axis sweep.
 `threaded` controls work within each chunk.
 

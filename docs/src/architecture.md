@@ -11,32 +11,36 @@ arithmetic each one has of its own.
 
 ## Grids and systems
 
-The two root types are disjoint: neither is a subtype of the other.
-
-An `AbstractGrid` is a finite, concrete collection of cells. It has a length, and index
+A grid is a finite, concrete collection of cells. It has a length, and index
 `i` means a local index — a place in `1:ncells(grid)`. An `AbstractHierarchicalGridSystem` is a rule for
 tessellating the sphere, with analytic parent and child structure. It is not a collection
 and has no length.
 
-This split lets the package accept grids that no hierarchy produced — a tripolar
-ocean grid, a cubed sphere, anything whose neighbours must be derived geometrically. Such a
-grid supplies four methods and gets tree building, point location, adjacency, and geometry
-from generic fallbacks. A grid that *is* backed by a system keeps those fallbacks as a
-floor and overrides whatever it can do faster.
+The package has three grid types: `HierarchicalLevelGrid`, one complete level;
+`PartialGrid`, a subset of one; and `AuthalicGrid`, which reads either at geodetic
+latitude. All three are GridInterface grids. There is no supertype to join: a grid of
+another package — a longitude/latitude raster, a tripolar ocean grid, a cubed sphere —
+goes into `CellVector` as it is and gets set operations, queries, neighbours, halos, `Cells`
+dimensions, sweeps and regridding through GridInterface's verbs. Only the features that move
+between levels need a system.
 
-A grid must implement exactly four things: `ncells`, `cellindex`, `cell_boundary`, and
-`cell_centroid`. Everything else in the grid interface has a working default. A system must
-implement `cellindextype`, `levels`, `rootcells`, `parent`, `children`, and five level-grid
+A `CellVector` over such a grid holds whatever `cell_id(grid, i)` returns. For a grid that
+declares no ids that is the index itself, an `Int`. A verb that takes only ids
+(`localindex(cv, id)`, `id in cv`, the `At(id)` selector) reads an `Int` as an id; a verb that
+also takes indices (`neighbors(cv, i)`, `ring(cv, i, k)`) reads it as a local index.
+
+A system must
+implement `cellidtypes`, `levels`, `rootcells`, `parent`, `children`, and five level-grid
 primitives described below.
 
 ## Level grids
 
 No shipped system defines a grid type of its own. [`levelgrid`](@ref) returns a
 `HierarchicalLevelGrid`, which holds nothing but the system and the level, and forwards the
-four grid primitives to five system-level ones: `ncells(sys, l)`, `cellindex(sys, l, i)`,
+four grid primitives to five system-level ones: `ncells(sys, l)`, `cell_id(sys, l, i)`,
 `globalindex(sys, c)`, `cell_boundary(sys, c)`, and `cell_centroid(sys, c)`.
 
-The additional `globalindex` method gives a complete level an efficient id-to-position
+The additional `globalindex` method gives a complete level an efficient id-to-index
 operation. Its generic grid version scans the cells, which is suitable for small or exotic
 grids; hierarchical systems usually provide a faster implementation.
 
@@ -52,11 +56,11 @@ can be expensive.
 
 So there are two ways to name a cell, and both are always available. A bare `Int` is
 always an **index** in `1:ncells(grid)` — a local index into that collection's own
-storage. An `AbstractCellIndex` is a typed identity that records its
+storage. An `AbstractCellID` is a typed identity that records its
 own level. There is no wrapper type for indices — the two are separated by method
 signature alone.
 
-A cell index must be an immutable isbits struct with a total `Base.isless` giving canonical
+A cell id must be an immutable isbits struct with a total `Base.isless` giving canonical
 order, plus `level` and `rawid`. Equality and hashing come from Julia's structural equality
 on isbits values, so immutability is part of the contract.
 
@@ -64,7 +68,7 @@ The single gate between the two worlds is internal: a cell of the wrong level, o
 scheme the system does not claim, resolves to `nothing` rather than throwing. That is what
 lets `globalindex` be asked safely about any cell from anywhere.
 
-`reindex` converts a cell between alternate schemes of one system. Only HEALPix has more
+`convertid` converts a cell between alternate schemes of one system. Only HEALPix has more
 than one — nested and ring — so every other system gets identity-or-throw.
 
 ## The quad-face family
@@ -90,8 +94,9 @@ projections that happen to be organised the same way.
 
 The hinge of the adjacency layer is `one_ring`, which returns a cell's immediate
 neighbours. It is not exported, but every system implements it, and `neighbors` and `ring`
-are built on top. A grid without a system gets a geometric fallback that finds neighbours by
-matching shared vertices against a spatial tree.
+are built on top. A grid that writes no `one_ring` gets GridInterface's geometric neighbour
+search over its tree. A system that can compute the ring at distance `k` directly
+writes `shell!` as well; otherwise the rings come from walking one-rings outward.
 
 Adjacency is not one relation, so `Connectivity` is an explicit argument rather than a
 property of the grid. `Vertex()` and `Edge()` can differ sharply: a system may have many
@@ -109,7 +114,7 @@ use fixed-capacity storage and avoid a heap allocation when the bound is known.
 
 A region is a subset of one complete level, or a complete level itself. `PartialGrid`, any
 `AbstractCellVector` — computed or read from a store — and a complete grid are all regions;
-`subtree` is the verb that turns a subtree into one.
+`descendant_grid` is the verb that turns a subtree into one.
 
 On a region, `neighbors` and `ring` answer the complete level's question clipped to
 membership. Distance is measured in the system, not in the subset, so a hole does not
@@ -120,7 +125,8 @@ cells punched out of its middle. `border` and `interior` split what is inside. `
 tables every one-ring at once.
 
 The first three are lazy iterators, serial, and use memory proportional to tree depth rather
-than to the answer. `adjacency` is materialised and threaded, and it is the one
+than to the answer, except that the halo of scattered cells is collected when it is asked
+for. `adjacency` is materialised and threaded, and it is the one
 that keeps its halo. Its CSR rows support three layouts: out-of-region members can be dropped,
 marked in place with a zero, or addressed into a `[region; halo]` buffer. The two
 full-width shapes preserve slot index against the canonical ring, so a slot number is a
@@ -150,13 +156,14 @@ cell vector into the compressed one; it is the identity on `CellVector` and a me
 conversion on the stored twin, so the region machinery has exactly one implementation of
 each walk.
 
-`PartialGrid` is the grid-shaped sibling: a sorted identifier vector plus the complete level
-grid it forwards geometry to. It is a grid, so data can be laid out against its local
+`PartialGrid` is the grid-shaped sibling: GridInterface's `Subset` of a level grid, which is
+the complete level grid plus the ascending indices of the members, which a grid built from
+ids resolves from them as they are read. It is a grid, so data can be laid out against its local
 indices, and it is a region, so the four verbs accept it.
 
 ## Mixed-level sets
 
-`MultiOrderCellSet` holds cells at different levels — the result of an adaptive query that
+`MultiLevelSet` holds cells at different levels — the result of an adaptive query that
 stopped refining where a coarse cell already sufficed.
 
 It needs its own type for two reasons. There is no single index space across levels, so
@@ -228,7 +235,7 @@ and what it will cost before anything is read.
 `foreachchunk` runs it, handing the callback a `ChunkCube`: the chunk's cells *and its halo*,
 in memory, as an ordinary cube over a `CellLookup`. Every verb in the package then works on
 it unmodified. The owned cells are contiguous within it, because every halo cell is outside
-the chunk's own run, so `localindices` is a range and `globalindices` says where those results
+the chunk's own run, so `localindices` is a range and `ownedindices` says where those results
 belong in the full axis.
 
 Because the halo holds every axis neighbour of every owned cell, a stencil reaching no
@@ -239,33 +246,82 @@ deliberately does not: its callback closes over the original array and indexes i
 handles it is given, so a sweep over blocks would hand it block indices to read from the
 whole cube.
 
+## Trees
+
+Every tree here is a `GeometryOps.SpatialTreeInterface` tree whose leaves emit grid
+indices, and GridInterface's tree verbs read it as it is. This package supplies the tree
+and three node properties; the verbs are GridInterface's.
+
+| verb | what this package supplies |
+|---|---|
+| `treeify(grid, n::Integer)` | the grid's own tree with up to `n` cells per leaf: a `HierarchyCursor` over the system's hierarchy (a `SelectionCursor` without sorted subtrees) for a level grid or a `PartialGrid`, GridInterface's R-tree for a grid without a system |
+| `leaf_capacity(grid, hint)` | the leaf size an intent asks for: `ForSweeps` is 49 cells, two IGeo7 refinements above the leaf level; `ForQueries` is the one-cell tree `treeify(grid)` builds |
+| `subtree(grid, cells)` | nothing: GridInterface restricts `treeify(grid, n)` through its `MaskedCursor`, which keeps a child only while `index_span` says it may hold a member, and starts at the deepest node that alone may hold one |
+
+A hierarchy cursor costs O(1) to build. A node is one cell, its children are the cell's
+`children`, and its extent is the system's `descendant_extent` cap, computed when a traversal
+reaches it. Two properties of its nodes let generic code use it well:
+
+- `GridInterface.index_span(node)` bounds the grid indices beneath a node, so a
+  restriction prunes by index arithmetic and reads no geometry. A sorted-subtree window
+  answers its index range; a materialised selection, its two ends; a raster tile
+  rectangle, a `LatticeBlock`; a Copernicus DEM tile rectangle, a `TileRows` bound whose
+  row runs are exact against a range of members.
+- `SpatialTreeInterface.node_extent_is_expensive` on the node type tells a dual-tree
+  sweep whether to carry child extents or recompute them per visit. The hierarchy cursor
+  and the DEM block cursor compute caps on demand and declare them expensive; the index
+  tree, the raster tile cursor and the memoised DEM cursor store theirs and declare them
+  cheap.
+
 ## Regridding
 
 Regridding lives in a separate package, `GlobalRegridding`, which owns the verbs and does
 not depend on this one. The main package implements its contract for DGGS grids by adding
 methods to imported bindings, so a session that loads both sees one function per name.
 
-Its central abstraction is `RegridSpace`: anything with cells, chunks, and a manifold.
-A raster is one; a DGGS grid is another. Six methods are required of a space.
+It has no space abstraction of its own: a source or destination is any GridInterface grid
+(`GridInterface.isgrid`). A raster is one — `RasterGrid`, a one-face `Structured` grid whose
+chunks are its DiskArrays tiles — and a DGGS grid is another. Cells, trees, chunks, point
+location, neighbours and face charts are read through GridInterface's verbs (`cell_geometry`,
+`cellat`, `neighbors`, `cell_extent`, `treeify` and `subtree`, `chunks` and `grid_extent`,
+`Structured.faceaxes`), so a grid that answers them needs no regridding method of its own.
 
-What a DGGS space contributes is the idea that a chunk is a non-empty ancestor subtree,
-chosen at whichever level lands closest to a target cell count. Chunk discovery is then a
-descent of the hierarchy the grid already has, rather than a second spatial index built
-alongside it.
+What a DGGS grid contributes is the idea that a chunk is a non-empty ancestor subtree,
+chosen at whichever level lands closest to a target cell count; `mockchunks(grid,
+LevelChunks(l))` names another level. A chunk's extent is then its root cell's cap, O(1),
+and a chunk's tree is the grid's hierarchy cursor restricted to the chunk, rooted at the
+chunk's own node in O(depth) by the generic `subtree` described above. Chunk discovery
+packs the chunk extents in one R-tree per plan, O(chunks log chunks) and nothing per cell.
+
+What a package may still extend is execution, not geometry: plain GlobalRegridding functions
+with `Any` defaults. `chunkranges` and `isknownempty` say how storage reads a chunk;
+`samplerstate`, `weightsat!`, `dualcellat` and `supportradius` make a grid point-samplable;
+`chunkindex`, `candidatechunks!`, `overlappairs` and `locatecell` replace discovery;
+`destinationdims`, `dimsource`, `rebuildoutput` and the missing-value hooks label the
+result; `targetgrid` resolves a `to` that needs the source grid. A raster, or a tuple of raster
+dimensions, becomes a `RasterGrid`; any other `to` or `from` goes through
+`GridInterface.gridify`. This package extends
+`targetgrid`, `destinationdims` and `dimsource` in `src/regrid_targets.jl`, and Copernicus DEM
+the point-sampling hooks.
 
 Method, missing-data policy and weight storage are three orthogonal axes, each spelled as a
-singleton tag: `Conservative`, `NearestCell` or `BilinearPoint`; `Weighted` or `Extensive`;
-`PerChunk` or `Spilled`.
+singleton tag: `Conservative`, `NearestCell` or `BarycentricPoint`; `Weighted` or
+`Extensive`; `PerChunk` or `Spilled`.
 
 ## Conformance testing
 
-The executable form of these contracts is
-`lib/DiscreteGlobalGridsConformanceTesting`, whose two entry points assert the laws a grid
-and a system must satisfy: index round-trips, boundary rings that are closed implicitly and
-wound counter-clockwise seen from outside, centroids strictly inside their own cells,
-neighbour symmetry and two-hop closure, ring and disc consistency, and the covering law —
-that a descendant's boundary lies inside every ancestor's node extent, at every depth.
+The grid verbs are GridInterface's, so the executable form of these contracts is
+GridInterface's conformance package, `GridInterfaceConformance`, whose `test_grid` asserts
+the laws of a grid, together with this repository's `DiscreteGlobalGridsConformanceTesting` (under `lib/`), whose
+`test_system` adds the laws of a hierarchical system. Between them they check index
+round-trips, boundary rings that are closed implicitly and wound counter-clockwise seen from outside, centroids
+strictly inside their own cells, neighbour symmetry, ring and disc consistency, the subset
+and tree laws, and the covering law — that a descendant's boundary lies inside every
+ancestor's node extent, at every depth.
 
-A system opts out by capability rather than by name: the suite checks whether a method is
-actually specialised and skips the corresponding laws if it is not. A new grid or system is
+A system opts out by capability rather than by name: the suite reads the traits a grid
+declares (`cellshape`, `winding`, `has_analytic_location`, …) and skips or relaxes the
+corresponding laws accordingly. This package's own stricter oracles — rotational order of
+every ring, the two-hop neighbour closure — live in `test/conformance_helpers.jl` and are
+asserted by each system's suite. A new grid or system is
 expected to pass both suites.

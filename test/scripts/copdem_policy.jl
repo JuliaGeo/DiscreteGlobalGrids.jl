@@ -369,8 +369,8 @@ end
     srcpts = [(0.0, 0.0), (2.0, 0.0), (4.0, 0.0), (6.0, 0.0)]
     dstpts = [(1.0, 0.0), (3.0, 0.0), (5.0, 0.0)]
     srccaps = caps(srcpts, deg2rad(1.2))
-    # There are no `RegridSpace`s here to stamp, only caps, so the graph carries
-    # the empty identity: it matches no space, and `validate_dependencies` will
+    # There are no grids here to stamp, only caps, so the graph carries
+    # the empty identity: it matches no grid, and `validate_dependencies` will
     # refuse to certify it for reuse. That is the honest record for a relation
     # built by hand, and nothing in this testset reuses it.
     graph = GR._chunkgraph(GR.DependencyIdentity(), caps(dstpts, deg2rad(1.2)),
@@ -379,7 +379,7 @@ end
     @test GR.ndestinationchunks(graph) == 3
     # A relation built from caps keeps them, so a consumer that needs a chunk's
     # extent — the lazy executor's wave costing — reads it here.
-    @test GR.hasextents(graph)
+    @test GR.has_extents(graph)
     @test GR.sourceextents(graph) === srccaps
 
     keys = [morton2(round(Int, p[1]) + 180, round(Int, p[2]) + 90) for p in srcpts]

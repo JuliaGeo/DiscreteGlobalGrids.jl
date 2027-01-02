@@ -29,6 +29,37 @@ const NB_SWAPARRAY = (
 )
 
 """
+    _offset_pixel(x, y, f, dx, dy, nside) -> Int64
+
+The 0-based nested pixel at lattice offset `(dx, dy)` from `(x, y)` on face `f`,
+for offsets of at most `nside`, or `-1` in the quadrant a degree-3 vertex lacks.
+"""
+@inline function _offset_pixel(x::Int64, y::Int64, f, dx, dy, nside::Int64)
+    xx = x + dx
+    yy = y + dy
+    nbnum = 5                                   # 1-based "center" row
+    if xx < 0
+        xx += nside; nbnum -= 1
+    elseif xx >= nside
+        xx -= nside; nbnum += 1
+    end
+    if yy < 0
+        yy += nside; nbnum -= 3
+    elseif yy >= nside
+        yy -= nside; nbnum += 3
+    end
+    nf = NB_FACEARRAY[nbnum][f + 1]
+    nf < 0 && return Int64(-1)
+    # The face transition may mirror or transpose the lattice; these are the
+    # reference implementation's swap bits, applied before re-encoding.
+    bits = NB_SWAPARRAY[nbnum][(f >> 2) + 1]
+    (bits & 1) != 0 && (xx = nside - xx - 1)
+    (bits & 2) != 0 && (yy = nside - yy - 1)
+    (bits & 4) != 0 && ((xx, yy) = (yy, xx))
+    return Int64(xyf_to_nested(xx, yy, nf, nside))
+end
+
+"""
     nested_neighbors(pix, level) -> NTuple{8,Int64}
 
 Return the eight lattice neighbours of 0-based nested pixel `pix` in compass
@@ -38,30 +69,8 @@ level-0 results may repeat and must be deduplicated by callers.
 function nested_neighbors(pix::Integer, level::Integer)
     nside = Int64(1) << Int(level)
     x, y, f = nested_to_xyf(pix, nside)
-    return ntuple(8) do m
-        xx = Int64(x) + NB_XOFFSET[m]
-        yy = Int64(y) + NB_YOFFSET[m]
-        nbnum = 5                                   # 1-based "center" row
-        if xx < 0
-            xx += nside; nbnum -= 1
-        elseif xx >= nside
-            xx -= nside; nbnum += 1
-        end
-        if yy < 0
-            yy += nside; nbnum -= 3
-        elseif yy >= nside
-            yy -= nside; nbnum += 3
-        end
-        nf = NB_FACEARRAY[nbnum][f + 1]
-        nf < 0 && return Int64(-1)
-        # The face transition may mirror or transpose the lattice; these are the
-        # reference implementation's swap bits, applied before re-encoding.
-        bits = NB_SWAPARRAY[nbnum][(f >> 2) + 1]
-        (bits & 1) != 0 && (xx = nside - xx - 1)
-        (bits & 2) != 0 && (yy = nside - yy - 1)
-        (bits & 4) != 0 && ((xx, yy) = (yy, xx))
-        return Int64(xyf_to_nested(xx, yy, nf, nside))
-    end
+    return ntuple(m -> _offset_pixel(Int64(x), Int64(y), f, NB_XOFFSET[m],
+        NB_YOFFSET[m], nside), 8)
 end
 
 """

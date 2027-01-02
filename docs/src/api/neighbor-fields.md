@@ -10,16 +10,17 @@ streams them with each clipped ring. For example,
 `needs = (Value(dem), Centroid())` supplies values and geometry without callback
 lookups.
 
-Each entry of `needs` is an [`AbstractNeed`](@ref). There are four of them, and
-one — [`Index`](@ref DiscreteGlobalGrids.Engine.Index) — also names the index space it
-answers in:
+Each entry of `needs` is an [`AbstractNeed`](@ref) or one of GridInterface's
+selectors, the same instances `neighbors(grid, i, sel)` takes: an index space,
+[`LocalIndex`](@ref)`()` or [`GlobalIndex`](@ref)`()`, or [`CellID`](@ref)`{T}()` for ids of
+type `T` (`needs = (Cell(), LocalIndex(), CellID{H3Cell}())`). An index is an `Int` slot; an id is an identifier:
 
 | need | the visited cell | a ring slot |
 |---|---|---|
 | [`Cell`](@ref)`()` | its cell id | the neighbour's cell id |
-| [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(`[`Local`](@ref)`())` | its index in the collection | the neighbour's |
-| [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(`[`Global`](@ref)`())` | its [`globalindex`](@ref DiscreteGlobalGrids.globalindex) | the neighbour's |
-| [`Index`](@ref DiscreteGlobalGrids.Engine.Index)`(T)` | its id `reindex`ed to scheme `T` | the neighbour's |
+| [`LocalIndex`](@ref)`()` | its index in the collection | the neighbour's |
+| [`GlobalIndex`](@ref)`()` | its [`globalindex`](@ref DiscreteGlobalGrids.globalindex) | the neighbour's |
+| [`CellID`](@ref)`{T}()`, `T` an id type in `cellidtypes(system(cv))` | its id converted to scheme `T` by `convertid` | the neighbour's |
 | [`Value`](@ref)`(a)` | `a` at its index | `a` at the neighbour's index |
 | [`Centroid`](@ref)`()` | its centroid, on the unit sphere | the neighbour's |
 
@@ -49,7 +50,7 @@ Three things about them are the contract:
     [`maxneighbors`](@ref) and a `Vector` where it does not, which is the same
     rule the [`Values`](@ref) pass follows.
 
-  - **`Index(Local())` uses the caller's collection.** On a complete grid it
+  - **`LocalIndex()` uses the caller's collection.** On a complete grid it
     equals the global index; on a subset it uses the subset's numbering. A
     [chunked sweep](@ref "Sweeping a cube along its chunk lines") translates
     requests back to that caller axis, including stored `Value`s. Automatic
@@ -77,7 +78,7 @@ using DiscreteGlobalGrids: Value, Centroid     # public, not exported
 using LinearAlgebra: dot, normalize
 
 sys   = IGeo7System()
-cells = CellVector(subtree(sys, cellindex(levelgrid(sys, 1), 3), 5))
+cells = CellVector(descendant_grid(sys, cell_id(levelgrid(sys, 1), 3), 5))
 
 # A cone rising away from the first cell, so every cell drains towards it.
 sink = cell_centroid(sys, cells[1])
@@ -177,9 +178,9 @@ starts, not a silently wrong answer.
 ```@docs
 AbstractNeed
 Cell
-Index
-Local
-Global
+LocalIndex
+GlobalIndex
+CellID
 Value
 Centroid
 cellfield

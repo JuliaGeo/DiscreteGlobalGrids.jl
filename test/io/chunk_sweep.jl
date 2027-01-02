@@ -23,11 +23,11 @@ end
 if HAS_ZARR
 
 import DimensionalData as DD
-using DiscreteGlobalGrids: IGeo7System, levelgrid, cellindex, ncells, Cells,
+using DiscreteGlobalGrids: IGeo7System, levelgrid, cell_id, ncells, Cells,
     CellVector, CellLookup, dggread, dggwrite, mapneighbors, mapneighbors!,
     chunkplan, foreachchunk, chunkcube, localindices, ownedindices,
-    axisindices, globalindices, chunkhalo, halowidth, nchunks, region, Values,
-    foreachneighbors, localindex, Index, Local, Value, Disc, Ring, neighbors,
+    axisindices, chunkhalo, halowidth, nchunks, region, Values,
+    foreachneighbors, localindex, LocalIndex, Value, Disc, Ring, neighbors,
     ring
 
 # Counts the chunks read from a store. Metadata keys are not chunks; every other
@@ -69,7 +69,7 @@ const CHUNK = 512
 stencil(c, v, vs) = v + sum(vs; init=0.0)
 
 function fixture(dir)
-    cells = [cellindex(GRID, p) for p in 1:N]
+    cells = [cell_id(GRID, p) for p in 1:N]
     A = DD.DimArray(Float64.(1:N),
         Cells(CellLookup(CellVector(SYS, LEVEL, cells))); name=:e)
     path = joinpath(dir, "s.zarr")
@@ -151,15 +151,6 @@ _k(::Ring{K}) where {K} = K
                 owned += length(localindices(cc))
             end
             @test owned == N
-        end
-
-        @testset "globalindices still answers, deprecated" begin
-            B = dggread(path)[:e]
-            plan = chunkplan(B; halo=1)
-            @test globalindices(plan[1]) == ownedindices(plan[1])
-            foreachchunk(B, plan) do cc
-                @test globalindices(cc) == ownedindices(cc)
-            end
         end
 
         @testset "the chunked result is the whole-axis result" begin
@@ -255,18 +246,18 @@ _k(::Ring{K}) where {K} = K
         # not the global one is asserted next to the request itself, in
         # `test/systems/crosssystem/needs.jl`.
         @testset "a field request follows the chunk lines" begin
-            # `Index(Local())` in the centre and summed over the ring: a chunk
+            # `LocalIndex` in the centre and summed over the ring: a chunk
             # reporting its own numbering fails on every chunk but the first.
             kern(center, rings) = (center[1] + sum(rings[1]; init=0.0),
                 Float64(center[2]) + sum(rings[2]; init=0))
             axiscv = region(DD.lookup(A, Cells))
             wa, wb = mapneighbors(kern, axiscv;
-                needs=(Value(parent(A)), Index(Local())), threaded=false)
+                needs=(Value(parent(A)), LocalIndex()), threaded=false)
 
             B = dggread(counting(path))[:e]
             reads = parent(B).storage.reads
             plan = chunkplan(B; halo=1)
-            needs = (Value(B), Index(Local()))
+            needs = (Value(B), LocalIndex())
 
             # The automatic route: a chunked parent and storage order, the same
             # rule `Values()` follows.
@@ -296,7 +287,7 @@ _k(::Ring{K}) where {K} = K
             empty!(creads)
             dest = (zeros(Float64, N), zeros(Float64, N))
             mapneighbors!(dest, kern, A, memplan;
-                needs=(Value(C), Index(Local())), threaded=false)
+                needs=(Value(C), LocalIndex()), threaded=false)
             @test dest[1] == wa && dest[2] == wb
             @test creads["e"] == readfloor(memplan)
 
@@ -404,7 +395,7 @@ _k(::Ring{K}) where {K} = K
             @test_throws ArgumentError mapneighbors!(
                 (zeros(Float64, N), zeros(Float64, N)),
                 (c, r) -> (0.0, 0.0), B, narrow;
-                needs=(Value(B), Index(Local())), neighborhood=Ring(2),
+                needs=(Value(B), LocalIndex()), neighborhood=Ring(2),
                 threaded=false)
 
             # Wider is fine: the halo carries more context than the sweep asks
@@ -462,7 +453,7 @@ _k(::Ring{K}) where {K} = K
         end
 
         @testset "a wider field request follows the chunk lines" begin
-            # `Index(Local())` summed over a two-ring: a chunk reporting its own
+            # `LocalIndex` summed over a two-ring: a chunk reporting its own
             # numbering, or one whose halo is a single ring, fails here.
             kern(center, rings) = (center[1] + sum(rings[1]; init=0.0),
                 Float64(center[2]) + sum(rings[2]; init=0))
@@ -471,7 +462,7 @@ _k(::Ring{K}) where {K} = K
             B = dggread(counting(path))[:e]
             reads = parent(B).storage.reads
             floor2 = readfloor(chunkplan(B; halo=2))
-            needs = (Value(B), Index(Local()))
+            needs = (Value(B), LocalIndex())
 
             empty!(reads)
             ga, gb = mapneighbors(kern, B; needs=needs, neighborhood=Ring(2),
@@ -554,5 +545,21 @@ _k(::Ring{K}) where {K} = K
 end
 
 end # if HAS_ZARR
+
+# Planning a chunk's halo allocates for the chunk's slice and for the answer,
+# and nothing per cell walked. A boundary walk whose iterator state is boxed
+# costs a couple of kilobytes per halo cell instead, an order of magnitude past
+# this bound.
+halobytes(cv, r) = (DGG._chunkhalo(cv, r, 1, DGG.Vertex());
+    @allocated DGG._chunkhalo(cv, r, 1, DGG.Vertex()))
+
+@testset "the halo walk allocates for its answer, not per cell" begin
+    cv = CellVector(GRID)
+    for r in (1:CHUNK, (2CHUNK + 1):(6CHUNK))
+        h = DGG._chunkhalo(cv, r, 1, DGG.Vertex())
+        @test !isempty(h) && issorted(h) && !any(in(r), h)
+        @test halobytes(cv, r) <= 16 * length(r) + 64 * length(h) + 2048
+    end
+end
 
 end # module DGGSIOChunkSweepTests

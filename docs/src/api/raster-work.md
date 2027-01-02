@@ -24,7 +24,7 @@ including its approximation of curved edges.
 
 | `boundary` | Polygon membership |
 |:--|:--|
-| `:center` (default) | The [`CentroidCovered`](@ref) rule: the polygon covers the cell's canonical interior representative, [`cell_centroid`](@ref). |
+| `:center` (default) | The [`CentroidIn`](@ref) rule: the polygon covers the cell's canonical interior representative, [`cell_centroid`](@ref). |
 | `:intersects` | Any intersection, including shared edges or vertices. |
 | `:touches` | Alias for `:intersects`; different from the DE9IM [`Touches`](@ref) predicate. |
 | `:inside` | The entire cell lies within the polygon. Coincident polygon boundaries are permitted. |
@@ -39,7 +39,7 @@ the mathematical area centroid.
 
 `to` accepts a grid, partial grid, cell vector or lookup, a cell dimension,
 dimension tuple, or an existing dimensional array or stack. A system requires a
-level: `to=DGG.H3System(), level=5`. A `MultiOrderCellSet` mixes levels and is
+level: `to=DGG.H3System(), level=5`. A `MultiLevelSet` mixes levels and is
 not a destination; pass `CellVector(set)` or a level grid instead. Core
 allocation returns `DimArray`/`DimStack`, and Rasters templates keep their
 wrappers through the optional Rasters extension. The cell dimension can occur
@@ -82,7 +82,7 @@ order. Mutating binary operations such as `append!` also work.
 rows = DGG.extract(sums, points; id=true, index=true)
 ```
 
-`index=true` reports the local cell-axis position, not a global cell ID. Points
+`index=true` reports the local cell-axis index, not a global cell ID. Points
 retain their input coordinates; polygon and line rows report cell representative
 longitude/latitude. Unsampled time and band dimensions stay labelled slices, and
 `skipmissing=true` drops a row when any element of its slice is missing.

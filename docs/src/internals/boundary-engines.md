@@ -21,7 +21,6 @@ InnerCellIterator
 ## Iterator indices and sizing
 
 ```@docs
-halo_indices
 DiscreteGlobalGrids.Engine.HaloIndexIterator
 DiscreteGlobalGrids.sizehint
 ```
@@ -42,7 +41,6 @@ DiscreteGlobalGrids.Engine.RingHaloEngine
 DiscreteGlobalGrids.Engine.OutsideWalkEngine
 DiscreteGlobalGrids.Engine.ScanHaloEngine
 DiscreteGlobalGrids.Engine.subset_halo_engine
-DiscreteGlobalGrids.Engine.geometry_halo_engine
 ```
 
 ### The aperture-4 band
@@ -98,7 +96,6 @@ DiscreteGlobalGrids.Fallbacks.ScanBorderEngine
 DiscreteGlobalGrids.Fallbacks.MortonCurve
 DiscreteGlobalGrids.Fallbacks.quadrant_step
 DiscreteGlobalGrids.face_orientation
-DiscreteGlobalGrids.Fallbacks.cells_cap
 ```
 
 ## Index

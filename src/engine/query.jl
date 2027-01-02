@@ -154,8 +154,6 @@ end
 # when the geometry cannot provide a safe boundary set. Rings are walked one
 # at a time (`GI.getring`, not `GI.getpoint`): an edge invented between
 # consecutive points of two different rings is a wrong accept.
-_boundary_arcs(geom) = _boundary_arcs!(BoundaryArc[], USPoint[], GI.trait(geom), geom)
-
 _boundary_arcs!(arcs, points, ::Any, geom) = nothing
 
 function _boundary_arcs!(arcs, points, ::GI.PolygonTrait, geom)
@@ -267,6 +265,8 @@ end
     return max(best, sqrt(max(0.0, 1.0 - cn * cn / arc.nn)))
 end
 
+const XYZExtent = Extents.Extent{(:X, :Y, :Z),NTuple{3,Tuple{Float64,Float64}}}
+
 """
     ArcTree
 
@@ -278,7 +278,7 @@ A packed R-tree over the target's boundary arcs, one exact 3-D box per arc.
 - An empty frontier under a convex cap proves that cap free of the boundary.
 """
 const ArcTree = GO.FlexibleRTrees.RTree{GO.FlexibleRTrees.Unsorted,XYZExtent,
-    Vector{BoundaryArc},Base.OneTo{Int}}
+    Vector{BoundaryArc},Base.OneTo{Int},GOCore.Planar}
 """
     ArcNode
 
@@ -286,6 +286,24 @@ One node of an [`ArcTree`](@ref): the tree, its 0-based level, its index in that
 level, and its box. Frontiers are vectors of these.
 """
 const ArcNode = GO.FlexibleRTrees.RTreeNode{ArcTree,XYZExtent}
+
+_root_node(tree::GO.FlexibleRTrees.RTree) =
+    GO.FlexibleRTrees.RTreeNode(tree, 0, 1, Extents.extent(tree))
+
+# The leaf slots under an R-tree node: packing unions consecutive runs of the
+# capacity, so every subtree is one contiguous run of slots.
+function _leaf_range(node::GO.FlexibleRTrees.RTreeNode)
+    tree = node.tree
+    span = tree.nodecapacity^(length(tree.levels) - node.level)
+    return ((node.index - 1) * span + 1):min(node.index * span, length(tree.indices))
+end
+
+@inline function _box_half_diagonal(ext::XYZExtent)
+    dx = ext.X[2] - ext.X[1]
+    dy = ext.Y[2] - ext.Y[1]
+    dz = ext.Z[2] - ext.Z[1]
+    return 0.5 * sqrt(dx * dx + dy * dy + dz * dz)
+end
 
 const ARC_TREE_CAPACITY = 8
 
@@ -414,7 +432,7 @@ end
 
 # The sandwich's reject arm on a node extent. A cap no boundary arc reaches is
 # wholly interior or exterior, and its centre says which; exterior prunes every
-# descendant by `node_extent`'s covering law. `nothing` arcs (empty or
+# descendant by `descendant_extent`'s covering law. `nothing` arcs (empty or
 # near-antipodal boundary, see `_finish_arcs!`) prove nothing.
 _subtree_outside(::QueryTarget, extent) = false
 
@@ -438,28 +456,26 @@ end
 # ===========================================================================
 
 """
-    CentroidCovered(region)
+    CentroidIn(region)
 
-A [`query`](@ref) predicate selecting every cell whose [`cell_centroid`](@ref)
-lies on or inside `region` (**cell centroid COVERED BY region**, the raster
-`boundary = :center` rule), so `Within` ⊆ `CentroidCovered` ⊆ `Intersects`.
+GridInterface's centroid predicate, as this package answers it: every cell
+whose [`cell_centroid`](@ref) lies on or inside the closed `region` (the raster
+`boundary = :center` rule), so `Within` ⊆ `CentroidIn` ⊆ `Intersects`.
 
-`region` is any target `query` accepts (geometry, `Extents.Extent`, or
-`SphericalCap`); `Base.parent(pred)` gives it back. It works through `query`
-and as a [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) selector:
+`region` is any target `query` accepts (geometry, `Extents.Extent` in lon/lat
+degrees, or `SphericalCap`), read back as `pred.region`. It works through
+GridInterface's `query`, which answers ascending **indices**, through
+[`cell_ids`](@ref), which answers sorted ids, and as a
+[`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) selector:
 
 ```julia
-query(grid, CentroidCovered(county))    # cells centred in a polygon
-A[Cells(CentroidCovered(cap))]          # cells centred in a SphericalCap
+query(grid, CentroidIn(county))         # indices of cells centred in a polygon
+A[Cells(CentroidIn(cap))]               # cells centred in a SphericalCap
 ```
 """
-struct CentroidCovered{T}
-    val::T
-end
-CentroidCovered() = CentroidCovered(nothing)
-Base.parent(pred::CentroidCovered) = pred.val
+CentroidIn
 
-const QueryPredicate = Union{DE9IM.DE9IMPredicate,CentroidCovered}
+# `QueryPredicate` is GridInterface's: any DE9IM.jl predicate, or `CentroidIn`.
 
 # On a point, `pred_intersects` is `covers`, so a centroid on the boundary
 # counts; `pred_contains` would drop it.
@@ -467,11 +483,11 @@ _covers_centroid(target::GeometryTarget, grid, c) =
     GO.relate_predicate(target.prepared, GO.pred_intersects(), cell_centroid(grid, c))
 _covers_centroid(target::CapTarget, grid, c) = cap_contains(target.cap, cell_centroid(grid, c))
 
-_matches(::CentroidCovered, target::QueryTarget, grid, c) = _covers_centroid(target, grid, c)
+_matches(::CentroidIn, target::QueryTarget, grid, c) = _covers_centroid(target, grid, c)
 
 # Predicates a cell wholly inside the target satisfies; the rest need the
 # target's boundary, which such a cell does not hold.
-_accepts_interior(::Union{DE9IM.Intersects,DE9IM.Within,DE9IM.CoveredBy,CentroidCovered}) = true
+_accepts_interior(::Union{DE9IM.Intersects,DE9IM.Within,DE9IM.CoveredBy,CentroidIn}) = true
 _accepts_interior(::QueryPredicate) = false
 
 # Which `pred_*` functor answers the predicate with the TARGET prepared as the
@@ -518,11 +534,11 @@ end
 # not cover rejects `Within` before the polygon test.
 function _matches(::DE9IM.Within, target::GeometryTarget, grid, c)
     _covers_centroid(target, grid, c) || return false
-    return GO.relate_predicate(target.prepared, GO.pred_contains(), cell_polygon(grid, c))
+    return GO.relate_predicate(target.prepared, GO.pred_contains(), cell_geometry(grid, c))
 end
 
 _matches(pred::DE9IM.DE9IMPredicate, target::GeometryTarget, grid, c) =
-    GO.relate_predicate(target.prepared, _converse_predicate(pred), cell_polygon(grid, c))
+    GO.relate_predicate(target.prepared, _converse_predicate(pred), cell_geometry(grid, c))
 
 # --- cap targets, answered exactly and without polygonising the cap ---------
 
@@ -587,14 +603,26 @@ _matches(pred::DE9IM.DE9IMPredicate, ::CapTarget, grid, c) = throw(ArgumentError
 # ===========================================================================
 
 """
-    query(grid, pred) -> Vector{<:AbstractCellIndex}
-    query(sys, pred; level) -> Vector{<:AbstractCellIndex}
+    cell_ids(grid) -> AbstractVector{<:AbstractCellID}
+    cell_ids(grid, pred) -> Vector{<:AbstractCellID}
+    cell_ids(sys, pred; level) -> Vector{<:AbstractCellID}
 
-Return every cell matching the predicate as a sorted vector of typed ids.
+The typed ids of cells.
+
+`cell_ids(grid)` is every cell's id in index order, `cell_ids(grid)[i] ==
+cell_id(grid, i)`: the stored vector where the grid has one (a
+[`MultiLevelSet`](@ref)), a lazy read-only vector
+otherwise. Do not mutate it.
+
+With a predicate it is the id form of [`query`](@ref): every cell matching
+`pred`, as a vector of typed ids **sorted by id**, where `query(grid, pred)`
+answers the same cells as ascending indices. The system form answers at
+`levelgrid(sys, level)`.
 
 Predicates: `Intersects`, `Disjoint`, `Contains`, `Within`, `Covers`,
-`CoveredBy`, `Touches`, `Overlaps`, `Equals`, and [`CentroidCovered`](@ref);
-`Crosses` throws, since the descent has no converse of it to name.
+`CoveredBy`, `Touches`, `Overlaps`, and `Equals` (DE9IM.jl's types), and
+GridInterface's [`CentroidIn`](@ref); `Crosses` throws,
+since the descent has no converse of it to name.
 
 Targets:
 
@@ -608,94 +636,103 @@ prune the output traversal.
 Traversal and cap targets:
 
 - The traversal runs over [`treeify`](@ref)`(grid)`; a hierarchical cursor is
-  rebuilt at the wider of the query's leaf bucket and the grid's own, and a
-  level-less grid (stored cells of mixed levels) gets the engine's index tree.
+  rebuilt at the wider of the query's leaf bucket and the grid's own.
 - Cap targets are answered without polygonisation and support only
-  `Intersects`, `Disjoint`, `Within`, and `CentroidCovered`; `Within` uses
+  `Intersects`, `Disjoint`, `Within`, and `CentroidIn`; `Within` uses
   the complement past a hemisphere, and `Intersects` accepts undecidable
   cap-centre containment.
 """
-function query(grid::AbstractGrid, pred::DE9IM.DE9IMPredicate)
+function cell_ids(grid, pred)
+    indices = _query(grid, pred)
+    out = first(cellidtypes(grid))[cell_id(grid, i) for i in indices]
+    # Indices ascend in canonical id order for every grid a system produces,
+    # but a standalone grid's own order need not, and the contract is sorted
+    # BY ID.
+    return issorted(out) ? out : sort!(out)
+end
+
+# `level` the keyword shadows `level` the function throughout this body.
+cell_ids(sys::AbstractHierarchicalGridSystem, pred; level::Integer) =
+    cell_ids(levelgrid(sys, level), pred)
+
+cell_ids(grid) = GridCellIDs(grid)
+
+"""
+    GridCellIDs(grid) <: AbstractVector
+
+The ids of `grid`'s cells in index order, computed on access: what
+[`cell_ids`](@ref)`(grid)` returns for a grid that stores no id vector.
+"""
+struct GridCellIDs{G,T} <: AbstractVector{T}
+    grid::G
+end
+GridCellIDs(grid) = GridCellIDs{typeof(grid),first(cellidtypes(grid))}(grid)
+Base.size(v::GridCellIDs) = (ncells(v.grid),)
+Base.IndexStyle(::Type{<:GridCellIDs}) = Base.IndexLinear()
+Base.@propagate_inbounds function Base.getindex(v::GridCellIDs, i::Int)
+    @boundscheck checkbounds(v, i)
+    return cell_id(v.grid, i)
+end
+
+# GridInterface's `query` on one of this package's grids, for every predicate
+# it has (DE9IM.jl's types and `CentroidIn`): ascending indices.
+for G in (:HierarchicalLevelGrid, :PartialGrid, :AuthalicGrid)
+    @eval query(grid::$G, pred::QueryPredicate) = _query(grid, pred)
+end
+query(grid::AuthalicGrid, region) = query(grid, DE9IM.Intersects(region))
+
+# The same descent over any GridInterface grid on the sphere.
+function _query(grid, pred::QueryPredicate)
     # Validate the grid, predicate, and target before the empty-grid shortcut.
     n = ncells(grid)
     _check_predicate(pred)
     target = _query_target(Base.parent(pred))
-    n == 0 && return _empty_ids(grid)
-    return _run_query(grid, pred, target)
+    n == 0 && return Int[]
+    return _matching_indices(grid, pred, target)
 end
 
-# The id type of a grid's cells, without asking for a cell.
-_id_type(grid::AbstractGrid) = (sys = system(grid);
-sys === nothing ? typeof(cellindex(grid, 1)) : cellindextype(sys))
+_check_predicate(pred::CentroidIn) = (_checked_region(pred); nothing)
 
-# Empty standalone grids have no discoverable concrete id type.
-_empty_ids(grid::AbstractGrid) = (sys = system(grid);
-sys === nothing ? AbstractCellIndex[] : cellindextype(sys)[])
+_checked_region(pred::CentroidIn) = pred.region === nothing ? throw(ArgumentError(
+    "CentroidIn needs a region; write e.g. `CentroidIn(geometry)`")) : pred.region
 
-function query(sys::AbstractHierarchicalGridSystem, pred::QueryPredicate;
-        level::Integer)
-    # `level` the keyword shadows `level` the function throughout this body.
-    return query(levelgrid(sys, level), pred)
-end
-
-function query(grid::AbstractGrid, pred::CentroidCovered)
-    n = ncells(grid)
-    pred.val === nothing && throw(ArgumentError(
-        "CentroidCovered needs a region; write e.g. `CentroidCovered(geometry)`"))
-    target = _query_target(pred.val)
-    n == 0 && return _empty_ids(grid)
-    return _run_query(grid, pred, target)
-end
-
-function _run_query(grid::AbstractGrid, pred::QueryPredicate, target::QueryTarget)
-    indices = _query_indices(grid, pred, target)
-    out = Vector{_id_type(grid)}(undef, length(indices))
-    for (k, i) in enumerate(indices)
-        out[k] = cellindex(grid, i)
-    end
-    # Indices ascend in canonical id order for every grid a system produces,
-    # but a standalone grid's own order need not, and the contract is sorted
-    # BY ID.
-    return sort!(out)
-end
+_matching_indices(grid, pred::QueryPredicate, target::QueryTarget) =
+    _query_indices(grid, pred, target)
 
 # The complement, over every cell of the grid. Sound by construction and the
 # only honest way to answer it: a cell that no tree node's extent reaches is
 # still disjoint from the target, so there is nothing to prune away.
-function _run_query(grid::AbstractGrid, ::DE9IM.Disjoint, target::QueryTarget)
+function _matching_indices(grid, ::DE9IM.Disjoint, target::QueryTarget)
     hits = _query_indices(grid, DE9IM.Intersects(nothing), target)
-    out = Vector{_id_type(grid)}()
+    out = Int[]
     j = 1
     for i in 1:ncells(grid)
         if j <= length(hits) && hits[j] == i
             j += 1
             continue
         end
-        push!(out, cellindex(grid, i))
+        push!(out, i)
     end
-    return sort!(out)
+    return out
 end
 
-function _query_indices(grid::AbstractGrid, pred::QueryPredicate, target::QueryTarget)
+function _query_indices(grid, pred::QueryPredicate, target::QueryTarget)
     ncells(grid) == 0 && return Int[]
     out = Int[]
     edges = _target_edges(target)
     frontier = edges === nothing ? ArcNode[] : ArcNode[_root_node(edges)]
+    # The descent reads node caps, which only a hierarchy's trees carry.
+    level(grid) === nothing && return filter!(
+        i -> _cell_matches(pred, target, grid, cellkey(grid, i), frontier, ArcNode[], false),
+        GridInterface.Location.query_candidates(grid, target.cap))
     _descend!(out, _query_tree(grid), grid, pred, target, frontier, ArcNode[],
         Vector{ArcNode}[], 1)
     return sort!(out)
 end
 
-# A hierarchical cursor is rebuilt at the wider bucket for cap selectivity; a
-# level-less grid (stored cells of mixed levels) fits only the index tree.
-function _query_tree(grid::AbstractGrid)
-    (system(grid) === nothing || level(grid) === nothing) &&
-        return IndexTreeNode(IndexTree(grid))
-    tree = treeify(grid)
-    tree isa HierarchicalGridCursor || return tree
-    return HierarchicalGridCursor(grid;
-        bucket_size=max(QUERY_BUCKET_SIZE, _grid_bucket_size(grid)))
-end
+# The wider leaf is for cap selectivity; a grid whose tree has one shape
+# answers that.
+_query_tree(grid) = treeify(grid, QUERY_BUCKET_SIZE)
 
 # `frontier`: arc-tree nodes whose arcs may still reach this node. Only a convex
 # cap narrows it: its intersection with the convex ancestor caps is connected
@@ -712,7 +749,7 @@ function _descend!(out, node, grid, pred, target, frontier::Vector{ArcNode},
         if isempty(frontier)
             index = _witness_index(node)
             index == 0 && return nothing
-            _accepts_interior(pred) && _covers_centroid(target, grid, cellindex(grid, index)) &&
+            _accepts_interior(pred) && _covers_centroid(target, grid, cellkey(grid, index)) &&
                 _emit!(out, node)
             return nothing
         end
@@ -740,7 +777,7 @@ function _depth_buffer(buffers::Vector{Vector{ArcNode}}, depth::Int)
 end
 
 # The first cell under a node, or `0` for an empty one.
-_witness_index(node::HierarchicalGridCursor) =
+_witness_index(node::AnyHierarchyCursor) =
     (indices = node_indices(node); isempty(indices) ? 0 : first(indices))
 
 # Any other tree: the first leaf index the search reaches.
@@ -751,23 +788,15 @@ end
 
 _first_hit(index::Int) = GO.LoopStateMachine.Action(:full_return, index)
 
-# An index-tree node's leaf run spans its whole subtree, leaf or not.
-_node_window(node::IndexTreeNode) = @view node.tree.rtree.indices[_leaf_range(node.node)]
-
-_witness_index(node::IndexTreeNode) =
-    (window = _node_window(node); isempty(window) ? 0 : first(window))
-
-_emit!(out, node::HierarchicalGridCursor) = (append!(out, node_indices(node)); nothing)
-
-_emit!(out, node::IndexTreeNode) = (append!(out, _node_window(node)); nothing)
+_emit!(out, node::AnyHierarchyCursor) = (append!(out, node_indices(node)); nothing)
 
 _emit!(out, node) = (STI.depth_first_search(Base.Fix1(push!, out), Returns(true), node); nothing)
 
 # One leaf scan per tree kind: the cursor leaves the cap to `_cell_matches`;
 # any other tree lists its leaf extents.
-function _leaf_scan!(out, node::HierarchicalGridCursor, grid, pred, target, frontier, scratch, interior::Bool)
+function _leaf_scan!(out, node::AnyHierarchyCursor, grid, pred, target, frontier, scratch, interior::Bool)
     for index in node_indices(node)
-        _cell_matches(pred, target, grid, cellindex(grid, index), frontier, scratch, interior) &&
+        _cell_matches(pred, target, grid, cellkey(grid, index), frontier, scratch, interior) &&
             push!(out, index)
     end
     return nothing
@@ -776,21 +805,21 @@ end
 function _leaf_scan!(out, node, grid, pred, target, frontier, scratch, interior::Bool)
     for (index, cap) in STI.child_indices_extents(node)
         interior || Extents.intersects(target.cap, cap) || continue
-        _cell_matches(pred, target, grid, cellindex(grid, index), frontier, scratch, true) &&
+        _cell_matches(pred, target, grid, cellkey(grid, index), frontier, scratch, true) &&
             push!(out, index)
     end
     return nothing
 end
 
 # One cell's answer; `capped` says the target-cap prune already passed. The
-# frontier narrows to `cell_cap` (sound for any convex cap, hence the `pi/2`
+# frontier narrows to `cell_extent` (sound for any convex cap, hence the `pi/2`
 # guard); an empty frontier lets the centroid decide, else the survivors feed
 # the sandwich.
 function _cell_matches(pred::DE9IM.DE9IMPredicate, target::GeometryTarget, grid, c,
         frontier::Vector{ArcNode}, scratch::Vector{ArcNode}, capped::Bool)
     # One cap serves both the prune and the narrowing, so a system with an
-    # analytical `cell_cap` decides most cells without a boundary at all.
-    cap = cell_cap(grid, c)
+    # analytical `cell_extent` decides most cells without a boundary at all.
+    cap = cell_extent(grid, c)
     capped || Extents.intersects(target.cap, cap) || return false
     edges = target.edges
     edges === nothing && return _matches(pred, target, grid, c)
@@ -807,11 +836,11 @@ function _cell_matches(pred::DE9IM.DE9IMPredicate, target::GeometryTarget, grid,
     return _matches_near(pred, target, grid, c, centroid, ring, scratch)
 end
 
-# Every other pair — `CentroidCovered`, and any predicate against a cap — reads
+# Every other pair — `CentroidIn`, and any predicate against a cap — reads
 # a centroid or the cap itself, so the frontier has nothing to narrow.
 function _cell_matches(pred, target::QueryTarget, grid, c,
         ::Vector{ArcNode}, ::Vector{ArcNode}, capped)
-    capped || Extents.intersects(target.cap, cell_cap(grid, c)) || return false
+    capped || Extents.intersects(target.cap, cell_extent(grid, c)) || return false
     return _matches(pred, target, grid, c)
 end
 

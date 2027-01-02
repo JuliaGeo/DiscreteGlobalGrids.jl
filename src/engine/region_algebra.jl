@@ -19,7 +19,7 @@ walk, so a rooted subtree grid uses the subtree engine on its first step and the
 window walk afterwards — growth has no root.
 
 Cost is `n` halo walks plus `O(m log m)` per step to merge that step's `m`
-windows and halo cells. A [`MultiOrderCellSet`](@ref) has no method here: it has
+windows and halo cells. A [`MultiLevelSet`](@ref) has no method here: it has
 no single level to walk at, so [`expand`](@ref) it first.
 
 ```julia
@@ -27,7 +27,7 @@ grow(subset, 2)                      # two rings of receptive field
 grow(subset, 1; connectivity = Edge())
 ```
 """
-function grow(region::Union{AbstractGrid,CellVector}, n::Integer;
+function grow(region::Union{PackageGrid,CellVector}, n::Integer;
         connectivity::Connectivity = Vertex())
     n >= 0 || throw(ArgumentError("grow needs a non-negative ring count, got $n"))
     cv = CellVector(region)
@@ -43,7 +43,7 @@ end
 # of one walks nothing and answers empty.
 _walkable(cv::CellVector) = cv
 _walkable(pg::PartialGrid) = pg
-_walkable(grid::AbstractGrid) = CellVector(grid)
+_walkable(grid::PackageGrid) = CellVector(grid)
 
 function _grow_once(walkable, cv::CellVector, connectivity::Connectivity)
     ivs = intervals(cv.windows)
@@ -51,19 +51,19 @@ function _grow_once(walkable, cv::CellVector, connectivity::Connectivity)
         push!(ivs, (p, p))
     end
     sort!(ivs)
-    return CellVector(_windows_from_intervals(ivs), cv.grid, nothing, cv.level)
+    return CellVector(_windows_from_intervals(ivs), cv.grid, nothing)
 end
 
 """
     expand(region, l::Integer) -> CellVector
-    expand(set::MultiOrderCellSet, l::Integer) -> CellVector
+    expand(set::MultiLevelSet, l::Integer) -> CellVector
 
 Every level-`l` descendant of the region's cells, as one [`CellVector`](@ref).
 `l` equal to the region's own level returns it unchanged; a coarser `l` (`l < level(region)`) throws.
 
 The expansion never assumes a cell's descendants are contiguous or ascending in
 the deeper level. Where [`has_sorted_subtrees`](@ref) holds it merges one
-[`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) per cell; elsewhere (A5) it resolves
+[`descendant_range`](@ref DGG.descendant_range) per cell; elsewhere (A5) it resolves
 [`descendants`](@ref) to indices and sorts them. Both paths visit every cell of
 the region, and the second visits every leaf it names.
 
@@ -72,24 +72,24 @@ the mixed-level side.
 
 Descendants of a member need not lie inside the member's own footprint under
 non-congruent refinement, so an expanded coverage over-covers exactly where the
-refinement does; [`MultiOrderCoverage`](@ref) sizes that margin per system.
+refinement does; [`MultiLevelSet`](@ref) sizes that margin per system.
 """
 function expand(cv::CellVector, l::Integer)
     target = Int(l)
-    target >= cv.level || throw(ArgumentError(
-        "cannot expand to level $target: the vector is already at level $(cv.level)"))
-    target == cv.level && return cv
+    target >= level(cv) || throw(ArgumentError(
+        "cannot expand to level $target: the vector is already at level $(level(cv))"))
+    target == level(cv) && return cv
     sys = system(cv)
     grid = levelgrid(sys, target)
-    return CellVector(_expand_windows(sys, cv, grid, target), grid, nothing, target)
+    return CellVector(_expand_windows(sys, cv, grid, target), grid, nothing)
 end
 
-expand(region::AbstractGrid, l::Integer) = expand(CellVector(region), l)
+expand(region::PackageGrid, l::Integer) = expand(CellVector(region), l)
 
-expand(set::MultiOrderCellSet, l::Integer) = CellVector(set; level = l)
+expand(set::MultiLevelSet, l::Integer) = CellVector(set; level = l)
 
 function _expand_windows(sys::AbstractHierarchicalGridSystem, cv::CellVector,
-        grid::AbstractGrid, target::Int)
+        grid, target::Int)
     if has_sorted_subtrees(sys)
         ivs = Vector{Tuple{Int,Int}}(undef, length(cv))
         for (k, c) in enumerate(cv)
@@ -111,7 +111,7 @@ function _expand_windows(sys::AbstractHierarchicalGridSystem, cv::CellVector,
 end
 
 """
-    compact(region) -> MultiOrderCellSet
+    compact(region) -> MultiLevelSet
 
 The region as a mixed-level set, with every complete sibling group replaced by
 its parent, recursively. The result names the same leaves at the region's own
@@ -128,11 +128,11 @@ target, so nothing was proven to lie inside anything.
 """
 function compact(cv::CellVector)
     sys = system(cv)
-    ID = cellindextype(sys)
+    ID = first(cellidtypes(sys))
     rootlevel = first(levels(sys))
     kept = ID[]
     current = collect(cv)
-    l = cv.level
+    l = level(cv)
     while l > rootlevel && !isempty(current)
         parents = ID[ancestor(sys, c, l - 1) for c in current]
         # Siblings are adjacent in id order only where subtrees are sorted, so
@@ -159,16 +159,16 @@ function compact(cv::CellVector)
         l -= 1
     end
     append!(kept, current)
-    return _sorted_cell_set(sys, kept, falses(length(kept)), cv.level)
+    return _sorted_cell_set(sys, kept, falses(length(kept)), level(cv))
 end
 
-compact(region::AbstractGrid) = compact(CellVector(region))
+compact(region::PackageGrid) = compact(CellVector(region))
 
 # --- Base set and concatenation verbs --------------------------------------
 #
 # `intersect` and `issubset` live in `cell_vector.jl` beside the windows they
 # read. `union` and `vcat` are here because their cross-level answer is a
-# `MultiOrderCellSet`, which is the algebra's own product.
+# `MultiLevelSet`, which is the algebra's own product.
 
 """
     union(a::CellVector, b::CellVector, rest::CellVector...)
@@ -180,7 +180,7 @@ windows in `O(m log m)` for `m` windows and **ascending**: the container's
 invariant is strict ascent, which Base's first-appearance order cannot honour
 for two already-ascending operands.
 
-Across levels the answer is a [`MultiOrderCellSet`](@ref) whose reference level
+Across levels the answer is a [`MultiLevelSet`](@ref) whose reference level
 is the deepest operand's, holding each cell that no coarser operand already
 covers — the set invariant that no member descends from another. Complete
 sibling groups are left alone there; [`compact`](@ref) is the verb that merges
@@ -194,25 +194,26 @@ function Base.union(a::CellVector, b::CellVector, rest::CellVector...)
         system(v) == system(a) || throw(ArgumentError(
             "cannot union cell vectors from $(typeof(system(a))) and $(typeof(system(v)))"))
     end
-    all(v -> v.level == a.level, vs) || return _mixed_union(vs)
-    return _union_level(vs, a.level)
+    all(v -> level(v) == level(a), vs) || return _mixed_union(vs)
+    foreach(v -> _same_space(a, v, "union"), vs)
+    return _union_level(vs, level(a))
 end
 
-function _union_level(vs, l::Int)
+function _union_level(vs, l)
     ivs = Tuple{Int,Int}[]
     for v in vs
-        v.level == l || continue
+        level(v) == l || continue
         append!(ivs, intervals(v.windows))
     end
     sort!(ivs)
-    grid = first(v for v in vs if v.level == l).grid
-    return CellVector(_windows_from_intervals(ivs), grid, nothing, l)
+    grid = first(v for v in vs if level(v) == l).grid
+    return CellVector(_windows_from_intervals(ivs), grid, nothing)
 end
 
 function _mixed_union(vs)
     sys = system(first(vs))
-    ID = cellindextype(sys)
-    lvls = sort!(unique(Int[v.level for v in vs]))
+    ID = first(cellidtypes(sys))
+    lvls = sort!(unique(Int[level(v) for v in vs]))
     merged = [_union_level(vs, l) for l in lvls]
     cells = ID[]
     for (i, cv) in enumerate(merged), c in cv
@@ -241,12 +242,12 @@ reach for when the operands overlap.
 """
 function Base.vcat(a::CellVector, b::CellVector, rest::CellVector...)
     vs = (a, b, rest...)
-    if all(v -> system(v) == system(a) && v.level == a.level, vs) && _ascends(vs)
+    if all(v -> _same_grid(a, v), vs) && _ascends(vs)
         ivs = Tuple{Int,Int}[]
         for v in vs
             append!(ivs, intervals(v.windows))
         end
-        return CellVector(_windows_from_intervals(ivs), a.grid, nothing, a.level)
+        return CellVector(_windows_from_intervals(ivs), a.grid, nothing)
     end
     return reduce(vcat, map(collect, vs))
 end

@@ -144,10 +144,10 @@ GI.isempty(::EmptyPolygon) = true
     end
 
     @testset "multidimensional extract and zonal empties" begin
-        stored = sort([DGG.cellindex(grid, ip), DGG.cellindex(grid, iq)])
+        stored = sort([DGG.cell_id(grid, ip), DGG.cell_id(grid, iq)])
         partial = DGG.PartialGrid(DGG.system(grid), 1, stored)
-        pip = DGG.localindex(partial, DGG.cellindex(grid, ip))
-        piq = DGG.localindex(partial, DGG.cellindex(grid, iq))
+        pip = DGG.localindex(partial, DGG.cell_id(grid, ip))
+        piq = DGG.localindex(partial, DGG.cell_id(grid, iq))
         data = Array{Union{Missing,Int}}(missing, 2, 2, 2)
         data[:, pip, :] = [1 2; missing 4]
         data[:, piq, :] = [5 6; 7 8]
@@ -167,7 +167,7 @@ GI.isempty(::EmptyPolygon) = true
             id=true, skipmissing=true), :id) == [2]
 
         onecell = DGG.PartialGrid(DGG.system(grid), 1,
-            [DGG.cellindex(grid, ip)])
+            [DGG.cell_id(grid, ip)])
         scalar = DD.DimArray([42], DGG.Cells(DGG.CellLookup(onecell)); name=:value)
         # GeoInterface's convenience wrapper constructor currently indexes the
         # first ring, so use its public concrete representation for zero rings.

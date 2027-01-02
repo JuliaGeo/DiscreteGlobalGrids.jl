@@ -6,7 +6,7 @@ Extract cell values as NamedTuple rows.
 - Points use their containing cell; lines intersect cells; polygons follow
   `boundary` (`:center`, `:intersects`/`:touches`, `:inside`).
 - Rows carry `:geometry` (the input point, else the cell's lon/lat), with
-  `id=true` the feature number and `index=true` the cell-axis position.
+  `id=true` the feature number and `index=true` the cell-axis index.
 - Unsampled dimensions stay labelled slices; `name` selects stack layers.
 - `skipmissing=true` drops rows whose slice holds any missing element;
   `flatten=false` groups non-point rows by feature.
@@ -41,7 +41,7 @@ _raster_absent(g) = g === nothing || g === missing
 function _raster_row(layers, grid, g, j, i; id, geometry, index)
     vals = map(layer -> i === nothing ? missing : _raster_extract_value(layer, i), layers)
     coord = _raster_absent(g) ? missing : _raster_ispoint(g) ? _raster_point_tuple(g) :
-        Fallbacks.lonlat(cell_centroid(grid, cellindex(grid, i)))
+        Fallbacks.lonlat(cell_centroid(grid, i))
     return merge(id ? (; id=j) : (;), geometry ? (; geometry=coord) : (;),
         index ? (; index=something(i, missing)) : (;), vals)
 end

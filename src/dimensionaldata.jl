@@ -14,7 +14,7 @@ sorted, disjoint intervals (or, where intervals are unavailable, a sorted list)
 of indices in `levelgrid(sys, leaf)`. Its logical content is their
 concatenation, and every operation is arithmetic over that concatenation:
 `length` sums the window lengths, `lk[k]` binary-searches the cumulative
-lengths and resolves one `cellindex`, [`localindex`](@ref DiscreteGlobalGrids.localindex) runs the inverse.
+lengths and resolves one `cell_id`, [`localindex`](@ref DGG.localindex) runs the inverse.
 Nothing is materialised.
 
 `CellVector` provides the storage and indexing behavior; this module provides
@@ -23,15 +23,15 @@ the lookup, dimension, and selectors required by DimensionalData.
 module CellLookups
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
-    AbstractCellIndex, AbstractCellVector,
-    ncells, cellindex, localindex, globalindex, cellat, level, system,
-    levelgrid, cellindextype, has_sorted_subtrees, descendants, query,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem, CellName,
+    AbstractCellID, AbstractCellVector,
+    ncells, cell_id, localindex, globalindex, cellat, level, system,
+    levelgrid, cellidtypes, has_sorted_subtrees, descendants, query,
     neighbors, ring, neighborcount, Connectivity, Vertex, maxneighbors,
     halo, border, interior, adjacency, DE9IMPredicate, QueryPredicate
-import ..DiscreteGlobalGrids: Helpers
-import ..DiscreteGlobalGrids.Engine: PartialGrid, SubtreeIds,
-    MultiOrderCoverage, MultiOrderCellSet, level_ranges
+import ..DiscreteGlobalGrids: Helpers, Wrapper, forward_verbs!, region
+import ..DiscreteGlobalGrids.Engine: PartialGrid,
+    MultiLevelSet, level_ranges
 # Core collection operations delegated to `CellVector`.
 import ..DiscreteGlobalGrids.Engine: CellVector, cellset, covering,
     covering_indices, predicate_indices, windows, nwindows, RangeWindows, CellWindows, _derive,
@@ -75,14 +75,14 @@ abstract type AbstractCellLookup{ID} <: Lookups.Lookup{ID,1} end
 
 """
     CellLookup(cv::CellVector)
-    CellLookup(set::MultiOrderCellSet; level = set's reference level)
-    CellLookup(grid::AbstractGrid)
+    CellLookup(set::MultiLevelSet; level = set's reference level)
+    CellLookup(grid)
 
 A `DimensionalData` lookup naming cells at one level. Pair it with
 [`Cells`](@ref DiscreteGlobalGrids.CellLookups.Cells) to make a cube axis:
 
 ```julia
-set = query(sys, MultiOrderCoverage(region); level = 9)
+set = MultiLevelSet(sys, region; level = 9)
 lk  = CellLookup(set)
 A   = DimensionalData.DimArray(values, Cells(lk))
 ```
@@ -94,7 +94,7 @@ cells, `lk[k]` is the `k`th of them, `collect(lk)` is the vector itself.
 as sorted, disjoint index windows at the leaf level ([`level_ranges`](@ref)),
 using O(number of windows) memory instead of O(number of leaf cells). Lookup
 operations delegate to the vector's methods, including `lk[k]`,
-[`localindex`](@ref DiscreteGlobalGrids.localindex), [`cellset`](@ref), [`covering`](@ref),
+[`localindex`](@ref DGG.localindex), [`cellset`](@ref), [`covering`](@ref),
 and [`PartialGrid`](@ref).
 
 `Base.parent` returns the lookup's VALUES, as `DimensionalData` requires: the
@@ -105,7 +105,7 @@ lookup.
 
 Accepted inputs are:
 
-  - a [`MultiOrderCellSet`](@ref), optionally re-expanded
+  - a [`MultiLevelSet`](@ref), optionally re-expanded
     to a deeper `level` than the set's own reference level;
   - `levelgrid(sys, l)`, a whole level, which is one window;
   - a [`PartialGrid`](@ref), an arbitrary ascending subset, which is that
@@ -120,13 +120,13 @@ directly.
 ```julia
 A[Cells(DimensionalData.At(c))]              # a typed cell id
 A[Cells(DimensionalData.Contains(8.0, 46.5))] # a lon/lat point, through `cellat`
-A[Cells(Covering(polygon))]                   # a region, through `MultiOrderCoverage`
+A[Cells(Covering(polygon))]                   # a region, through its multi-order coverage
 ```
 
 `At` and `Contains` resolve to one index; [`Covering`](@ref) to the
 indices of every stored cell the region's coverage names, and the view it
 produces carries a `CellLookup` again. Outside a cube those three are
-`localindex(cv, c)`, `localindex(cv, lon, lat)` and
+`localindex(cv, c)`, `cellat(cv, lon, lat)` and
 [`covering`](@ref)`(cv, polygon)`.
 
 `At` and `Contains` are referenced as `DD.At` and `DD.Contains`. They are not
@@ -172,10 +172,10 @@ end
 CellLookup(cv::CellVector{ID}) where {ID} = CellLookup{ID,typeof(cv)}(cv)
 
 # Forward the `level` keyword explicitly because it shadows the function name.
-CellLookup(set::MultiOrderCellSet; level::Integer=set.reference_level) =
+CellLookup(set::MultiLevelSet; level::Integer=set.reference_level) =
     CellLookup(CellVector(set; level=level))
 
-CellLookup(grid::AbstractGrid) = CellLookup(CellVector(grid))
+CellLookup(grid) = CellLookup(CellVector(grid))
 
 CellLookup(lk::CellLookup) = lk
 
@@ -236,46 +236,63 @@ end
 
 # --- what the lookup is, in this package's own vocabulary ------------------
 
+# The lookup adds no cells and changes no adjacency, so these verbs are its cell
+# vector's. Neighbourhood results carry that vector's indices, which are the
+# lookup's own.
+const _LocalCell = Union{AbstractCellID,SubsetIndexedCell}
+
+forward_verbs!(@__MODULE__, AbstractCellLookup, parent,
+    cellset => ((Wrapper,),),
+    system => ((Wrapper,),),
+    level => ((Wrapper,),),
+    region => ((Wrapper,),),
+    localindex => ((Wrapper, _LocalCell), (Wrapper, Integer)),
+    globalindex => ((Wrapper, Union{CellName,SubsetIndexedCell}),),
+    maxneighbors => ((Wrapper,), (Wrapper, Connectivity)),
+    neighbors => ((Wrapper,), (Wrapper, _LocalCell), (Wrapper, _LocalCell, Integer),
+        (Wrapper, Int), (Wrapper, Int, Integer)),
+    ring => ((Wrapper, _LocalCell, Integer), (Wrapper, Int, Integer)),
+    neighborcount => ((Wrapper, AbstractCellID), (Wrapper, SubsetIndexedCell)),
+    halo => ((Wrapper,),),
+    border => ((Wrapper,),),
+    interior => ((Wrapper,),),
+    adjacency => ((Wrapper,), (Wrapper, AbstractVector{<:Integer})),
+    mapneighbors => ((Any, Wrapper), (Any, Wrapper, AbstractVector)),
+    foreachneighbors => ((Any, Wrapper), (Any, Wrapper, AbstractVector)))
+
 """
     cellset(lk::AbstractCellLookup)
 
-Return the [`MultiOrderCellSet`](@ref) or grid used to construct the lookup.
+Return the [`MultiLevelSet`](@ref) or grid used to construct the lookup.
 
 `Base.parent(lk)` returns the logical values as an [`AbstractCellVector`](@ref).
 A subset produced by indexing or selection reports its [`PartialGrid`](@ref), as
 does a lookup over a stored axis, which was constructed from no set at all.
 """
-cellset(lk::AbstractCellLookup) = cellset(parent(lk))
+cellset(lk::AbstractCellLookup)
 
 """
     system(lk::AbstractCellLookup)
 
 The grid system the lookup's cells are named in.
 """
-system(lk::AbstractCellLookup) = system(parent(lk))
-
-# `CellLookup` neither adds cells nor changes adjacency; it carries the same
-# static degree bound as its compressed vector.
-maxneighbors(lk::AbstractCellLookup, connectivity::Connectivity) =
-    maxneighbors(parent(lk), connectivity)
-maxneighbors(lk::AbstractCellLookup) = maxneighbors(lk, Vertex())
+system(lk::AbstractCellLookup)
 
 """
     level(lk::AbstractCellLookup) -> Int
 
 The one level every cell in the lookup sits at.
 """
-level(lk::AbstractCellLookup) = level(parent(lk))
+level(lk::AbstractCellLookup)
 
 """
-    localindex(lk::AbstractCellLookup, c::AbstractCellIndex) -> Union{Int,Nothing}
+    localindex(lk::AbstractCellLookup, c) -> Union{Int,Nothing}
 
 Index of cell `c` in the lookup, or `nothing` when the lookup does not hold
 it — including when `c` is at another level. The inverse of `lk[k]`, and the
 half of the bijection every selector ends at.
 """
-localindex(lk::AbstractCellLookup, c::AbstractCellIndex) = localindex(parent(lk), c)
-globalindex(lk::AbstractCellLookup, c::AbstractCellIndex) = globalindex(parent(lk), c)
+localindex(lk::AbstractCellLookup, c)
 
 """
     neighbors(lk::AbstractCellLookup, c, k = 1; connectivity = Vertex())
@@ -292,54 +309,16 @@ clipped to lookup membership, and the lookup is a region for the four region
 verbs: [`halo`](@ref) walks outside it, [`border`](@ref) and [`interior`](@ref)
 split what is inside, and [`adjacency`](@ref) tables the lot.
 """
-neighbors(lk::AbstractCellLookup, c::AbstractCellIndex, k::Integer=1;
-    connectivity::Connectivity=Vertex()) =
-    neighbors(parent(lk), c, k; connectivity)
-
-ring(lk::AbstractCellLookup, c::AbstractCellIndex, k::Integer;
-    connectivity::Connectivity=Vertex()) = ring(parent(lk), c, k; connectivity)
-
-@inline neighbors(lk::AbstractCellLookup, p::Int, k::Integer=1;
-    connectivity::Connectivity=Vertex()) =
-    neighbors(parent(lk), p, k; connectivity)
-
-ring(lk::AbstractCellLookup, p::Int, k::Integer;
-    connectivity::Connectivity=Vertex()) = ring(parent(lk), p, k; connectivity)
-
-neighborcount(lk::AbstractCellLookup, c::AbstractCellIndex;
-    connectivity::Connectivity=Vertex()) = neighborcount(parent(lk), c; connectivity)
-
-halo(lk::AbstractCellLookup; kw...) = halo(parent(lk); kw...)
-border(lk::AbstractCellLookup; kw...) = border(parent(lk); kw...)
-interior(lk::AbstractCellLookup; kw...) = interior(parent(lk); kw...)
-adjacency(lk::AbstractCellLookup; kw...) = adjacency(parent(lk); kw...)
-adjacency(lk::AbstractCellLookup, hpos::AbstractVector{<:Integer}; kw...) =
-    adjacency(parent(lk), hpos; kw...)
-
-# Indexed handles use the parent vector's indices.
-neighbors(lk::AbstractCellLookup; connectivity::Connectivity=Vertex(),
-        neighborhood=Disc(1)) =
-    neighbors(parent(lk); connectivity, neighborhood)
-
-# Delegate neighbourhood sweeps to the parent vector.
-mapneighbors(f, lk::AbstractCellLookup; kw...) = mapneighbors(f, parent(lk); kw...)
-mapneighbors(f, lk::AbstractCellLookup, data::AbstractVector; kw...) =
-    mapneighbors(f, parent(lk), data; kw...)
-foreachneighbors(f, lk::AbstractCellLookup; kw...) =
-    foreachneighbors(f, parent(lk); kw...)
-foreachneighbors(f, lk::AbstractCellLookup, data::AbstractVector; kw...) =
-    foreachneighbors(f, parent(lk), data; kw...)
+neighbors(lk::AbstractCellLookup, c, k)
 
 """
     PartialGrid(lk::AbstractCellLookup) -> PartialGrid
 
 The lookup read as a grid: index `k` of the grid is index `k` of the
 lookup, so a `Regridder` built on it lines up with a cube over the lookup's
-axis without a permutation. O(1) — the ids stay lazy.
+axis without a permutation. O(1): the grid stores the lookup's own windows.
 """
 PartialGrid(lk::AbstractCellLookup) = PartialGrid(parent(lk))
-
-DGG.region(lk::AbstractCellLookup) = DGG.region(parent(lk))
 
 # --- DimensionalData plumbing ----------------------------------------------
 
@@ -356,21 +335,20 @@ function Lookups.rebuild(lk::CellLookup; data=nothing, kw...)
 end
 
 function _rebuild(lk::CellLookup, cv::CellVector)
-    system(cv) == system(lk) && level(cv) == level(lk) || throw(ArgumentError(
-        "a CellLookup at level $(level(lk)) of $(system(lk)) cannot be rebuilt " *
-        "around cells at level $(level(cv)) of $(system(cv))"))
+    DGG.Engine._same_grid(parent(lk), cv) || throw(ArgumentError(
+        "$lk cannot be rebuilt around $cv, whose cells belong to another grid"))
     return _derive(lk, windows(cv))
 end
 
-function _rebuild(lk::CellLookup, ids::AbstractVector{<:AbstractCellIndex})
+function _rebuild(lk::CellLookup, ids::AbstractVector{<:CellName})
+    eltype(lk) <: AbstractCellID && eltype(ids) <: Integer && _throw_no_ids(ids)
     cv = parent(lk)
     indices = Vector{Int}(undef, length(ids))
     ascending = true
     for (j, c) in enumerate(ids)
         p = globalindex(cv.grid, c)
         p === nothing && throw(ArgumentError(
-            "$c is not a cell of levelgrid($(system(lk)), $(level(lk))), so it " *
-            "cannot join a CellLookup at that level"))
+            "$c is not a cell of $(cv.grid), so it cannot join $lk"))
         indices[j] = p
         j > 1 && indices[j] <= indices[j-1] && (ascending = false)
     end
@@ -378,22 +356,23 @@ function _rebuild(lk::CellLookup, ids::AbstractVector{<:AbstractCellIndex})
     return _derive(lk, _windows(indices))
 end
 
-@noinline _rebuild(lk::CellLookup, data) = throw(ArgumentError(
+_rebuild(lk::CellLookup, data) = _throw_no_ids(data)
+
+@noinline _throw_no_ids(data) = throw(ArgumentError(
     "a CellLookup holds cell ids at one level; it cannot be rebuilt around " *
     "$(typeof(data)). Concatenate cell axes with `vcat`/`cat`, subset them by " *
     "indexing, and replace one wholesale with `set(A, Cells => NoLookup())`."))
 
-# A reduced cell axis no longer corresponds to a cell id.
+# A reduced cell axis does not correspond to a cell id.
 Lookups.reducelookup(::AbstractCellLookup) = Lookups.NoLookup(Base.OneTo(1))
 
 # A broadcast combines its operands' axes with `Lookups.promote_first`, whose
 # `Lookup` fallback keeps a lookup only when the operands' CONCRETE types are
 # identical and answers `NoLookup` otherwise. Two cell axes over the same cells
 # differ in type routinely — a set-backed window run against a grid-backed one,
-# a stored axis against the same cells in memory — so `a .- b` was dropping an
-# axis neither operand had changed. Equal ids are the same axis whatever the
-# backing; `Categorical` and `Sampled` each say so for themselves, and this is
-# the cell axis saying it.
+# a stored axis against the same cells in memory — so that fallback would drop
+# the cell axis from `a .- b`. These methods keep the axis whenever the ids are
+# equal, whatever the backing.
 Lookups.promote_first(lk::AbstractCellLookup) = lk
 
 # The same-type case is DimensionalData's own; it is written here too because
@@ -408,23 +387,23 @@ Lookups.promote_first(l1::AbstractCellLookup, l2::AbstractCellLookup,
     all(==(l1), (l2, ls...)) ? l1 : Lookups.NoLookup(Base.OneTo(length(l1)))
 
 # Use the window membership search instead of searching all logical cell ids.
-Lookups.hasselection(lk::AbstractCellLookup, sel::Lookups.At{<:AbstractCellIndex}) =
+Lookups.hasselection(lk::AbstractCellLookup, sel::Lookups.At{<:CellName}) =
     localindex(lk, Lookups.val(sel)) !== nothing
 
 Lookups.hasselection(lk::AbstractCellLookup,
-    sel::Lookups.Contains{<:AbstractCellIndex}) =
+    sel::Lookups.Contains{<:CellName}) =
     localindex(lk, Lookups.val(sel)) !== nothing
 
 Lookups.hasselection(lk::AbstractCellLookup,
     sel::Lookups.Contains{<:Tuple{Real,Real}}) =
-    localindex(parent(lk), Lookups.val(sel)...) !== nothing
+    cellat(parent(lk), Lookups.val(sel)...) !== nothing
 
 Dimensions.format(lk::AbstractCellLookup, ::Type, values, axis::AbstractRange) = lk
 
 Base.:(==)(a::CellLookup, b::CellLookup) = parent(a) == parent(b)
 
 function Base.show(io::IO, lk::CellLookup)
-    print(io, "CellLookup(", typeof(system(lk)).name.name, ", level=", level(lk),
+    print(io, "CellLookup(", DGG.Engine._gridbrief(parent(lk)),
         ", ncells=", length(lk), ", ", nwindows(windows(lk)),
         windows(lk) isa RangeWindows ? " windows)" : " indices)")
 end
@@ -558,10 +537,9 @@ function _cubeknown(A::DD.AbstractDimArray, cv::CellVector, ::Type{T}) where {T}
         "got dims $(map(DD.name, DD.dims(A)))"))
     lk = DD.lookup(A, _cells_dimnum(A, nothing))
     sub = parent(lk)
-    system(sub) == system(cv) && level(sub) == level(cv) || throw(ArgumentError(
+    DGG.Engine._same_grid(sub, cv) || throw(ArgumentError(
         "a cube `known` names cells of the collection being swept, so it " *
-        "carries the same system and level: got $(system(sub)) level " *
-        "$(level(sub)) against $(system(cv)) level $(level(cv))"))
+        "carries the same grid: got $sub against $cv"))
     eltype(A) <: T || throw(ArgumentError(
         "`known` holds $(eltype(A)) where the field's element type is $T"))
     return DGG.Engine._SubsetKnown(sub, parent(A))
@@ -641,7 +619,7 @@ result per cell. Values come from its `Value` requests, not implicitly from
 `A`. Combining `needs` with a nondefault `pass` raises `ArgumentError`.
 
 Stored arrays use chunked execution for `Values()` or `needs` with storage order.
-`Index(Local())` still refers to the original cell axis. A permutation order
+`LocalIndex()` still refers to the original cell axis. A permutation order
 uses the ordinary traversal instead. See [Neighbours and stencils](@ref) for
 mode examples and [Workflow execution details](@ref) for routing details.
 """
@@ -654,8 +632,8 @@ function mapneighbors(f::F, A::DD.AbstractDimArray; spatialdim = nothing,
     return _map_needs(needs, pass, f, A, dnum, order, threaded, connectivity, nb)
 end
 
-# No field request: `pass` picks the callback form, exactly as before —
-# `needs = nothing` reaches those methods by dispatch, not by a branch.
+# No field request: `pass` picks the callback form. `needs = nothing` selects
+# this method by dispatch.
 _map_needs(::Nothing, pass, f::F, A, dnum, order, threaded, conn, nb) where {F} =
     _map_dimarray(pass, f, A, dnum, order, threaded, conn, nb)
 
@@ -912,7 +890,8 @@ foreachneighbors(f::F, A::DD.AbstractDimArray, dims::DimSelector;
 """
     Covering(target)
 
-Select every stored cell named by [`MultiOrderCoverage`](@ref) for `target` at
+Select every stored cell named by the multi-order coverage
+([`MultiLevelSet`](@ref)) of `target` at
 the lookup's level.
 
 ```julia
@@ -950,7 +929,7 @@ Lookups.selectindices(lk::AbstractCellLookup, sel::Covering{<:AbstractVector};
 
 """
     Cells(pred::DE9IMPredicate)
-    Cells(pred::CentroidCovered)
+    Cells(pred::CentroidIn)
 
 A [`query`](@ref) predicate is itself a cell selector: it selects every stored
 cell that satisfies the predicate against its target, at the lookup's level.
@@ -959,7 +938,7 @@ cell that satisfies the predicate against its target, at the lookup's level.
 A[Cells(Intersects(cap))]           # cells meeting a SphericalCap
 A[Cells(Within(county))]            # cells lying wholly inside a polygon
 A[Cells(Disjoint(extent))]          # cells clear of a lon/lat extent
-A[Cells(CentroidCovered(county))]   # cells whose centroid lies in a polygon
+A[Cells(CentroidIn(county))]        # cells whose centroid lies in a polygon
 ```
 
 The predicate and target are whatever `query` accepts — the same limits apply,
@@ -974,21 +953,21 @@ Lookups.selectindices(lk::AbstractCellLookup, pred::QueryPredicate; kw...) =
     predicate_indices(parent(lk), pred)
 
 Lookups.selectindices(lk::AbstractCellLookup,
-    sel::Lookups.At{<:AbstractCellIndex}; kw...) =
+    sel::Lookups.At{<:CellName}; kw...) =
     _found(lk, localindex(lk, Lookups.val(sel)), sel)
 
 Lookups.selectindices(lk::AbstractCellLookup,
-    sel::Lookups.Contains{<:AbstractCellIndex}; kw...) =
+    sel::Lookups.Contains{<:CellName}; kw...) =
     _found(lk, localindex(lk, Lookups.val(sel)), sel)
 
 # Resolve a point to a leaf-grid cell, then search its index in the windows.
 Lookups.selectindices(lk::AbstractCellLookup,
     sel::Lookups.Contains{<:Tuple{Real,Real}}; kw...) =
-    _found(lk, localindex(parent(lk), Lookups.val(sel)...), sel)
+    _found(lk, cellat(parent(lk), Lookups.val(sel)...), sel)
 
 Lookups.selectindices(lk::AbstractCellLookup,
     sel::Lookups.At{<:Tuple{Real,Real}}; kw...) =
-    _found(lk, localindex(parent(lk), Lookups.val(sel)...), sel)
+    _found(lk, cellat(parent(lk), Lookups.val(sel)...), sel)
 
 _found(lk::AbstractCellLookup, k::Int, sel) = k
 _found(lk::AbstractCellLookup, ::Nothing, sel) =
@@ -1034,13 +1013,14 @@ function show_selector_error(io::IO, lk, sel)
     return nothing
 end
 
-function _mismatch(io::IO, lk, c::AbstractCellIndex)
-    sys = system(lk)
-    if !(typeof(c) in DGG.cellindextypes(sys))
+function _mismatch(io::IO, lk, c::AbstractCellID)
+    grid = DGG.region(lk).grid
+    sys = something(system(lk), grid)
+    if !(typeof(c) in cellidtypes(grid))
         print(io, "\n  ", nameof(typeof(c)), " is not a ",
             nameof(typeof(sys)), " id; this axis names cells as ",
-            nameof(cellindextype(sys)))
-    elseif level(c) != level(lk)
+            nameof(first(cellidtypes(grid))))
+    elseif level(lk) !== nothing && level(c) != level(lk)
         print(io, "\n  the cell is at level ", level(c), ", not the axis's ",
             "level ", level(lk))
     end

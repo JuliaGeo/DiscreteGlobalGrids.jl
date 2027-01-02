@@ -116,7 +116,7 @@ end
     @test issubset(border, touched)
     @test isempty(intersect(border, interior))
 
-    vertexcells = sort!(unique!([DGG.localindex(grid, DGG.cellat(grid, x, y)) for (x, y) in ring]))
+    vertexcells = sort!(unique!([DGG.cellat(grid, x, y) for (x, y) in ring]))
     @test DGG._raster_indices(grid, poly; shape=:point) == vertexcells
     @test_throws ArgumentError DGG._raster_indices(grid, poly; shape=:blob)
 
@@ -126,7 +126,7 @@ end
     @test_throws ArgumentError DGG.rasterize(count, points; to=sys)
     @test_throws ArgumentError DGG.rasterize(count, points; to=grid, level=3)
     # Multi-order cell sets hold cells of several levels and are not destinations.
-    set = DGG.MultiOrderCellSet(sys, [DGG.cellindex(grid, 1)], [1], trues(1), 3)
+    set = DGG.MultiLevelSet(sys, [DGG.cell_id(grid, 1)]; reference_level=3, contained=trues(1))
     @test_throws ArgumentError DGG.rasterize(count, points; to=set)
 
     weighted(a, b) = a + 2b

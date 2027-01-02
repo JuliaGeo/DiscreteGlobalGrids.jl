@@ -23,7 +23,7 @@ const SWEEP = [
 # end of the level so no accidental sibling group is complete.
 function elsewhere(sys, c, l, n)
     grid = DGG.levelgrid(sys, l)
-    out = [DGG.cellindex(grid, DGG.ncells(grid) - 2k) for k in n:-1:1]
+    out = [DGG.cell_id(grid, DGG.ncells(grid) - 2k) for k in n:-1:1]
     return sort!(out)
 end
 
@@ -36,7 +36,7 @@ end
     # path answers, and it answers exactly.
     @testset "A5 expansion is the descendant set, exactly" begin
         sys = DGG.A5System()
-        cells = [DGG.cellindex(DGG.levelgrid(sys, 0), i) for i in (1, 3, 8, 11)]
+        cells = [DGG.cell_id(DGG.levelgrid(sys, 0), i) for i in (1, 3, 8, 11)]
         cv = DGG.CellVector(sys, 0, cells)
 
         @test !DGG.has_sorted_subtrees(sys)
@@ -51,8 +51,8 @@ end
     end
 
     @testset "$(syslabel(sys))" for (sys, rootlevel, leaflevel) in SWEEP
-        root = DGG.cellindex(DGG.levelgrid(sys, rootlevel), 3)
-        pg = DGG.subtree(sys, root, leaflevel)
+        root = DGG.cell_id(DGG.levelgrid(sys, rootlevel), 3)
+        pg = DGG.descendant_grid(sys, root, leaflevel)
         cv = DGG.CellVector(pg)
         strays = elsewhere(sys, root, leaflevel, 3)
 
@@ -91,8 +91,8 @@ end
             fine = DGG.CellVector(sys, leaflevel,
                 sort!(vcat(collect(cv)[1:2], strays)))
             set = union(DGG.CellVector(sys, rootlevel, [root]), fine)
-            @test set isa DGG.MultiOrderCellSet
-            @test Set(set) == Set(vcat(root, strays))
+            @test set isa DGG.MultiLevelSet
+            @test Set(DGG.cell_ids(set)) == Set(vcat(root, strays))
         end
 
         # COMPACTION IS LOSSLESS. A complete subtree collapses to its root, the
@@ -101,10 +101,10 @@ end
         @testset "compact round-trips" begin
             mixed = union(cv, DGG.CellVector(sys, leaflevel, strays))
             set = DGG.compact(mixed)
-            @test set isa DGG.MultiOrderCellSet
-            @test root in collect(set)
-            @test minimum(DGG.level, set) == rootlevel
-            @test length(set) < length(mixed)
+            @test set isa DGG.MultiLevelSet
+            @test root in DGG.cell_ids(set)
+            @test minimum(DGG.level, DGG.cell_ids(set)) == rootlevel
+            @test DGG.ncells(set) < length(mixed)
             @test DGG.expand(set, leaflevel) == mixed
         end
     end

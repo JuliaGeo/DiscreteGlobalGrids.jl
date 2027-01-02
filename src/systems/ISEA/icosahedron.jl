@@ -47,14 +47,6 @@ angdist(a::NTuple{3,Float64}, b::NTuple{3,Float64}) = atand(vnorm(vcross(a, b)),
 # Exact constants
 # ---------------------------------------------------------------------------
 
-"""
-    R_AUTHALIC
-
-WGS84 authalic Earth radius in metres. It enters the grid only through areas:
-`hex_area(r) = 4πR²/(10·7^r)` and `pentagon = 5/6 * hex`.
-"""
-const R_AUTHALIC = 6371007.180918475
-
 "`cos` of the icosahedron edge arc, `1/√5` (arc `acosd(1/√5) = 63.4349...°`)."
 const ADJ_DOT = 1 / sqrt(5.0)
 

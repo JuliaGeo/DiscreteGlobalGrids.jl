@@ -43,9 +43,19 @@ function _raster_column(data, name; geometrycolumn=nothing)
     end
     (_raster_issingle(data) || data === missing || data === nothing) && return [_raster_value(data, name)]
     GI.trait(data) isa GI.AbstractFeatureCollectionTrait && return [_raster_value(f, name) for f in GI.getfeature(data)]
-    applicable(iterate, data) || throw(ArgumentError("Expected GeoInterface geometry/features or a Tables table, got $(typeof(data))"))
-    parts = [_raster_column(item, name) for item in data]
+    items = _raster_elements(data)
+    items === nothing && throw(ArgumentError("Expected GeoInterface geometry/features or a Tables table, got $(typeof(data))"))
+    parts = [_raster_column(item, name) for item in items]
     return isempty(parts) ? Union{}[] : reduce(vcat, parts)
+end
+# The elements of `x`, or `nothing` where it is not an iterator.
+function _raster_elements(x)
+    try
+        return collect(x)
+    catch e
+        e isa MethodError && (e.f === iterate || e.f === length) && e.args[1] === x && return nothing
+        rethrow()
+    end
 end
 _raster_value(f, ::Nothing) = _raster_isfeature(f) ? GI.geometry(f) : f
 function _raster_value(f, name::Symbol)
@@ -59,8 +69,8 @@ function _raster_fills(data, fill, n)
     fill isa Function && return fill
     fill isa Symbol && return _raster_column(data, fill)
     _raster_issingle(data) && return [fill]
-    if !(fill isa Union{Number,AbstractString,Missing,Nothing}) && applicable(iterate, fill)
-        values = collect(fill)
+    values = fill isa Union{Number,AbstractString,Missing,Nothing} ? nothing : _raster_elements(fill)
+    if values !== nothing
         length(values) == 1 && return [only(values) for _ in 1:n]
         length(values) == n || throw(DimensionMismatch("fill must have one value per feature"))
         return values
@@ -99,7 +109,7 @@ _raster_layerfill(fill) =
 
 const _RASTER_LEVEL_MESSAGE = "level is only valid with a system destination"
 
-_raster_grid(l::AbstractCellLookup) = PartialGrid(parent(l))
+_raster_grid(l::AbstractCellLookup) = GridInterface.gridify(parent(l))
 function _raster_grid(d::DD.Dimension)
     l = DD.lookup(d)
     l isa AbstractCellLookup || throw(ArgumentError("The spatial dimension must retain a DGGS cell lookup"))
@@ -113,9 +123,9 @@ function _raster_dimnum(dims::Tuple)
     return only(found)
 end
 _raster_dimnum(A::DD.AbstractDimArray) = _raster_dimnum(DD.dims(A))
-_raster_celldim(g::AbstractGrid) = Cells(CellLookup(g))
+_raster_celldim(g) = Cells(CellLookup(g))
 
-_raster_ispartial(grid) = ncells(grid) < ncells(levelgrid(system(grid), level(grid)))
+_raster_ispartial(grid) = ncells(grid) < ncells(region(CellVector(grid)).grid)
 
 """
     _raster_target(to; level=nothing) -> (grid, dims, template)
@@ -134,12 +144,17 @@ function _raster_destination(st::DD.AbstractDimStack)
     isempty(keys(st)) && throw(ArgumentError("An empty stack has no target grid"))
     return _raster_destination(st[first(keys(st))])
 end
-_raster_destination(g::AbstractGrid) = (g, (_raster_celldim(g),), nothing)
 _raster_destination(cv::AbstractCellVector) = _raster_destination(cv isa CellVector ? CellLookup(cv) : ChunkedCellLookup(cv))
 _raster_destination(l::AbstractCellLookup) = _raster_destination((Cells(l),))
 _raster_destination(d::DD.Dimension) = _raster_destination((d,))
 _raster_destination(dims::Tuple{Vararg{DD.Dimension}}) = (_raster_grid(dims[_raster_dimnum(dims)]), dims, nothing)
-_raster_destination(to) = throw(ArgumentError("to must name a DGGS grid, cell lookup, dimensions, or dimensional array"))
+_raster_destination(::MultiLevelSet) = throw(ArgumentError(
+    "a MultiLevelSet holds cells of several levels; pass CellVector(set; level) for one level of it"))
+function _raster_destination(to)
+    GridInterface.isgrid(to) || throw(ArgumentError(
+        "to must name a grid, cell lookup, dimensions, or dimensional array"))
+    return (to, (_raster_celldim(to),), nothing)
+end
 
 # --- selections -------------------------------------------------------------
 

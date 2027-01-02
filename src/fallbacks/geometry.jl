@@ -179,56 +179,33 @@ function _fold_turn(d)
     return d
 end
 
-"""
-    cell_polygon(grid, c) -> GI.Polygon
+# One `LinearRing`, explicitly closed, unit-sphere `(x, y, z)` coordinates (the
+# contract is in the interface docstring). The ring carries whatever
+# `closed_ring` gives it, so a system with an inline boundary gets an `isbits`
+# polygon.
+cell_geometry(grid::HierarchicalLevelGrid, c::AbstractCellID) =
+    _cell_polygon(cell_boundary(grid, c))
 
-See the interface docstring. One `LinearRing`, explicitly closed, unit-sphere
-`(x, y, z)` coordinates. The ring carries whatever [`closed_ring`](@ref) gives
-it, so a system with an inline boundary gets an `isbits` polygon.
-"""
-cell_polygon(grid::AbstractGrid, c::AbstractCellIndex) =
-    GI.Polygon(_ring_list(GI.LinearRing(closed_ring(cell_boundary(grid, c)))))
+_cell_polygon(boundary) = GI.Polygon(_ring_list(GI.LinearRing(closed_ring(boundary))))
 
 # `[ring]` would wrap a ring that is itself inline in a one-element heap vector.
 _ring_list(ring::T) where {T} = Helpers.SmallList{1,T}(1, (ring,))
 
-"""
-    getcell(grid, i) -> GI.Polygon
+cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellID) = cell_boundary(sys, c)
 
-`ConservativeRegridding.Trees.getcell`: local index -> unit-sphere polygon.
-Implemented once, here, as `cell_polygon(grid, cellindex(grid, i))`; grid
-authors never write it.
-"""
-getcell(grid::AbstractGrid, i::Int) = cell_polygon(grid, cellindex(grid, i))
-
-cell_corners(grid::AbstractGrid, c::AbstractCellIndex) = cell_boundary(grid, c)
-cell_corners(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) = cell_boundary(sys, c)
-
-# `Trees` addresses a grid as a tree source too, and its lazy all-cells form is
-# part of the surface every grid gets.
-getcell(grid::AbstractGrid) = (getcell(grid, i) for i in 1:ncells(grid))
-
-"""
-    cell_area(grid, c) -> Float64
-
-Return the cell's spherical area in steradians, computed on the exact ring with
-a unit-radius spherical manifold.
-"""
-cell_area(grid::AbstractGrid, c::AbstractCellIndex) =
-    Float64(GO.area(GO.Spherical(; radius=1.0), cell_polygon(grid, c)))
+cell_area(grid::HierarchicalLevelGrid, c::AbstractCellID) =
+    Float64(GO.area(GOCore.best_manifold(grid), cell_geometry(grid, c)))
 
 # ===========================================================================
 # Longitude/latitude extent
 # ===========================================================================
 
-"""
-    cell_extent(grid, c) -> Extents.Extent{(:X, :Y)}
-
-Return a conservative lon/lat bounding box in degrees. It includes
-great-circle latitude extrema and expands longitude to `(-180, 180)` for
-antimeridian crossings or enclosed poles.
-"""
-function cell_extent(grid::AbstractGrid, c::AbstractCellIndex)
+# A conservative lon/lat bounding box of cell `c`, in degrees: great-circle
+# latitude extrema included, longitude expanded to `(-180, 180)` for antimeridian
+# crossings or enclosed poles. Not GridInterface's `cell_extent` (a
+# `SphericalCap`, `caps.jl`): `GeoInterface.extent` of a unit-sphere polygon is a
+# Cartesian box, so a lon/lat box with the arc bulges needs this walk.
+function _lonlat_extent(grid, c)
     points, n = open_ring(cell_boundary(grid, c))
     n == 0 && throw(ArgumentError("cell $c has an empty boundary"))
 
@@ -295,26 +272,56 @@ end
 # The default node extent
 # ===========================================================================
 
-"""
-    node_extent(sys, c) -> SphericalCap
-
-Return the cell cap inflated by [`cap_inflation(sys)`](@ref cap_inflation).
-This `O(1)` fallback is sound when descendant overhang stays within that factor,
-where overhang is measured on descendant *boundary geometry* against the cell's
-cap. Descendant caps are separate bounds and are not covered by the result — see
-the covering law in [`node_extent`](@ref).
-"""
-node_extent(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex) =
-    inflate_cap(cell_cap(levelgrid(sys, level(c)), c), cap_inflation(sys))
+descendant_extent(sys::AbstractHierarchicalGridSystem, c) =
+    inflate_cap(cell_extent(levelgrid(sys, level(c)), c), cap_inflation(sys))
 
 # ===========================================================================
 # Manifold
 # ===========================================================================
 
 """
-    GeometryOpsCore.best_manifold(grid::AbstractGrid) -> GO.Spherical
+    GeometryOpsCore.best_manifold(grid) -> GO.Spherical
 
-Return the unit-sphere compute manifold. Areas are therefore steradians; callers
-apply physical scaling once with `R²`.
+The sphere the grid lies on, which is its system's. Its radius is the grid's
+unit of length: [`cell_area`](@ref) is in the square of the manifold's radius,
+and [`cellsize`](@ref) and the widths [`levelfor`](@ref) takes are in the
+manifold's radius.
+
+Every shipped system takes a `manifold` keyword whose default is `Spherical()`
+as GeometryOpsCore constructs it. (Its radius is GeometryOpsCore's default, the
+Earth's in metres.) Pass another manifold to work in other units:
+
+```julia
+unit = GeometryOpsCore.Spherical(; radius = 1.0)
+grid = levelgrid(HEALPixSystem(; manifold = unit), 3)
+cell_area(grid, cell_id(grid, 1)) ≈ 4π / ncells(grid)
+```
+
+There is no fallback manifold. A system must define this method, usually by
+storing the manifold:
+
+```julia
+struct MySystem <: AbstractHierarchicalGridSystem
+    manifold::GeometryOpsCore.Spherical{Float64}
+end
+MySystem(; manifold = GeometryOpsCore.Spherical()) = MySystem(manifold)
+GeometryOpsCore.best_manifold(sys::MySystem) = sys.manifold
+```
+
+A system without the method throws an `ArgumentError` naming it. Every grid built from
+a system — a level grid, a subset, a multi-level set, a dual — reads its
+manifold through that system, so a derived grid lies on its parent's.
+
+Points, boundaries and extents are on the unit sphere on every manifold. A
+system's own `cell_area` method multiplies its solid angle by
+[`area_scale`](@ref DiscreteGlobalGrids.Fallbacks.area_scale)`(grid)`.
 """
-GOCore.best_manifold(grid::AbstractGrid) = GO.Spherical(; radius=1.0)
+GOCore.best_manifold(grid::HierarchicalLevelGrid) = GOCore.best_manifold(system(grid))
+
+"""
+    area_scale(grid) -> Float64
+
+`radius²` of `best_manifold(grid)`: what a solid angle in steradians is
+multiplied by to give `cell_area` in the grid's units.
+"""
+area_scale(grid) = abs2(Float64(GOCore.best_manifold(grid).radius))

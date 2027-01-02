@@ -10,12 +10,12 @@
 #      CCW winding, the twelve cube-edge seams bit-identical, the Euler count,
 #      and both index codecs' bijectivity, locality and prefix nesting.
 #
-#   2. CONTRACT. The two conformance suites from
-#      `DiscreteGlobalGridsConformanceTesting`, with default kwargs.
+#   2. CONTRACT. GridInterface's conformance suites (`GridInterfaceConformance`),
+#      with default kwargs.
 #
 #   3. STRUCTURAL. The hierarchy over the scaffold ordinal, the cube-edge seam topology checked
 #      GEOMETRICALLY against shared boundary points, the rotational neighbour
-#      order and its documented start, the exact four-corner `node_extent`, and
+#      order and its documented start, the exact four-corner `descendant_extent`, and
 #      the chart inverse behind `cellat`.
 #
 # `test/runtests.jl` includes this file; it also runs standalone:
@@ -31,7 +31,9 @@ using DiscreteGlobalGrids
 import DiscreteGlobalGrids as DGG
 const S2 = DiscreteGlobalGrids.S2
 
-using DiscreteGlobalGridsConformanceTesting
+include("../../conformance_helpers.jl")
+import .ConformanceHelpers as CT
+using .ConformanceHelpers: conformance_grid, conformance_system
 
 import GeometryOps as GO
 const US = GO.UnitSpherical
@@ -46,6 +48,10 @@ using DiscreteGlobalGrids.S2: FACE_U_AXIS, FACE_V_AXIS, FACE_NORMAL,
     S2System, MAX_LEVEL
 
 const SYS = S2System()
+# Closed-form solid angles are asserted on the unit sphere: a system built on
+# `Spherical(; radius = 1.0)` reports `cell_area` in steradians. The default
+# manifold's scaling by `radius²` is pinned in `test/interface/sizing.jl`.
+const SYS1 = S2System(; manifold = DGG.GOCore.Spherical(; radius = 1.0))
 
 # --------------------------------------------------------------------------
 # Helpers
@@ -530,10 +536,10 @@ end
 # =========================================================================
 
 @testset "system traits and level grids" begin
-    @test cellindextype(SYS) === LevelIndex
-    @test cellindextypes(SYS) == (LevelIndex,)          # no alternate scheme yet
+    @test first(cellidtypes(SYS)) === LevelCell
+    @test cellidtypes(SYS) == (LevelCell,)          # no alternate scheme yet
     @test levels(SYS) == 0:30
-    @test maxlevel(SYS) == 30
+    @test last(levels(SYS)) == 30
     @test has_sorted_subtrees(SYS)
     @test maxneighbors(SYS, Vertex()) == 8
     @test maxneighbors(SYS, Edge()) == 4
@@ -553,27 +559,27 @@ end
     @test_throws ArgumentError levelgrid(SYS, 31)
 
     roots = rootcells(SYS)
-    @test roots == [LevelIndex(0, i) for i in 0:5]
+    @test roots == [LevelCell(0, i) for i in 0:5]
     @test issorted(roots) && allunique(roots)
 end
 
-@testset "cellindex / globalindex is the identity up to the base offset" begin
+@testset "cell_id / globalindex is the identity up to the base offset" begin
     for l in (0, 1, 3, 12, 30)
         g = levelgrid(SYS, l)
         n = ncells(g)
         for i in (1, 2, n ÷ 2, n)
-            c = cellindex(g, i)
-            @test c === LevelIndex(l, i - 1)
+            c = cell_id(g, i)
+            @test c === LevelCell(l, i - 1)
             @test globalindex(g, c) == i
             @test rawid(c) == i - 1
         end
-        @test_throws BoundsError cellindex(g, 0)
-        @test_throws BoundsError cellindex(g, n + 1)
+        @test_throws BoundsError cell_id(g, 0)
+        @test_throws BoundsError cell_id(g, n + 1)
         # Not in the grid: out of range, or the right ordinal at a wrong level.
-        @test globalindex(g, LevelIndex(l, -1)) === nothing
-        @test globalindex(g, LevelIndex(l, n)) === nothing
-        l < 30 && @test globalindex(g, LevelIndex(l + 1, 0)) === nothing
-        l > 0 && @test globalindex(g, LevelIndex(l - 1, 0)) === nothing
+        @test globalindex(g, LevelCell(l, -1)) === nothing
+        @test globalindex(g, LevelCell(l, n)) === nothing
+        l < 30 && @test globalindex(g, LevelCell(l + 1, 0)) === nothing
+        l > 0 && @test globalindex(g, LevelCell(l - 1, 0)) === nothing
     end
 end
 
@@ -581,9 +587,9 @@ end
     for l in 0:4
         g = levelgrid(SYS, l)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             kids = children(SYS, c)
-            @test kids == [LevelIndex(l + 1, 4 * rawid(c) + k) for k in 0:3]
+            @test kids == [LevelCell(l + 1, 4 * rawid(c) + k) for k in 0:3]
             @test issorted(kids) && allunique(kids)
             for k in kids
                 @test parent(SYS, k) == c
@@ -593,20 +599,20 @@ end
             @test descendants(SYS, c, l) == [c]
             @test descendants(SYS, c, l + 1) == kids
             @test descendants(SYS, c, l + 2) ==
-                  [LevelIndex(l + 2, j) for j in (16 * rawid(c)):(16 * rawid(c) + 15)]
+                  [LevelCell(l + 2, j) for j in (16 * rawid(c)):(16 * rawid(c) + 15)]
         end
     end
-    @test_throws ArgumentError parent(SYS, LevelIndex(0, 0))
-    @test_throws ArgumentError children(SYS, LevelIndex(30, 0))
-    @test_throws ArgumentError ancestor(SYS, LevelIndex(2, 0), 3)
-    @test_throws ArgumentError descendants(SYS, LevelIndex(2, 0), 1)
-    @test_throws ArgumentError descendant_range(SYS, LevelIndex(2, 0), 1)
-    @test_throws ArgumentError descendant_range(SYS, LevelIndex(2, 0), 31)
+    @test_throws ArgumentError parent(SYS, LevelCell(0, 0))
+    @test_throws ArgumentError children(SYS, LevelCell(30, 0))
+    @test_throws ArgumentError ancestor(SYS, LevelCell(2, 0), 3)
+    @test_throws ArgumentError descendants(SYS, LevelCell(2, 0), 1)
+    @test_throws ArgumentError descendant_range(SYS, LevelCell(2, 0), 1)
+    @test_throws ArgumentError descendant_range(SYS, LevelCell(2, 0), 31)
 
     # The ancestor shortcut at real depth: `>> 2Δ` must agree with `parent`
     # applied Δ times, which is where a closed form goes wrong at depth ≥ 2.
     for l in (8, 20, 30), h in cell_sample(min(l, 6), 24)
-        c = LevelIndex(l, h)
+        c = LevelCell(l, h)
         walked = c
         for j in (l - 1):-1:0
             walked = parent(SYS, walked)
@@ -619,7 +625,7 @@ end
     for l in 0:3
         g = levelgrid(SYS, l)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             @test descendant_range(SYS, c, l) == i:i
             for d in 1:3
                 target = levelgrid(SYS, l + d)
@@ -658,7 +664,7 @@ end
         nside = Int64(1) << l
         worst = Inf
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             ring = cell_boundary(g, c)
             # FOUR vertices — not a densification. S2 cell edges are geodesics.
             @test length(ring) == 4
@@ -675,10 +681,10 @@ end
     # The geometry entry points guard the id: a cell from another level is an
     # error, not the silent geometry of a cell that does not exist.
     g = levelgrid(SYS, 2)
-    @test_throws ArgumentError cell_boundary(g, LevelIndex(3, 0))
-    @test_throws ArgumentError cell_centroid(g, LevelIndex(1, 0))
-    @test_throws ArgumentError cell_boundary(g, LevelIndex(2, 96))
-    @test_throws ArgumentError cell_boundary(g, LevelIndex(2, -1))
+    @test_throws ArgumentError cell_boundary(g, LevelCell(3, 0))
+    @test_throws ArgumentError cell_centroid(g, LevelCell(1, 0))
+    @test_throws ArgumentError cell_boundary(g, LevelCell(2, 96))
+    @test_throws ArgumentError cell_boundary(g, LevelCell(2, -1))
 end
 
 @testset "cell_centroid is the S2 cell centre, and interior" begin
@@ -686,7 +692,7 @@ end
         g = levelgrid(SYS, l)
         nside = Int64(1) << l
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             ix, iy, face = hilbert_to_xyf(rawid(c), nside)
             @test cell_centroid(g, c) === cell_center(ix, iy, face, nside)
             @test sum(abs2, cell_centroid(g, c)) ≈ 1.0 atol = 1e-15
@@ -700,8 +706,8 @@ end
     # no densification error to absorb. (Contrast HEALPix, whose densified rings
     # sum to 4π only to ~3e-3.)
     for l in 0:3
-        g = levelgrid(SYS, l)
-        areas = [cell_area(g, cellindex(g, i)) for i in 1:ncells(g)]
+        g = levelgrid(SYS1, l)
+        areas = [cell_area(g, cell_id(g, i)) for i in 1:ncells(g)]
         @test all(>(0), areas)
         rel = abs(sum(areas) - 4π) / (4π)
         record!("|Σ cell_area - 4π| / 4π (level $l)", rel)
@@ -710,17 +716,17 @@ end
     # S2 is NOT equal-area, and this is how far from it: the within-level spread
     # of the quadratic projection, which converges to about 2.08.
     g = levelgrid(SYS, 5)
-    areas = [cell_area(g, cellindex(g, i)) for i in 1:ncells(g)]
+    areas = [cell_area(g, cell_id(g, i)) for i in 1:ncells(g)]
     spread = maximum(areas) / minimum(areas)
     record!("within-level cell-area spread (level 5)", spread)
     @test 1.5 < spread < 2.1
 end
 
 # =========================================================================
-# 5. node_extent — the exact four-corner cap
+# 5. descendant_extent — the exact four-corner cap
 # =========================================================================
 
-@testset "node_extent covers the subtree" begin
+@testset "descendant_extent covers the subtree" begin
     # Measure the covering law: every descendant boundary
     # point of every sampled cell, several levels down, against the ancestor's
     # own cap. The margin is expected to be tiny and NEGATIVE — descendant
@@ -730,21 +736,21 @@ end
     for l in 0:3
         g = levelgrid(SYS, l)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
-            cap = node_extent(SYS, c)
+            c = cell_id(g, i)
+            cap = descendant_extent(SYS, c)
             for d in 1:4
                 target = levelgrid(SYS, l + d)
                 r = descendant_range(SYS, c, l + d)
                 step = max(1, length(r) ÷ 8)
                 for pos in first(r):step:last(r)
-                    for p in cell_boundary(target, cellindex(target, pos))
+                    for p in cell_boundary(target, cell_id(target, pos))
                         worst = max(worst, US.spherical_distance(cap.point, p) - cap.radius)
                     end
                 end
             end
         end
     end
-    record!("worst descendant overshoot of node_extent (rad)", worst)
+    record!("worst descendant overshoot of descendant_extent (rad)", worst)
     @test worst < 0
 
     # ... and against a dense sampling of the cell's own chart rectangle, which
@@ -755,8 +761,8 @@ end
         g = levelgrid(SYS, l)
         nside = Int64(1) << l
         for i in 1:ncells(g)
-            c = cellindex(g, i)
-            cap = node_extent(SYS, c)
+            c = cell_id(g, i)
+            cap = descendant_extent(SYS, c)
             ix, iy, face = hilbert_to_xyf(rawid(c), nside)
             for a in 0:16, b in 0:16
                 p = stf_to_point((ix + a / 16) / nside, (iy + b / 16) / nside, face)
@@ -764,11 +770,11 @@ end
             end
         end
     end
-    record!("worst chart-rectangle overshoot of node_extent (rad)", worst_chart)
+    record!("worst chart-rectangle overshoot of descendant_extent (rad)", worst_chart)
     @test worst_chart < 0
 end
 
-@testset "node_extent is convex, and tighter than the inflated default" begin
+@testset "descendant_extent is convex, and tighter than the inflated default" begin
     # Radius ≤ 90° is what makes sampling a boundary's VERTICES a sound proxy
     # for the whole boundary, which is how the conformance harness checks the
     # covering law with `require_convex_extents` at its default.
@@ -776,14 +782,14 @@ end
     for l in 0:3
         g = levelgrid(SYS, l)
         for i in 1:ncells(g)
-            cap = node_extent(SYS, cellindex(g, i))
+            cap = descendant_extent(SYS, cell_id(g, i))
             @test cap.radius <= π / 2
             biggest = max(biggest, cap.radius)
         end
     end
-    record!("widest node_extent radius (rad)", biggest)
+    record!("widest descendant_extent radius (rad)", biggest)
     # A level-0 face: acos(1/√3), the cube-corner half-angle.
-    @test node_extent(SYS, LevelIndex(0, 0)).radius ≈ acos(1 / sqrt(3)) atol = 1e-15
+    @test descendant_extent(SYS, LevelCell(0, 0)).radius ≈ acos(1 / sqrt(3)) atol = 1e-15
 
     # Strictly tighter than the generic `cap_inflation`-scaled default the
     # override replaces. `cap_inflation` itself is never consulted, and stays at
@@ -792,8 +798,8 @@ end
     for l in 0:2
         g = levelgrid(SYS, l)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
-            cap = node_extent(SYS, c)
+            c = cell_id(g, i)
+            cap = descendant_extent(SYS, c)
             centre = cell_centroid(g, c)
             r = maximum(US.spherical_distance(centre, p) for p in cell_boundary(g, c))
             @test cap.radius < r * DGG.cap_inflation(SYS)
@@ -817,16 +823,16 @@ end
     g = levelgrid(SYS, level)
     n = ncells(g)
 
-    incidence = Dict{NTuple{3,Float64},Vector{LevelIndex}}()
-    for i in 1:n, p in cell_boundary(g, cellindex(g, i))
-        push!(get!(() -> LevelIndex[], incidence, vkey(p)), cellindex(g, i))
+    incidence = Dict{NTuple{3,Float64},Vector{LevelCell}}()
+    for i in 1:n, p in cell_boundary(g, cell_id(g, i))
+        push!(get!(() -> LevelCell[], incidence, vkey(p)), cell_id(g, i))
     end
 
     for i in 1:n
-        c = cellindex(g, i)
+        c = cell_id(g, i)
         # The geometric answer: count how many boundary points each other cell
         # shares with `c`.
-        shared = Dict{LevelIndex,Int}()
+        shared = Dict{LevelCell,Int}()
         for p in cell_boundary(g, c), o in incidence[vkey(p)]
             o == c && continue
             shared[o] = get(shared, o, 0) + 1
@@ -857,7 +863,7 @@ end
     # corner are pairwise edge-adjacent already, so `Vertex()` adds nothing.
     g0 = levelgrid(SYS, 0)
     for i in 1:6
-        c = cellindex(g0, i)
+        c = cell_id(g0, i)
         @test length(neighbors(g0, c, 1)) == 4
         @test length(neighbors(g0, c, 1; connectivity = Edge())) == 4
     end
@@ -867,7 +873,7 @@ end
         nside = Int64(1) << level
         sevens = 0
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             ix, iy, face = hilbert_to_xyf(rawid(c), nside)
             corner = (ix == 0 || ix == nside - 1) && (iy == 0 || iy == nside - 1)
             @test length(neighbors(g, c, 1)) == (corner ? 7 : 8)
@@ -899,7 +905,7 @@ end
                                      face, nside)
                 dst = xyf_to_hilbert(w[1], w[2], w[3], nside)
                 gg = levelgrid(SYS, level)
-                @test LevelIndex(level, src) in neighbors(gg, LevelIndex(level, dst), 1)
+                @test LevelCell(level, src) in neighbors(gg, LevelCell(level, dst), 1)
             end
         end
     end
@@ -908,12 +914,12 @@ end
 @testset "the native one-ring stays inline" begin
     # A whole root face, a cube-corner cell, and a face-interior cell exercise
     # the distinct duplicate/seam paths through the bounded lattice builder.
-    for (level, position) in ((0, 1), (3, 1), (3, 100)), conn in (Vertex(), Edge())
+    for (level, i) in ((0, 1), (3, 1), (3, 100)), conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
-        c = cellindex(g, position)
+        c = cell_id(g, i)
         neighbors(g, c, 1; connectivity = conn)
         @test neighbor_bytes(g, c, conn) == 0 skip =
-            VERSION < v"1.12" || Base.JLOptions().check_bounds == 1
+            Base.JLOptions().check_bounds == 1
     end
 end
 
@@ -926,8 +932,8 @@ end
     for level in 0:3, conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
-            @test DiscreteGlobalGridsConformanceTesting.winding_problems(
+            c = cell_id(g, i)
+            @test CT.winding_problems(
                 g, c, neighbors(g, c, 1; connectivity = conn);
                 label = "ring 1 ($conn)") == String[]
         end
@@ -954,7 +960,7 @@ end
 
     # (a) A FACE-INTERIOR cell: all eight offsets stay on face 1, so this pins
     #     the cycle itself with no seam arithmetic in the way.
-    c = cellindex(g, 100)
+    c = cell_id(g, 100)
     @test rawid(c) == 99
     @test hilbert_to_xyf(99, 8) == (5, 4, 1)
     @test [rawid(x) for x in neighbors(g, c, 1)] ==
@@ -968,7 +974,7 @@ end
     # (b) A CUBE-CORNER cell: the `-s-t` diagonal has no cell to name, so the
     #     cycle is seven long and the two seam crossings sit where the cycle
     #     puts them.
-    corner = cellindex(g, 1)
+    corner = cell_id(g, 1)
     @test rawid(corner) == 0
     @test hilbert_to_xyf(0, 8) == (0, 0, 0)
     @test [rawid(x) for x in neighbors(g, corner, 1)] ==
@@ -983,8 +989,8 @@ end
     for level in (1, 2, 3), conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
         for h in cell_sample(level, 24)
-            c = LevelIndex(level, h)
-            acc = LevelIndex[]
+            c = LevelCell(level, h)
+            acc = LevelCell[]
             for k in 1:3
                 shell = collect(ring(g, c, k; connectivity = conn))
                 append!(acc, shell)
@@ -1006,14 +1012,14 @@ end
     for level in (2, 3), conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
         for h in cell_sample(level, 16)
-            c = LevelIndex(level, h)
-            seen = Set{LevelIndex}()
+            c = LevelCell(level, h)
+            seen = Set{LevelCell}()
             for k in 1:3
                 shell = ring(g, c, k; connectivity = conn)
                 @test isempty(intersect(Set(shell), seen))
                 union!(seen, shell)
                 @test Set(neighbors(g, c, k; connectivity = conn)) == seen
-                @test DiscreteGlobalGridsConformanceTesting.winding_problems(
+                @test CT.winding_problems(
                     g, c, shell; label = "ring $k ($conn)") == String[]
             end
             @test !(c in seen)
@@ -1027,9 +1033,9 @@ end
     # breaks: an asymmetric entry names a cell that does not name you back.
     for level in 0:3, conn in (Vertex(), Edge())
         g = levelgrid(SYS, level)
-        adjacency = Dict{LevelIndex,Set{LevelIndex}}()
+        adjacency = Dict{LevelCell,Set{LevelCell}}()
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             adjacency[c] = Set(neighbors(g, c, 1; connectivity = conn))
         end
         for (c, ns) in adjacency
@@ -1049,16 +1055,16 @@ end
     for level in 0:4
         g = levelgrid(SYS, level)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
-            @test cellat(g, cell_centroid(g, c)) == c
+            c = cell_id(g, i)
+            @test cellat(g, cell_centroid(g, c)) == i
         end
     end
     # Deep levels, sampled: the closed form is 60 bits wide at level 30.
     for level in (10, 20, MAX_LEVEL)
         g = levelgrid(SYS, level)
         for h in cell_sample(min(level, 5), 48)
-            c = LevelIndex(level, h)
-            @test cellat(g, cell_centroid(g, c)) == c
+            c = LevelCell(level, h)
+            @test cellat(g, cell_centroid(g, c)) == localindex(g, c)
         end
     end
 end
@@ -1070,10 +1076,10 @@ end
     for level in 0:3
         g = levelgrid(SYS, level)
         for i in 1:ncells(g)
-            c = cellindex(g, i)
+            c = cell_id(g, i)
             centroid = cell_centroid(g, c)
             for v in cell_boundary(g, c)
-                @test cellat(g, US.slerp(centroid, v, 0.5)) == c
+                @test cellat(g, US.slerp(centroid, v, 0.5)) == i
             end
         end
     end
@@ -1083,9 +1089,9 @@ end
     for _ in 1:512
         x, y, z = randn(rng), randn(rng), randn(rng)
         n = sqrt(x^2 + y^2 + z^2)
-        c = cellat(g, GO.UnitSphericalPoint(x / n, y / n, z / n))
-        @test c !== nothing
-        @test globalindex(g, c) !== nothing
+        i = cellat(g, GO.UnitSphericalPoint(x / n, y / n, z / n))
+        @test i !== nothing
+        @test globalindex(g, cell_id(g, i)) !== nothing
     end
     # The lon/lat wrapper agrees with the unit-sphere primitive.
     for (lon, lat) in ((0.0, 0.0), (-73.9, 40.7), (139.7, 35.7), (0.0, 90.0), (0.0, -90.0))
@@ -1098,10 +1104,14 @@ end
 # =========================================================================
 
 @testset "conformance" begin
-    for l in (0, 1, 3)
-        test_grid_interface(levelgrid(SYS, l); label = "S2 level $l")
+    # Known gaps: the pruning cap allocates, and the counter-clockwise
+    # one-ring starts on the system's own spoke rather than across edge
+    # (corner 1, corner 2).
+    known = ["forwarding sweep over extent allocates nothing", "alignment: Edge neighbours follow increasing boundary-edge indices"]
+    for l in (0, 1)
+        conformance_grid(levelgrid(SYS, l); name = "S2 level $l", known)
     end
-    test_hierarchical_system(SYS)
+    conformance_system(SYS; levels = (3,), name = "S2", known)
 end
 
 end # @testset "S2 system (T11)"

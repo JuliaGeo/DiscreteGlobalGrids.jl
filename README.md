@@ -23,7 +23,7 @@ package provides plotting with Makie.
 
 ## Quick start
 
-Use Julia 1.11 or later. In the REPL, install the package from this repository:
+Use Julia 1.11 or later; the allocation-free fast paths are guaranteed on 1.12 and later. In the REPL, install the package from this repository:
 
 ```julia
 using Pkg
@@ -52,8 +52,9 @@ sys = DGG.HEALPixSystem()
 grid = DGG.levelgrid(sys, 4)
 DGG.ncells(grid)                         # 3072
 
-cell = DGG.cellat(grid, 8.5, 47.4)        # longitude, latitude in degrees
-DGG.cell_area(grid, cell)                # area in steradians
+i = DGG.cellat(grid, 8.5, 47.4)           # index of the cell at longitude, latitude in degrees
+cell = DGG.cell_id(grid, i)              # its typed id
+DGG.cell_area(grid, cell)                # area, in the manifold's radius unit squared
 DGG.neighbors(grid, cell)                # adjacent cell ids
 DGG.ring(grid, cell, 2)                  # cells exactly two neighbor steps away
 
@@ -102,10 +103,10 @@ lazy execution, and weight caching.
 | API | Purpose |
 | --- | --- |
 | `levelgrid(sys, level)` | Select a complete grid at one resolution. |
-| `cellat(grid, lon, lat)` | Find the cell containing a location in degrees. |
-| `cell_polygon(grid, cell)`, `cell_area(grid, cell)` | Read a cell's geometry or area. |
+| `cellat(grid, lon, lat)` | Find the index of the cell containing a location in degrees; `cell_id(grid, i)` names it. |
+| `cell_geometry(grid, cell)`, `cell_area(grid, cell)` | Read a cell's geometry or area. |
 | `neighbors(grid, cell)`, `ring(grid, cell, k)` | Find adjacent cells or cells at distance `k`. |
-| `query(grid, Intersects(geometry))` | Select cells that intersect a region. |
+| `cell_ids(grid, Intersects(geometry))` | Select cells that intersect a region. |
 | `regrid(data; to, method, ...)`, `plan_regrid(data; to, ...)` | Regrid data or prepare reusable weights. |
 
 These names are available through `DGG` in the examples. See the
@@ -114,18 +115,25 @@ and the [regridding API](docs/src/api/regridding.md) for transfer calls and exec
 
 ## How it works
 
-Grids implement `AbstractGrid`, which describes a finite collection of cells.
+Grids implement GridInterface, which describes a finite collection of cells.
 The core interface provides cell counts, identifiers, boundaries, and centroids.
 Generic algorithms use this information for spatial queries, geometry, and
 neighborhood operations. Hierarchical systems also provide parent and child
 relationships to accelerate searches and represent regions compactly.
 
 A typed cell id identifies a cell and records its level. An integer index is
-its position in a particular collection. `CellVector` represents cell collections,
+its slot in a particular collection. `CellVector` represents cell collections,
 including regions stored as compressed index ranges. `CellLookup` connects
 these collections to dimensional arrays through the `Cells` dimension.
 
-Geometry uses the unit sphere internally, and cell areas are in steradians.
+A system lies on a manifold, whose radius is its unit of length: cell areas
+are in that unit squared and `cellsize` in that unit. Every shipped system
+stores its manifold in a `manifold` field, whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it; pass another, such as
+`HEALPixSystem(; manifold = Spherical(; radius = 1.0))`, to work in other
+units. There is no fallback manifold: a system you write must define
+`GeometryOpsCore.best_manifold(sys)`. Points and boundaries are unit-sphere
+points on every manifold.
 Longitude/latitude entry points use degrees. For geodetic data, follow the
 [coordinate guidance](docs/src/tutorials/choosing_a_grid.jl) when choosing your grid.
 
@@ -133,8 +141,13 @@ Longitude/latitude entry points use degrees. For geodetic data, follow the
 
 The [tutorials](https://juliageo.org/DiscreteGlobalGrids.jl/dev/) cover regional statistics, neighborhood
 operations, regridding, and Zarr storage. Store I/O requires `using Zarr`.
-To add a grid, follow [Writing a grid system](https://juliageo.org/DiscreteGlobalGrids.jl/dev/extending/) and use the
-[conformance tests](lib/DiscreteGlobalGridsConformanceTesting/README.md).
+To add a grid, follow [Writing a grid system](https://juliageo.org/DiscreteGlobalGrids.jl/dev/extending/) and run
+GridInterface's conformance tests (`GridInterfaceConformance.test_grid`) and this package's
+hierarchy laws (`test_system` from
+[DiscreteGlobalGridsConformanceTesting](lib/DiscreteGlobalGridsConformanceTesting/README.md)) on it.
+
+The [benchmarks](benchmark/README.md) time the documentation's examples, for steady-state cost and for
+time to first execution, and CI reports both on each pull request against its base.
 
 ## License and attribution
 

@@ -18,7 +18,6 @@ export FIRST_HILBERT_RESOLUTION,
     MAX_GRID_RESOLUTION,
     MAX_RESOLUTION,
     WORLD_CELL,
-    cell_area,
     cell_boundary,
     cell_boundary_cartesian,
     cell_to_children,
@@ -55,8 +54,6 @@ const DIHEDRAL_ANGLE = 2 * atan(PHI)
 const INTERHEDRAL_ANGLE = pi - DIHEDRAL_ANGLE
 const DISTANCE_TO_EDGE = (sqrt(5.0) - 1) / 2
 const DISTANCE_TO_VERTEX = 3 - sqrt(5.0)
-const AUTHALIC_RADIUS_EARTH = 6_371_007.2
-const AUTHALIC_AREA_EARTH = 4pi * AUTHALIC_RADIUS_EARTH^2
 
 const YES = -1
 const NO = 1
@@ -622,16 +619,6 @@ function num_cells(resolution::Integer)
         throw(ArgumentError("A5 full-grid resolution must be in 0:$MAX_GRID_RESOLUTION"))
     res == 0 && return UInt64(12)
     return UInt64(60) * UInt64(4)^UInt64(res - 1)
-end
-
-function cell_area(resolution::Integer)
-    res = Int(resolution)
-    -1 <= res <= MAX_RESOLUTION ||
-        throw(ArgumentError("A5 resolution must be in -1:$MAX_RESOLUTION"))
-    count = res == -1 ? UInt64(1) :
-        res == 0 ? UInt64(12) :
-        UInt64(60) * UInt64(4)^UInt64(res - 1)
-    return AUTHALIC_AREA_EARTH / Float64(count)
 end
 
 function _shape_area(vertices)

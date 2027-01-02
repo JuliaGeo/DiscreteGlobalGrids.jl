@@ -260,7 +260,7 @@ function listedtiles(sys, path::AbstractString, regions)
         t = stemtile(sys, stem)
         lat, lon = CD.tilecorner(sys, t)
         inregions(regions, lon, lat) || continue
-        push!(out, Int(t.index))
+        push!(out, Int(t.cell_number))
     end
     return sort!(unique!(out))
 end
@@ -282,7 +282,7 @@ function realtiles(sys, dir, spec)
     for stem in stems
         path = joinpath(dir, stem * ".tif")
         isfile(path) || throw(ArgumentError("no GeoTIFF for $stem at $path"))
-        out[Int(stemtile(sys, stem).index)] = path
+        out[Int(stemtile(sys, stem).cell_number)] = path
     end
     return out
 end
@@ -343,13 +343,13 @@ end
 
 "The final local cache path of a tile; no filesystem or network access."
 function tilecachepath(provider::LazyCopernicusTiles, ordinal::Int)
-    stem = tilestem(provider.sys, DGG.LevelIndex(0, ordinal))
+    stem = tilestem(provider.sys, DGG.LevelCell(0, ordinal))
     return joinpath(provider.cachedir, stem * ".tif")
 end
 
 "The verified public S3 URL of a tile."
 function tileurl(provider::LazyCopernicusTiles, ordinal::Int)
-    stem = tilestem(provider.sys, DGG.LevelIndex(0, ordinal))
+    stem = tilestem(provider.sys, DGG.LevelCell(0, ordinal))
     return string(provider.baseurl, "/", stem, "/", stem, ".tif")
 end
 
@@ -448,15 +448,15 @@ function SubtreeIds(sys, parents::AbstractVector, level::Int)
         acc += length(r)
     end
     # A grid only accepts its own system's cell type, and that differs by system
-    # — `LevelIndex` for Copernicus, `Z7Cell` for IGeo7 — so take it from the
+    # — `LevelCell` for Copernicus, `Z7Cell` for IGeo7 — so take it from the
     # grid rather than naming one.
-    ID = typeof(DGG.cellindex(complete, first(starts)))
+    ID = typeof(DGG.cell_id(complete, first(starts)))
     return SubtreeIds{typeof(complete),ID}(complete, starts, offsets, acc)
 end
 
 "The pixel (level-1) cell ids of the listed tiles."
 TileIds(sys, tiles::Vector{Int}) =
-    SubtreeIds(sys, [DGG.LevelIndex(0, t) for t in tiles], 1)
+    SubtreeIds(sys, [DGG.LevelCell(0, t) for t in tiles], 1)
 
 Base.size(v::SubtreeIds) = (v.n,)
 Base.IndexStyle(::Type{<:SubtreeIds}) = IndexLinear()
@@ -464,7 +464,7 @@ Base.IndexStyle(::Type{<:SubtreeIds}) = IndexLinear()
 @inline function Base.getindex(v::SubtreeIds, i::Int)
     @boundscheck (1 <= i <= v.n) || throw(BoundsError(v, i))
     k = searchsortedlast(v.offsets, i - 1)
-    return DGG.cellindex(v.complete, v.starts[k] + (i - 1 - v.offsets[k]))
+    return DGG.cell_id(v.complete, v.starts[k] + (i - 1 - v.offsets[k]))
 end
 
 DGG.Helpers.strictly_increasing(::SubtreeIds) = true
@@ -521,7 +521,7 @@ TileBuilder(sys, tiles::Vector{Int}, realtiles::Dict{Int,String}, provider, mask
 const GDALLOCK = ReentrantLock()
 
 "The decoded band of the GeoTIFF at `path`, validated and flattened into index order."
-function readtile(path, sys, tile::DGG.LevelIndex)
+function readtile(path, sys, tile::DGG.LevelCell)
     band = lock(GDALLOCK) do
         ArchGDAL.read(ds -> ArchGDAL.read(ds, 1), path)
     end
@@ -536,7 +536,7 @@ end
 "Decode a listed real tile, or return ocean nodata without a request."
 function loadtile(provider::LazyCopernicusTiles, ordinal::Int)
     path = tilepath!(provider, ordinal)
-    tile = DGG.LevelIndex(0, ordinal)
+    tile = DGG.LevelCell(0, ordinal)
     if path === nothing
         lat, _ = CD.tilecorner(provider.sys, tile)
         return fill(NaN32, Int(CD.ncols_at(provider.sys, lat) *
@@ -552,12 +552,12 @@ function buildtile(b::TileBuilder, k::Int)
     path = get(b.realtiles, ordinal, nothing)
     vals = if path !== nothing
         Threads.atomic_add!(b.nreal, 1)
-        v = readtile(path, b.sys, DGG.LevelIndex(0, ordinal))
+        v = readtile(path, b.sys, DGG.LevelCell(0, ordinal))
         Threads.atomic_add!(b.nland, count(isfinite, v))
         v
     elseif b.provider === nothing
         Threads.atomic_add!(b.nsynthetic, 1)
-        v, nland = synthetic_tile(b.sys, DGG.LevelIndex(0, ordinal), b.mask)
+        v, nland = synthetic_tile(b.sys, DGG.LevelCell(0, ordinal), b.mask)
         Threads.atomic_add!(b.nland, nland)
         v
     else
@@ -639,11 +639,11 @@ function covering_chunks(sys7, sys, tiles::Vector{Int}, ancestor::Int; nthreads 
     parts = [Set{Int}() for _ in 1:nthreads]
     Threads.@sync for w in 1:nthreads
         Threads.@spawn for k in w:nthreads:length(tiles)
-            t = DGG.LevelIndex(0, tiles[k])
+            t = DGG.LevelCell(0, tiles[k])
             lat, lon = CD.tilecorner(sys, t)
             ex = Extents.Extent(X = (Float64(lon), Float64(lon) + 1),
                 Y = (Float64(lat), Float64(lat) + 1))
-            set = DGG.query(sys7, DGG.MultiOrderCoverage(ex); level = ancestor)
+            set = DGG.MultiLevelSet(sys7, ex; level = ancestor)
             for c in DGG.CellVector(set; level = ancestor)
                 push!(parts[w], DGG.localindex(g, c))
             end
@@ -741,13 +741,13 @@ the graph itself is 0.12 s for 66 178 x 26 475 chunks.
 function dagplan(sys, sys7, tiles::Vector{Int}, chunks::Vector{Int}, srcspace, config)
     t0 = time()
     g5 = DGG.levelgrid(sys7, config.ancestor)
-    dstids = SubtreeIds(sys7, [DGG.cellindex(g5, c) for c in chunks], config.level)
+    dstids = SubtreeIds(sys7, [DGG.cell_id(g5, c) for c in chunks], config.level)
     dstgrid = DGG.PartialGrid(sys7, config.level, dstids)
     dstspace = DGG.DGGSpace(dstgrid; chunklevel = config.ancestor)
     tspace = time() - t0
 
     # Tile centres, and each destination cap as a lon/lat box, for `refine`.
-    corner = [CD.tilecorner(sys, DGG.LevelIndex(0, t)) for t in tiles]
+    corner = [CD.tilecorner(sys, DGG.LevelCell(0, t)) for t in tiles]
     tlat = [Float64(c[1]) + 0.5 for c in corner]
     tlon = [Float64(c[2]) + 0.5 for c in corner]
     caps = GR.chunkextents(dstspace)
@@ -800,7 +800,7 @@ end
 
 One work unit: the level-`config.level` values of one chunk.
 
-`DGG.subtree` hands the destination over as a ROOTED grid, so the regridder knows
+`DGG.descendant_grid` hands the destination over as a ROOTED grid, so the regridder knows
 it is one chunk without scanning the global level-`ancestor` grid for it. The
 regrid is lazy and `chunks` is deliberately not passed — supplying it defeats the
 plan's pairing, which is what prunes the source tiles this chunk does not meet.
@@ -832,7 +832,7 @@ that fraction and nothing else.
 """
 function regrid_chunk(dem, srcspace, sys7, layout, chunk::Int, config)
     a = DGG.columncell(layout, chunk)
-    dstgrid = DGG.subtree(sys7, a, config.level)
+    dstgrid = DGG.descendant_grid(sys7, a, config.level)
     dstspace = DGG.DGGSpace(dstgrid; chunklevel = config.ancestor)
     out = GR.regrid(dem; to = dstspace, from = srcspace,
         method = regridmethod(config), missingpolicy = regridpolicy(config),

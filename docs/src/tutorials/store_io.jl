@@ -26,7 +26,7 @@ roots = DGG.CellVector(DGG.levelgrid(sys, 1))[1:2]
 cells = sort!(reduce(vcat, [collect(DGG.descendants(sys, c, 4)) for c in roots]))
 lookup = DGG.CellLookup(DGG.CellVector(sys, 4, cells))
 
-# The two layers share the cell axis. Their values encode axis positions, which
+# The two layers share the cell axis. Their values encode axis indices, which
 # makes the later selection checks easy to read.
 
 n = length(cells)
@@ -69,8 +69,9 @@ contains_point = store[:elevation][DGG.Cells(DD.Contains((67.5, 66.7)))]
 at, contains_cell, contains_point
 
 # `Covering(target)` selects every stored cell reached by the coverage of
-# `target`. Here `target` is the extent of a level-2 ancestor, so the selection
-# demonstrates the small spill beyond a region's exact boundary.
+# `target`. Here `target` is the extent of a level-2 ancestor (GridInterface's
+# `cell_extent`, a `SphericalCap`), so the selection demonstrates the small
+# spill beyond a region's exact boundary.
 
 target = DGG.cell_extent(DGG.levelgrid(sys, 2), DGG.ancestor(sys, cells[300], 2))
 region = store[:elevation][DGG.Cells(DGG.Covering(target))]
@@ -80,8 +81,8 @@ region = store[:elevation][DGG.Cells(DGG.Covering(target))]
 #
 # ## Which chunks a selection touches
 #
-# A `ChunkManifest` describes the chunk grid in cell-axis positions. It records
-# each chunk's bounds and maps an axis position to its chunk.
+# A `ChunkManifest` describes the chunk grid in cell-axis indices. It records
+# each chunk's bounds and maps an axis index to its chunk.
 
 manifest = DGG.chunkmanifest(axis, 128)
 #
@@ -89,21 +90,26 @@ DGG.nchunks(manifest), length(manifest)
 #
 DGG.chunkbounds(manifest, 5)
 
-# The elevation values equal their positions, so selected values reveal which
-# positions were fetched. `chunkof` maps each position to its chunk:
+# The elevation values equal their indices, so selected values reveal which
+# indices were fetched. `chunkof` maps each index to its chunk:
 
 selected = Int.(collect(region))
 sort(unique(DGG.chunkof.(Ref(manifest), selected)))
 
-# The figure shows stored cells coloured by chunk, the target as a dashed box,
-# and the selected cells outlined. A compact spherical region can span several
+# The figure shows stored cells coloured by chunk, the target cap as a dashed
+# circle, and the selected cells outlined. A compact spherical region can span several
 # file chunks.
 
 chunk = DGG.chunkof.(Ref(manifest), 1:n)
-corners = [(target.X[1], target.Y[1]), (target.X[2], target.Y[1]),
-           (target.X[2], target.Y[2]), (target.X[1], target.Y[2])]
-box = [c1 .+ t .* (c2 .- c1) for (c1, c2) in zip(corners, circshift(corners, -1))
-       for t in range(0, 1; length = 30)]
+p = Tuple(target.point)                                # the cap's centre, a unit vector
+east = (-p[2], p[1], 0.0) ./ hypot(p[1], p[2])
+north = (p[2] * east[3] - p[3] * east[2], p[3] * east[1] - p[1] * east[3],
+         p[1] * east[2] - p[2] * east[1])
+rim = map(range(0, 2pi; length = 121)) do t
+    x, y, z = cos(target.radius) .* p .+
+              sin(target.radius) .* (cos(t) .* east .+ sin(t) .* north)
+    (atand(y, x), asind(z))
+end
 
 fig = Figure(size = (780, 470))
 ax = GeoAxis(fig[1, 1]; dest = "+proj=laea +lon_0=44 +lat_0=64",
@@ -114,7 +120,7 @@ plt = dggpoly!(ax, cube[:elevation]; color = chunk,
     colormap = cgrad(:Set2, 5; categorical = true), colorrange = (0.5, 5.5))
 lines!(ax, GeoMakie.coastlines(); color = ("#212529", 0.55), linewidth = 0.6)
 dggpoly!(ax, region; color = :transparent, strokecolor = :black, strokewidth = 0.8)
-lines!(ax, box; color = :black, linewidth = 2, linestyle = :dash)
+lines!(ax, rim; color = :black, linewidth = 2, linestyle = :dash)
 Colorbar(fig[1, 2], plt; label = "chunk", ticks = 1:5)
 fig
 

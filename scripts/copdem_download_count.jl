@@ -17,20 +17,20 @@ const BASEURLCOUNT = "https://copernicus-dem-90m.s3.amazonaws.com"
 
 # Lazy concatenation of complete-grid index ranges, matching the production
 # TileIds representation without materializing tens of billions of cell ids.
-struct CountConcatIds{G<:DGG.AbstractGrid,ID} <: AbstractVector{ID}
+struct CountConcatIds{G,ID} <: AbstractVector{ID}
     grid::G
     starts::Vector{Int}
     offsets::Vector{Int}
 end
 
-function CountConcatIds(grid::DGG.AbstractGrid, ranges::Vector{UnitRange{Int}})
+function CountConcatIds(grid, ranges::Vector{UnitRange{Int}})
     starts = [first(r) for r in ranges]
     offsets = Vector{Int}(undef, length(ranges) + 1)
     offsets[1] = 0
     for (k, r) in enumerate(ranges)
         offsets[k + 1] = offsets[k] + length(r)
     end
-    ID = typeof(DGG.cellindex(grid, first(starts)))
+    ID = typeof(DGG.cell_id(grid, first(starts)))
     return CountConcatIds{typeof(grid),ID}(grid, starts, offsets)
 end
 
@@ -39,7 +39,7 @@ Base.IndexStyle(::Type{<:CountConcatIds}) = Base.IndexLinear()
 Base.@propagate_inbounds function Base.getindex(v::CountConcatIds, i::Int)
     @boundscheck checkbounds(v, i)
     b = searchsortedlast(v.offsets, i - 1)
-    return DGG.cellindex(v.grid, v.starts[b] + (i - 1 - v.offsets[b]))
+    return DGG.cell_id(v.grid, v.starts[b] + (i - 1 - v.offsets[b]))
 end
 DGG.Helpers.strictly_increasing(::CountConcatIds) = true
 
@@ -131,7 +131,7 @@ function main_count()
         isempty(stem) || push!(stems, String(stem))
     end
     tilecells = parsestem.(Ref(sys), stems)
-    ordinals = [Int(c.index) for c in tilecells]
+    ordinals = [Int(c.cell_number) for c in tilecells]
     perm = sortperm(ordinals)
     stems = stems[perm]
     ordinals = ordinals[perm]
@@ -139,7 +139,7 @@ function main_count()
     allunique(ordinals) || error("tile list contains duplicate ordinals")
 
     g1 = DGG.levelgrid(sys, 1)
-    ranges = [let r = DGG.descendant_range(sys, DGG.LevelIndex(0, o), 1)
+    ranges = [let r = DGG.descendant_range(sys, DGG.LevelCell(0, o), 1)
                   Int(first(r)):Int(last(r))
               end for o in ordinals]
     srcids = CountConcatIds(g1, ranges)
@@ -154,7 +154,7 @@ function main_count()
     issorted(columns) && allunique(columns) || error("column list is not sorted/unique")
     sys7 = DGG.IGeo7System()
     g5, g12 = DGG.levelgrid(sys7, 5), DGG.levelgrid(sys7, 12)
-    dstranges = [let r = DGG.descendant_range(sys7, DGG.cellindex(g5, c), 12)
+    dstranges = [let r = DGG.descendant_range(sys7, DGG.cell_id(g5, c), 12)
                      Int(first(r)):Int(last(r))
                  end for c in columns]
     dstids = CountConcatIds(g12, dstranges)
@@ -174,7 +174,7 @@ function main_count()
     dstlonhalf = [count_lonhalfwidth(dstlat[d], dstrdeg[d]) for d in eachindex(dstcaps)]
     tilelat, tilelon = Float64[], Float64[]
     for ordinal in ordinals
-        lat, lon = CDCOUNT.tilecorner(sys, DGG.LevelIndex(0, ordinal))
+        lat, lon = CDCOUNT.tilecorner(sys, DGG.LevelCell(0, ordinal))
         push!(tilelat, lat + 0.5)
         push!(tilelon, lon + 0.5)
     end
@@ -212,7 +212,7 @@ function main_count()
     for s in samples
         bytes = headlength(stems[s])
         lengths[s] = bytes
-        lat_s, _ = CDCOUNT.tilecorner(sys, DGG.LevelIndex(0, ordinals[s]))
+        lat_s, _ = CDCOUNT.tilecorner(sys, DGG.LevelCell(0, ordinals[s]))
         ncols = CDCOUNT.ncols_at(sys, lat_s)
         @printf("| %s | `%s` | %.1f | %d | %d | %.3f |\n",
             BANDLABELS[bandindex(tilelat[s])], stems[s], tilelat[s], ncols,

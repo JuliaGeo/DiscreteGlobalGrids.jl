@@ -12,7 +12,7 @@
 #     mode. Every traversal answer must match `SortedMock`'s exactly; that
 #     equality verifies both cursor modes.
 #   * `OctantGrid` — eight spherical triangles, no system at all: the
-#     standalone-grid path (index-space tree, geometric neighbours) with
+#     standalone-grid path (GridInterface's tree and neighbours) with
 #     areas that are known in closed form (pi/2 steradians each).
 #
 # The mocks cover a band of the sphere (latitude -45..45), not the whole of it,
@@ -25,7 +25,7 @@ using Test
 using DiscreteGlobalGrids
 import DiscreteGlobalGrids as DGG
 # Internal since the export was dropped; the fallback is what this file tests.
-using DiscreteGlobalGrids: cell_polygon
+using DiscreteGlobalGrids: cell_geometry
 const FB = DGG.Fallbacks
 const EN = DGG.Engine
 import GeometryOps as GO
@@ -33,7 +33,7 @@ import GeometryOpsCore as GOCore
 import GeoInterface as GI
 import Extents
 import ConservativeRegridding
-import ConservativeRegridding: Trees
+import GridInterface
 import GeometryOps: SpatialTreeInterface as STI
 
 const US = GO.UnitSpherical
@@ -41,16 +41,16 @@ const P = GO.UnitSphericalPoint
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(border(subtree(sys, c, l); cells = true, kw...))
+    collect(border(descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(interior(subtree(sys, c, l); cells = true, kw...))
+    collect(interior(descendant_grid(sys, c, l); cells = true, kw...))
 
 # ===========================================================================
 # Mock hierarchical system: an equirectangular quadtree
 #
 # Level 0 is 4 longitude sectors x 2 latitude bands (8 roots) covering
 # latitude -45..45; each cell splits into 2x2, with child `4id + k` taking the
-# `(k & 1, k >> 1)` half in (lon, lat). Ids are `LevelIndex(level, id)` with a
+# `(k & 1, k >> 1)` half in (lon, lat). Ids are `LevelCell(level, id)` with a
 # 0-based dense index, so an index in a level grid is `id + 1`.
 # ===========================================================================
 
@@ -60,12 +60,16 @@ struct UnsortedMock <: AbstractHierarchicalGridSystem end
 # The same hierarchy again, with one geometric difference: every cell's box is
 # grown by `0.01 * (level + 1)` degrees, so a child sticks out past its parent's
 # edge by 0.01 degrees. That is the aperture-7 pathology in miniature — children
-# are NOT contained in their parents — and it is what makes `node_extent` (which
+# are NOT contained in their parents — and it is what makes `descendant_extent` (which
 # still covers, with room to spare: see the covering-law testset) the only sound
 # thing to prune a subtree with.
 struct OverhangMock <: AbstractHierarchicalGridSystem end
 
 const MockSystem = Union{SortedMock,UnsortedMock,OverhangMock}
+
+# A system defines its manifold. The mocks' closed-form areas are solid angles,
+# so they lie on the unit sphere.
+GOCore.best_manifold(::MockSystem) = GO.Spherical(; radius=1.0)
 
 const ROOTS = 8
 const RADIX = 4
@@ -73,48 +77,38 @@ const MAXLEVEL = 6
 
 mock_ncells(l::Int) = ROOTS * RADIX^l
 
-DGG.cellindextype(::MockSystem) = LevelIndex
+DGG.cellidtypes(::MockSystem) = (LevelCell,)
 DGG.levels(::MockSystem) = 0:MAXLEVEL
 DGG.maxneighbors(::MockSystem, ::Connectivity) = 8
 DGG.has_sorted_subtrees(::SortedMock) = true
 DGG.has_sorted_subtrees(::OverhangMock) = true
 
-struct MockGrid{S<:MockSystem} <: AbstractGrid
-    system::S
-    level::Int
-end
+# The mocks write the five level-grid primitives and take the default level grid.
+const MockGrid{S<:MockSystem} = HierarchicalLevelGrid{S}
+# Every mock cell is a geodesic quadrilateral at most 90 x 45 degrees: convex, as
+# the real systems declare their shapes. Undeclared, ConservativeRegridding
+# would clip it with the general clipper.
+GridInterface.cellshape(::MockGrid) = GridInterface.ConvexCells()
 
-function DGG.levelgrid(sys::MockSystem, l::Integer)
-    Int(l) in 0:MAXLEVEL || throw(ArgumentError("level $l is outside 0:$MAXLEVEL"))
-    return MockGrid(sys, Int(l))
-end
+DGG.ncells(::MockSystem, l::Integer) = mock_ncells(Int(l))
+DGG.cell_id(::MockSystem, l::Integer, i::Int) = LevelCell(l, i - 1)
+DGG.globalindex(::MockSystem, c::LevelCell) =
+    0 <= rawid(c) < mock_ncells(level(c)) ? Int(rawid(c)) + 1 : nothing
 
-DGG.system(g::MockGrid) = g.system
-DGG.level(g::MockGrid) = g.level
-DGG.ncells(g::MockGrid) = mock_ncells(g.level)
+DGG.rootcells(::MockSystem) = [LevelCell(0, i) for i in 0:(ROOTS-1)]
 
-function DGG.cellindex(g::MockGrid, i::Int)
-    1 <= i <= mock_ncells(g.level) || throw(BoundsError(g, i))
-    return LevelIndex(g.level, i - 1)
-end
-
-DGG.localindex(g::MockGrid, c::LevelIndex) =
-    (level(c) == g.level && 0 <= rawid(c) < mock_ncells(g.level)) ? Int(rawid(c)) + 1 : nothing
-
-DGG.rootcells(::MockSystem) = [LevelIndex(0, i) for i in 0:(ROOTS-1)]
-
-function Base.parent(::MockSystem, c::LevelIndex)
+function Base.parent(::MockSystem, c::LevelCell)
     level(c) > 0 || throw(ArgumentError("the root cell $c has no parent"))
-    return LevelIndex(level(c) - 1, rawid(c) ÷ RADIX)
+    return LevelCell(level(c) - 1, rawid(c) ÷ RADIX)
 end
 
-function DGG.children(::MockSystem, c::LevelIndex)
+function DGG.children(::MockSystem, c::LevelCell)
     level(c) < MAXLEVEL || throw(ArgumentError("$c is at maxlevel"))
-    return [LevelIndex(level(c) + 1, rawid(c) * RADIX + k) for k in 0:(RADIX-1)]
+    return [LevelCell(level(c) + 1, rawid(c) * RADIX + k) for k in 0:(RADIX-1)]
 end
 
 # `descendant_range` returns one-based indices, not raw ids.
-function DGG.descendant_range(::Union{SortedMock,OverhangMock}, c::LevelIndex, l::Integer)
+function DGG.descendant_range(::Union{SortedMock,OverhangMock}, c::LevelCell, l::Integer)
     Int(l) >= level(c) || throw(ArgumentError("level $l is above the cell's own"))
     span = RADIX^(Int(l) - level(c))
     lo = Int(rawid(c)) * span
@@ -123,38 +117,38 @@ end
 
 # A second naming scheme, wired onto `UnsortedMock` ALONE so that `SortedMock`
 # stays the single-scheme mock the assertions above it are written against.
-# `MockPairIndex` names a cell by (root, offset within that root's subtree)
+# `MockPairCell` names a cell by (root, offset within that root's subtree)
 # rather than by a dense id — and, crucially for the `_canonical` regression
 # tests, its converter REJECTS an offset that names no cell. A system converter
 # is allowed to throw for a value that is simply not a cell; `localindex`/
 # `globalindex` are not allowed to let that throw escape.
-struct MockPairIndex <: AbstractCellIndex
+struct MockPairCell <: AbstractCellID
     level::Int
     root::Int
     within::Int
 end
-DGG.level(c::MockPairIndex) = c.level
-DGG.rawid(c::MockPairIndex) = c.root * RADIX^c.level + c.within
-Base.isless(a::MockPairIndex, b::MockPairIndex) = isless(rawid(a), rawid(b))
+DGG.level(c::MockPairCell) = c.level
+DGG.rawid(c::MockPairCell) = c.root * RADIX^c.level + c.within
+Base.isless(a::MockPairCell, b::MockPairCell) = isless(rawid(a), rawid(b))
 
-DGG.cellindextypes(::UnsortedMock) = (LevelIndex, MockPairIndex)
+DGG.cellidtypes(::UnsortedMock) = (LevelCell, MockPairCell)
 
-function DGG.reindex(::Type{LevelIndex}, ::UnsortedMock, c::MockPairIndex)
+function DGG.convertid(::Type{LevelCell}, ::UnsortedMock, c::MockPairCell)
     span = RADIX^c.level
     0 <= c.root < ROOTS ||
         throw(ArgumentError("root $(c.root) is outside 0:$(ROOTS - 1)"))
     0 <= c.within < span ||
         throw(ArgumentError("offset $(c.within) is outside 0:$(span - 1)"))
-    return LevelIndex(c.level, c.root * span + c.within)
+    return LevelCell(c.level, c.root * span + c.within)
 end
 
-function DGG.reindex(::Type{MockPairIndex}, ::UnsortedMock, c::LevelIndex)
+function DGG.convertid(::Type{MockPairCell}, ::UnsortedMock, c::LevelCell)
     root, within = divrem(Int(rawid(c)), RADIX^level(c))
-    return MockPairIndex(level(c), root, within)
+    return MockPairCell(level(c), root, within)
 end
 
 "Longitude/latitude box (degrees) of a mock cell."
-function mock_box(c::LevelIndex)
+function mock_box(c::LevelCell)
     l = level(c)
     span = RADIX^l
     root, within = divrem(Int(rawid(c)), span)
@@ -173,12 +167,12 @@ end
 
 sph(lon, lat) = P(cosd(lat) * cosd(lon), cosd(lat) * sind(lon), sind(lat))
 
-function DGG.cell_boundary(::MockGrid, c::LevelIndex)
+function DGG.cell_boundary(::MockSystem, c::LevelCell)
     lon0, lat0, lon1, lat1 = mock_box(c)
     return [sph(lon0, lat0), sph(lon1, lat0), sph(lon1, lat1), sph(lon0, lat1)]
 end
 
-function DGG.cell_centroid(::MockGrid, c::LevelIndex)
+function DGG.cell_centroid(::MockSystem, c::LevelCell)
     lon0, lat0, lon1, lat1 = mock_box(c)
     return sph((lon0 + lon1) / 2, (lat0 + lat1) / 2)
 end
@@ -188,14 +182,14 @@ end
 # strictly not contained in the parent, and a target sitting in that sliver
 # meets the child while missing the parent entirely.
 #
-# The growth is tiny next to the default `node_extent`'s 1.2x cap inflation
+# The growth is tiny next to the default `descendant_extent`'s 1.2x cap inflation
 # (checked in the covering-law testset), so the extents still cover — which is
 # exactly the situation the substrate has to survive.
 const OVERHANG_STEP = 0.01
 
 overhang_pad(l::Int) = OVERHANG_STEP * (l + 1)
 
-function DGG.cell_boundary(g::MockGrid{OverhangMock}, c::LevelIndex)
+function DGG.cell_boundary(::OverhangMock, c::LevelCell)
     lon0, lat0, lon1, lat1 = mock_box(c)
     pad = overhang_pad(level(c))
     lon0 -= pad; lat0 -= pad; lon1 += pad; lat1 += pad
@@ -212,66 +206,77 @@ const OVERHANG = OverhangMock()
 
 const AXES = (P(1.0, 0.0, 0.0), P(0.0, 1.0, 0.0), P(0.0, 0.0, 1.0))
 
-struct OctantIndex <: AbstractCellIndex
+struct OctantCell <: AbstractCellID
     code::Int          # 0:7, bits = (sign x, sign y, sign z), 0 = positive
 end
-DGG.level(c::OctantIndex) = 0
-DGG.rawid(c::OctantIndex) = c.code
-Base.isless(a::OctantIndex, b::OctantIndex) = isless(a.code, b.code)
+DGG.level(c::OctantCell) = 0
+DGG.rawid(c::OctantCell) = c.code
+Base.isless(a::OctantCell, b::OctantCell) = isless(a.code, b.code)
 
-struct OctantGrid <: AbstractGrid end
+# A GridInterface grid that is no type of this package: it answers by index.
+struct OctantGrid end
+GridInterface.isgrid(::OctantGrid) = true
+GridInterface.cellshape(::OctantGrid) = GridInterface.ConvexCells()
+# The mocks' closed-form areas are solid angles, so they lie on the unit sphere.
+GOCore.best_manifold(::OctantGrid) = GO.Spherical(; radius=1.0)
 
 DGG.ncells(::OctantGrid) = 8
-DGG.cellindex(::OctantGrid, i::Int) = (1 <= i <= 8 || throw(BoundsError(OctantGrid(), i));
-OctantIndex(i - 1))
-DGG.localindex(::OctantGrid, c::OctantIndex) = c.code + 1
+DGG.cell_id(::OctantGrid, i::Int) = (1 <= i <= 8 || throw(BoundsError(OctantGrid(), i));
+OctantCell(i - 1))
+DGG.localindex(::OctantGrid, c::OctantCell) = c.code + 1
 
-octant_signs(c::OctantIndex) = ((c.code & 1) == 0 ? 1.0 : -1.0,
+octant_signs(c::OctantCell) = ((c.code & 1) == 0 ? 1.0 : -1.0,
     (c.code & 2) == 0 ? 1.0 : -1.0,
     (c.code & 4) == 0 ? 1.0 : -1.0)
 
-function DGG.cell_boundary(::OctantGrid, c::OctantIndex)
-    sx, sy, sz = octant_signs(c)
+function DGG.cell_boundary(::OctantGrid, i::Integer)
+    sx, sy, sz = octant_signs(OctantCell(i - 1))
     v = [P(sx, 0.0, 0.0), P(0.0, sy, 0.0), P(0.0, 0.0, sz)]
     # Counter-clockwise seen from outside: flip when the signs multiply to -1.
     return sx * sy * sz > 0 ? v : reverse(v)
 end
 
-function DGG.cell_centroid(::OctantGrid, c::OctantIndex)
-    sx, sy, sz = octant_signs(c)
+function DGG.cell_centroid(::OctantGrid, i::Integer)
+    sx, sy, sz = octant_signs(OctantCell(i - 1))
     return P(sx, sy, sz) / sqrt(3)
 end
 
+# The collection whose `neighbors` and `ring` take a typed id.
+byid(grid) = grid
+byid(grid::OctantGrid) = CellVector(grid)
+
 # ===========================================================================
-# A two-cell standalone grid for the degenerate `cell_extent` branches
+# A two-cell standalone grid for the degenerate lon/lat extent branches
 # ===========================================================================
 
-struct ExtentIndex <: AbstractCellIndex
+struct ExtentCell <: AbstractCellID
     i::Int
 end
-DGG.level(c::ExtentIndex) = 0
-DGG.rawid(c::ExtentIndex) = c.i
-Base.isless(a::ExtentIndex, b::ExtentIndex) = isless(a.i, b.i)
+DGG.level(c::ExtentCell) = 0
+DGG.rawid(c::ExtentCell) = c.i
+Base.isless(a::ExtentCell, b::ExtentCell) = isless(a.i, b.i)
 
-struct ExtentGrid <: AbstractGrid end
+struct ExtentGrid end
+GridInterface.isgrid(::ExtentGrid) = true
+GridInterface.cellshape(::ExtentGrid) = GridInterface.SimpleCells()
 DGG.ncells(::ExtentGrid) = 2
-DGG.cellindex(::ExtentGrid, i::Int) = ExtentIndex(i)
+DGG.cell_id(::ExtentGrid, i::Int) = ExtentCell(i)
 
-function DGG.cell_boundary(::ExtentGrid, c::ExtentIndex)
-    if c.i == 1                    # a polar cap: a ring at 60N, pole enclosed
+function DGG.cell_boundary(::ExtentGrid, i::Integer)
+    if i == 1                    # a polar cap: a ring at 60N, pole enclosed
         return [sph(lon, 60.0) for lon in 0.0:30.0:330.0]
     end                            # a box straddling the antimeridian
     return [sph(170.0, 10.0), sph(-170.0, 10.0), sph(-170.0, 20.0), sph(170.0, 20.0)]
 end
 
-DGG.cell_centroid(::ExtentGrid, c::ExtentIndex) =
-    c.i == 1 ? sph(0.0, 90.0) : sph(180.0, 15.0)
+DGG.cell_centroid(::ExtentGrid, i::Integer) =
+    i == 1 ? sph(0.0, 90.0) : sph(180.0, 15.0)
 
 # ===========================================================================
 # Helpers
 # ===========================================================================
 
-all_cells(grid) = [cellindex(grid, i) for i in 1:ncells(grid)]
+all_cells(grid) = [cell_id(grid, i) for i in 1:ncells(grid)]
 
 lonlat_ring(points) = GI.Polygon([GI.LinearRing([points..., points[1]])])
 
@@ -286,7 +291,7 @@ corrupts every answer after the first.
 function brute_force(grid, geom, predicate=GO.pred_intersects)
     prepared = GO.prepare(GO.RelateNG(; manifold=GO.Spherical()), geom)
     return [c for c in all_cells(grid)
-            if GO.relate_predicate(prepared, predicate(), cell_polygon(grid, c))]
+            if GO.relate_predicate(prepared, predicate(), cell_geometry(grid, c))]
 end
 
 "Walk every node of a spatial tree, applying `f(node)`."
@@ -344,22 +349,22 @@ end
 
 @testset "geometry generics" begin
     grid = levelgrid(SORTED, 2)
-    c = cellindex(grid, 17)
+    c = cell_id(grid, 17)
 
     ring = cell_boundary(grid, c)
     @test length(ring) == 4
     @test all(p -> isapprox(sum(abs2, p), 1.0; atol=1e-12), ring)
 
-    poly = cell_polygon(grid, c)
+    poly = cell_geometry(grid, c)
     @test GI.trait(poly) isa GI.PolygonTrait
     closed = collect(GI.getpoint(GI.getexterior(poly)))
     @test length(closed) == 5
     @test closed[1] == closed[end]
     @test closed[1:4] == ring
 
-    # `getcell` is `cell_polygon . cellindex`, by index.
-    @test collect(GI.getpoint(GI.getexterior(getcell(grid, 17)))) == closed
-    @test getcell === Trees.getcell
+    # The index form is the id form at `cell_id(grid, i)`.
+    @test collect(GI.getpoint(GI.getexterior(cell_geometry(grid, 17)))) == closed
+    @test ncells === GridInterface.ncells
 
     # Areas: an octant is exactly pi/2 steradians, and eight of them are the
     # sphere. This is the closed-form check on the spherical area path.
@@ -384,28 +389,30 @@ end
     @test all(c -> 0 < cell_area(grid, c) < 4pi, all_cells(grid))
 end
 
-@testset "cell_extent" begin
+# The private lon/lat box (GridInterface's `cell_extent` is a cap).
+@testset "lon/lat extent" begin
+    lonlat_extent = DGG.Fallbacks._lonlat_extent
     grid = levelgrid(SORTED, 0)
     # Root cell 0 is lon -180..-90, lat -45..0. Its top edge is a great-circle
     # arc between two points at lat 0, which is the equator, so no bulge; the
     # bottom edge bulges *south*, past -45.
-    ext = cell_extent(grid, cellindex(grid, 1))
+    ext = lonlat_extent(grid, cell_id(grid, 1))
     @test ext.X == (-180.0, -90.0)
     @test ext.Y[2] ≈ 0.0 atol = 1e-12
     @test ext.Y[1] < -45.0          # the great-circle bottom edge dips below
 
     # Northern band: the top edge bulges north past 45.
-    north = cell_extent(grid, cellindex(grid, 5))
+    north = lonlat_extent(grid, cell_id(grid, 5))
     @test north.Y[2] > 45.0
     @test north.Y[1] ≈ 0.0 atol = 1e-12
 
     degenerate = ExtentGrid()
-    polar = cell_extent(degenerate, cellindex(degenerate, 1))
+    polar = lonlat_extent(degenerate, cell_id(degenerate, 1))
     @test polar.X == (-180.0, 180.0)     # a pole has no longitude
     @test polar.Y[2] == 90.0
     @test polar.Y[1] ≈ 60.0 rtol = 1e-6
 
-    dateline = cell_extent(degenerate, cellindex(degenerate, 2))
+    dateline = lonlat_extent(degenerate, cell_id(degenerate, 2))
     @test dateline.X == (-180.0, 180.0)  # antimeridian crossing is conservative
     @test dateline.Y[1] ≈ 10.0 rtol = 1e-3
     @test dateline.Y[2] > 20.0           # great-circle bulge again
@@ -415,7 +422,7 @@ end
     grid = levelgrid(SORTED, 3)
     n = ncells(grid)
     message = try
-        cellindex(grid, n + 1)
+        cell_id(grid, n + 1)
     catch err
         sprint(showerror, err)
     end
@@ -427,101 +434,101 @@ end
 
 @testset "identity generics" begin
     grid = levelgrid(SORTED, 3)
-    @test cellindextypes(grid) == (LevelIndex,)
-    @test cellindextypes(SORTED) == (LevelIndex,)
-    @test cellindex(grid, 5, LevelIndex) === cellindex(grid, 5)
-    @test_throws ArgumentError reindex(OctantIndex, SORTED, cellindex(grid, 1))
+    @test cellidtypes(grid) == (LevelCell,)
+    @test cellidtypes(SORTED) == (LevelCell,)
+    @test cell_id(grid, 5, LevelCell) === cell_id(grid, 5)
+    @test_throws ArgumentError convertid(OctantCell, SORTED, cell_id(grid, 1))
 
     # Bijection over the whole level.
     for i in (1, 2, 100, ncells(grid))
-        @test globalindex(grid, cellindex(grid, i)) == i
+        @test globalindex(grid, cell_id(grid, i)) == i
     end
     # A cell from another level is simply not in this grid.
-    @test globalindex(grid, LevelIndex(2, 0)) === nothing
+    @test globalindex(grid, LevelCell(2, 0)) === nothing
 
     # The generic linear-scan `globalindex` on a grid with no override.
     octants = OctantGrid()
-    @test cellindextypes(octants) == (OctantIndex,)
+    @test cellidtypes(octants) == (OctantCell,)
     for i in 1:8
-        @test globalindex(octants, cellindex(octants, i)) == i
+        @test globalindex(octants, cell_id(octants, i)) == i
     end
 
     # ancestor / descendants
-    c = LevelIndex(3, 100)
+    c = LevelCell(3, 100)
     @test ancestor(SORTED, c, 3) === c
     @test ancestor(SORTED, c, 2) === parent(SORTED, c)
-    @test ancestor(SORTED, c, 0) === LevelIndex(0, 100 ÷ 64)
+    @test ancestor(SORTED, c, 0) === LevelCell(0, 100 ÷ 64)
     @test_throws ArgumentError ancestor(SORTED, c, 4)
 
-    @test descendants(SORTED, LevelIndex(0, 3), 0) == [LevelIndex(0, 3)]
-    @test descendants(SORTED, LevelIndex(0, 3), 2) ==
-          [LevelIndex(2, i) for i in 48:63]
+    @test descendants(SORTED, LevelCell(0, 3), 0) == [LevelCell(0, 3)]
+    @test descendants(SORTED, LevelCell(0, 3), 2) ==
+          [LevelCell(2, i) for i in 48:63]
     # The unsorted mock has no `descendant_range`, so this is the
     # children-expansion path — and it must agree.
-    @test descendants(UNSORTED, LevelIndex(0, 3), 2) ==
-          descendants(SORTED, LevelIndex(0, 3), 2)
-    @test_throws ArgumentError descendants(SORTED, LevelIndex(2, 0), 1)
+    @test descendants(UNSORTED, LevelCell(0, 3), 2) ==
+          descendants(SORTED, LevelCell(0, 3), 2)
+    @test_throws ArgumentError descendants(SORTED, LevelCell(2, 0), 1)
 
     # `descendant_range` is a MethodError for a system without the trait — the
     # trait and the method are declared together or not at all.
-    @test_throws MethodError descendant_range(UNSORTED, LevelIndex(0, 0), 2)
+    @test_throws MethodError descendant_range(UNSORTED, LevelCell(0, 0), 2)
 end
 
 @testset "index resolution: `nothing`, never a throw" begin
     # `localindex`/`globalindex` return `nothing` for unsupported ids even when
-    # the underlying `reindex` call throws an `ArgumentError`.
+    # the underlying `convertid` call throws an `ArgumentError`.
 
     # --- (a) a FOREIGN id type ------------------------------------------------
     # Taken at the grid's OWN level, so the level guard is not what saves it:
-    # `OctantIndex` is level 0, and this is the level-0 grid.
+    # `OctantCell` is level 0, and this is the level-0 grid.
     roots = levelgrid(SORTED, 0)
-    @test level(OctantIndex(3)) == level(roots) == 0
-    @test !(OctantIndex in cellindextypes(SORTED))
-    @test globalindex(roots, OctantIndex(3)) === nothing
+    @test level(OctantCell(3)) == level(roots) == 0
+    @test !(OctantCell in cellidtypes(SORTED))
+    @test globalindex(roots, OctantCell(3)) === nothing
     # ... and on a PartialGrid, which binary-searches but routes through the
     # same `_canonical`.
-    part0 = PartialGrid(SORTED, 0, [LevelIndex(0, i) for i in (1, 3, 5)])
-    @test localindex(part0, OctantIndex(3)) === nothing
+    part0 = PartialGrid(SORTED, 0, [LevelCell(0, i) for i in (1, 3, 5)])
+    @test localindex(part0, OctantCell(3)) === nothing
     # ... and on a standalone grid, which has no system to ask at all.
-    @test globalindex(OctantGrid(), LevelIndex(0, 1)) === nothing
+    @test globalindex(OctantGrid(), LevelCell(0, 1)) === nothing
 
     # --- (b) an OUT-OF-RANGE id in a scheme the system DOES support ------------
     # `UnsortedMock` names cells two ways, and the second scheme's converter
     # rejects an offset that is not a cell. That rejection is correct; letting
     # it out of `localindex`/`globalindex` is not.
-    @test cellindextypes(UNSORTED) == (LevelIndex, MockPairIndex)
-    @test cellindextype(UNSORTED) === LevelIndex
-    @test reindex(LevelIndex, UNSORTED, MockPairIndex(2, 0, 3)) === LevelIndex(2, 3)
-    @test reindex(MockPairIndex, UNSORTED, LevelIndex(2, 40)) === MockPairIndex(2, 2, 8)
+    @test cellidtypes(UNSORTED) == (LevelCell, MockPairCell)
+    @test first(cellidtypes(UNSORTED)) === LevelCell
+    @test convertid(LevelCell, UNSORTED, MockPairCell(2, 0, 3)) === LevelCell(2, 3)
+    @test convertid(MockPairCell, UNSORTED, LevelCell(2, 40)) === MockPairCell(2, 2, 8)
 
-    ids = [LevelIndex(2, i) for i in (3, 5, 8, 40, 41, 100)]
+    ids = [LevelCell(2, i) for i in (3, 5, 8, 40, 41, 100)]
     partial = PartialGrid(UNSORTED, 2, ids)
-    @test localindex(partial, MockPairIndex(2, 0, 3)) == 1
-    @test localindex(partial, MockPairIndex(2, 0, 5)) == 2
-    @test localindex(partial, MockPairIndex(2, 2, 8)) == 4      # 2*16 + 8 = 40
+    @test localindex(partial, MockPairCell(2, 0, 3)) == 1
+    @test localindex(partial, MockPairCell(2, 0, 5)) == 2
+    @test localindex(partial, MockPairCell(2, 2, 8)) == 4      # 2*16 + 8 = 40
     # In range, correctly converted, simply not one of this grid's cells.
-    @test localindex(partial, MockPairIndex(2, 0, 4)) === nothing
+    @test localindex(partial, MockPairCell(2, 0, 4)) === nothing
 
     # The regression, both halves: the converter throws, `localindex`/`globalindex` do not.
-    @test_throws ArgumentError reindex(LevelIndex, UNSORTED, MockPairIndex(2, 0, 99))
-    @test_throws ArgumentError reindex(LevelIndex, UNSORTED, MockPairIndex(2, 99, 0))
-    @test localindex(partial, MockPairIndex(2, 0, 99)) === nothing
-    @test localindex(partial, MockPairIndex(2, 99, 0)) === nothing
+    @test_throws ArgumentError convertid(LevelCell, UNSORTED, MockPairCell(2, 0, 99))
+    @test_throws ArgumentError convertid(LevelCell, UNSORTED, MockPairCell(2, 99, 0))
+    @test localindex(partial, MockPairCell(2, 0, 99)) === nothing
+    @test localindex(partial, MockPairCell(2, 99, 0)) === nothing
     # ... on the complete level grid too, through the generic linear scan.
-    @test globalindex(levelgrid(UNSORTED, 2), MockPairIndex(2, 0, 5)) == 6
-    @test globalindex(levelgrid(UNSORTED, 2), MockPairIndex(2, 0, 99)) === nothing
+    @test globalindex(levelgrid(UNSORTED, 2), MockPairCell(2, 0, 5)) == 6
+    @test globalindex(levelgrid(UNSORTED, 2), MockPairCell(2, 0, 99)) === nothing
 
-    # --- and `reindex` itself still throws ------------------------------------
+    # --- and `convertid` itself still throws ------------------------------------
     # The fix belongs at the `localindex`/`globalindex` boundary; pushing it down
-    # into `reindex` would turn "I cannot name this" into a silent `nothing`.
-    @test_throws ArgumentError reindex(OctantIndex, UNSORTED, LevelIndex(2, 0))
-    @test_throws ArgumentError reindex(LevelIndex, UNSORTED, OctantIndex(1))
+    # into `convertid` would turn "I cannot name this" into a silent `nothing`.
+    @test_throws ArgumentError convertid(OctantCell, UNSORTED, LevelCell(2, 0))
+    @test_throws ArgumentError convertid(LevelCell, UNSORTED, OctantCell(1))
 end
 
-@testset "default node_extent and the covering law" begin
+@testset "default descendant_extent and the covering law" begin
     for l in 0:2, i in 1:mock_ncells(l)
-        c = LevelIndex(l, i - 1)
-        extent = node_extent(SORTED, c)
+        c = LevelCell(l, i - 1)
+        extent = descendant_extent(SORTED, c)
         @test extent isa US.SphericalCap
         # Every descendant's every vertex, two levels down.
         for deeper in l:min(l + 2, MAXLEVEL)
@@ -534,51 +541,28 @@ end
     # The default is the cell's own cap inflated by `cap_inflation`, so it is
     # strictly bigger than the tight cap the cursor uses for leaves.
     grid = levelgrid(SORTED, 2)
-    c = cellindex(grid, 7)
-    @test node_extent(SORTED, c).radius > FB.cell_cap(grid, c).radius
-end
-
-@testset "analytical cap enclosure" begin
-    # Unequal radii are part of the bound, not an inflation applied after solving
-    # a point-only problem.
-    caps = (
-        US.SphericalCap(sph(0.0, 0.0), deg2rad(0.5)),
-        US.SphericalCap(sph(2.0, 0.0), deg2rad(1.0)),
-        US.SphericalCap(sph(1.0, 2.0), deg2rad(0.25)),
-    )
-    cap_enclosure(caps) = FB._caps_cap(i -> @inbounds(caps[i]), length(caps))
-    enclosing = @inferred cap_enclosure(caps)
-    @test enclosing isa US.SphericalCap{Float64}
-    @test all(caps) do cap
-        US.spherical_distance(enclosing.point, cap.point) + cap.radius <= enclosing.radius
-    end
-
-    # The hot path derives caps twice but retains no batch or boundary buffer.
-    cap_enclosure(caps)
-    @test @allocated(cap_enclosure(caps)) == 0 skip = VERSION < v"1.12"
-    @test FB._caps_cap(i -> caps[i], 0).radius > pi
-    antipodal = (US.SphericalCap(sph(0.0, 0.0), 0.0),
-                 US.SphericalCap(sph(180.0, 0.0), 0.0))
-    @test cap_enclosure(antipodal).radius > pi
+    c = cell_id(grid, 7)
+    @test descendant_extent(SORTED, c).radius > DGG.cell_extent(grid, c).radius
 end
 
 @testset "cursor: window mode" begin
     grid = levelgrid(SORTED, 3)
     tree = treeify(grid)
-    @test tree isa DGG.HierarchicalGridCursor
+    @test tree isa DGG.Hierarchy.HierarchyCursor
     @test STI.isspatialtree(typeof(tree))
     @test STI.node_extent_is_expensive(typeof(tree))
-    @test Trees.ncells(tree) == ncells(grid)
+    @test STI.split_weight(tree) == ncells(grid)
     @test GOCore.best_manifold(tree) == GO.Spherical(; radius=1.0)
 
     # The tree's leaves are exactly the grid's indices, once each.
     @test leaf_indices(tree) == collect(1:ncells(grid))
 
-    # Constant type through descent, and windows that partition their parent.
+    # Constant type below the root, and windows that partition their parent.
+    cells1 = first(STI.getchild(tree))
     nodes = 0
     walk(tree) do node
         nodes += 1
-        @test typeof(node) === typeof(tree)
+        node.level < 0 || @test typeof(node) === typeof(cells1)
         STI.isleaf(node) && return
         window = EN.node_indices(node)
         covered = Int[]
@@ -595,7 +579,7 @@ end
     walk(tree) do node
         extent = STI.node_extent(node)
         for i in EN.node_indices(node)
-            for p in cell_boundary(grid, cellindex(grid, i))
+            for p in cell_boundary(grid, cell_id(grid, i))
                 @test US._contains(extent, p)
             end
         end
@@ -610,27 +594,22 @@ end
     @test length(entries) == 1
     index, cap = only(entries)
     @test index == first(EN.node_indices(leaf))
-    @test cap == FB.cell_cap(grid, cellindex(grid, index))
+    @test cap == DGG.cell_extent(grid, cell_id(grid, index))
     @test_throws ArgumentError STI.child_indices_extents(tree)
 
-    # `Trees.getcell` addresses the same index space at the root.
-    @test collect(GI.getpoint(GI.getexterior(Trees.getcell(tree, 5)))) ==
-          collect(GI.getpoint(GI.getexterior(getcell(grid, 5))))
-    @test_throws BoundsError Trees.getcell(tree, ncells(grid) + 1)
-    # The frontier's work estimate is the node's own leaf window, not the
-    # whole grid `Trees.ncells` answers for.
-    @test Trees.split_weight(tree) == ncells(grid)
-    @test Trees.split_weight(leaf) == 1
+    # The frontier's work estimate is the node's own leaf window.
+    @test STI.split_weight(tree) == ncells(grid)
+    @test STI.split_weight(leaf) == 1
 end
 
 @testset "cursor: selection mode" begin
     sorted = treeify(levelgrid(SORTED, 2))
     unsorted = treeify(levelgrid(UNSORTED, 2))
-    @test unsorted isa DGG.HierarchicalGridCursor
+    @test sorted isa DGG.Hierarchy.HierarchyCursor
+    @test unsorted isa DGG.Hierarchy.SelectionCursor
     # Without `descendant_range` the cursor has to carry an explicit selection,
     # and at the root that selection is the whole grid, in index order.
-    @test sorted.selection === nothing
-    @test unsorted.selection == collect(1:ncells(levelgrid(UNSORTED, 2)))
+    @test unsorted.sel == collect(1:ncells(levelgrid(UNSORTED, 2)))
 
     # The two modes must agree on everything a traversal can observe.
     @test leaf_indices(unsorted) == leaf_indices(sorted)
@@ -654,69 +633,111 @@ end
     gs = levelgrid(SORTED, 2)
     gu = levelgrid(UNSORTED, 2)
     for i in 1:ncells(gs)
-        c = cellindex(gs, i)
+        c = cell_id(gs, i)
         @test neighbors(gu, c) == neighbors(gs, c)
         @test neighbors(gu, c; connectivity=Edge()) ==
               neighbors(gs, c; connectivity=Edge())
     end
+    # `cellat` answers an index; the two mocks are compared by the cell it names.
+    idat(g, lon, lat) = (i = cellat(g, lon, lat); i === nothing ? nothing : cell_id(g, i))
     for lon in -175.0:12.5:175.0, lat in -44.0:8.0:44.0
-        @test cellat(gu, lon, lat) === cellat(gs, lon, lat)
+        @test idat(gu, lon, lat) === idat(gs, lon, lat)
     end
     # ... including where the answer is "no cell here".
     @test cellat(gu, 0.0, 70.0) === cellat(gs, 0.0, 70.0) === nothing
 end
 
 @testset "PartialGrid" begin
-    ids = [LevelIndex(2, i) for i in (3, 5, 8, 40, 41, 100)]
+    ids = [LevelCell(2, i) for i in (3, 5, 8, 40, 41, 100)]
     grid = PartialGrid(SORTED, 2, ids)
 
-    @test grid isa AbstractGrid
+    @test GridInterface.isgrid(grid)
     @test ncells(grid) == 6
     @test system(grid) === SORTED
     @test level(grid) == 2
-    @test cellindex(grid, 3) === LevelIndex(2, 8)
-    @test localindex(grid, LevelIndex(2, 8)) == 3
-    @test localindex(grid, LevelIndex(2, 9)) === nothing
-    @test localindex(grid, LevelIndex(3, 8)) === nothing
+    @test cell_id(grid, 3) === LevelCell(2, 8)
+    @test localindex(grid, LevelCell(2, 8)) == 3
+    @test localindex(grid, LevelCell(2, 9)) === nothing
+    @test localindex(grid, LevelCell(3, 8)) === nothing
     @test cell_boundary(grid, ids[1]) == cell_boundary(levelgrid(SORTED, 2), ids[1])
     @test cell_centroid(grid, ids[1]) == cell_centroid(levelgrid(SORTED, 2), ids[1])
     @test occursin("PartialGrid", sprint(show, grid))
 
+    # A grid of ids searches as the indices it stands for do.
+    indices = GridInterface.parentindices(grid)
+    plain = collect(indices)
+    @test plain == [localindex(levelgrid(SORTED, 2), c) for c in ids]
+    for i in -1:ncells(levelgrid(SORTED, 2))+1, r in (1:6, 2:4, 3:2)
+        @test searchsortedfirst(indices, i) == searchsortedfirst(plain, i)
+        @test searchsortedlast(indices, i) == searchsortedlast(plain, i)
+        args = (first(r), last(r), Base.Order.Forward)
+        @test searchsortedfirst(indices, i, args...) == searchsortedfirst(plain, i, args...)
+        @test searchsortedlast(indices, i, args...) == searchsortedlast(plain, i, args...)
+    end
+    @test_throws BoundsError cell_id(grid, 0)
+    @test_throws BoundsError cell_id(grid, 7)
+
+    # A cell the region does not hold has no index in it, local or global, by any
+    # of the region's types.
+    for region in (grid, CellVector(grid), PartialGrid(CellVector(grid)))
+        @test globalindex(region, LevelCell(2, 8)) == plain[3]
+        @test globalindex(region, LevelCell(2, 9)) === nothing
+        @test globalindex(region, LevelCell(3, 8)) === nothing
+    end
+
     # --- validation --------------------------------------------------------
-    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelIndex(2, 5), LevelIndex(2, 3)])
-    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelIndex(2, 5), LevelIndex(2, 5)])
-    @test_throws ArgumentError PartialGrid(SORTED, 2, [OctantIndex(1)])
-    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelIndex(3, 5)])
+    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(2, 5), LevelCell(2, 3)])
+    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(2, 5), LevelCell(2, 5)])
+    @test_throws ArgumentError PartialGrid(SORTED, 2, [OctantCell(1)])
+    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(3, 5)])
     @test_throws ArgumentError PartialGrid(SORTED, 9, ids)
-    @test_throws ArgumentError PartialGrid(SORTED, 2, ids; bucket_size=-1)
+    # An end id the level does not hold is refused at once, one in between when its
+    # index is read.
+    @test_throws ArgumentError PartialGrid(SORTED, 2, [LevelCell(2, 3), LevelCell(2, 10^6)])
+    igeo7, Z7 = DGG.IGeo7System(), DGG.IGeo7.Z7Cell
+    # Digit 2 is deleted below the pentagon of base cell 0.
+    deleted = Z7(2 * DGG.rawid(Z7("0001")) - DGG.rawid(Z7("0000")))
+    @test localindex(levelgrid(igeo7, 2), deleted) === nothing
+    between = PartialGrid(igeo7, 2, [Z7("0001"), deleted, Z7("0003")])
+    @test localindex(between, Z7("0003")) == 3
+    @test_throws ArgumentError collect(GridInterface.parentindices(between))
     # ... and root membership, which is what keeps a chunk's descent windowed.
-    @test_throws ArgumentError PartialGrid(SORTED, 2, ids; root=LevelIndex(0, 0))
-    @test PartialGrid(SORTED, 2, [LevelIndex(2, i) for i in 0:3];
-        root=LevelIndex(0, 0)) isa PartialGrid
-    @test_throws ArgumentError PartialGrid(SORTED, 1, ids; root=LevelIndex(2, 0))
+    @test_throws ArgumentError PartialGrid(SORTED, 2, ids; root=LevelCell(0, 0))
+    @test PartialGrid(SORTED, 2, [LevelCell(2, i) for i in 0:3];
+        root=LevelCell(0, 0)) isa PartialGrid
+    @test_throws ArgumentError PartialGrid(SORTED, 1, ids; root=LevelCell(2, 0))
 
     # --- the subtree constructor: lazy where the system allows it ----------
-    sub = subtree(SORTED, LevelIndex(1, 5), 4)
+    sub = descendant_grid(SORTED, LevelCell(1, 5), 4)
     @test ncells(sub) == RADIX^3
-    @test sub.ids isa EN.SubtreeIds
-    @test collect(sub.ids) == descendants(SORTED, LevelIndex(1, 5), 4)
-    @test cellindex(sub, 1) === LevelIndex(4, 5 * 64)
+    @test GridInterface.parentindices(sub) isa UnitRange{Int}
+    @test cell_ids(sub) == descendants(SORTED, LevelCell(1, 5), 4)
+    @test cell_id(sub, 1) === LevelCell(4, 5 * 64)
 
-    materialised = subtree(UNSORTED, LevelIndex(1, 5), 4)
-    @test materialised.ids isa Vector
-    @test collect(materialised.ids) == collect(sub.ids)
+    materialised = descendant_grid(UNSORTED, LevelCell(1, 5), 4)
+    @test GridInterface.parentindices(materialised) ==
+          [localindex(levelgrid(UNSORTED, 4), c) for c in cell_ids(materialised)]
+    @test cell_ids(materialised) == cell_ids(sub)
+
+    # GridInterface's own subsets and chunks of a level grid are this type.
+    complete = levelgrid(SORTED, 4)
+    @test GridInterface.subset(complete, [3, 9]) isa PartialGrid
+    chunk = first(GridInterface.chunks(complete, 1))
+    @test chunk isa PartialGrid
+    @test chunk.root === LevelCell(1, 0)
+    @test collect(halo(chunk)) == collect(halo(descendant_grid(SORTED, LevelCell(1, 0), 4)))
 
     # The subtree level cannot be above the root's own.
-    @test_throws ArgumentError subtree(SORTED, LevelIndex(2, 5), 1)
+    @test_throws ArgumentError descendant_grid(SORTED, LevelCell(2, 5), 1)
 end
 
 @testset "cursor over a PartialGrid" begin
     # A sparse selection: six cells scattered over a level-4 grid.
-    ids = [LevelIndex(4, i) for i in (0, 1, 2, 300, 1000, 2047)]
+    ids = [LevelCell(4, i) for i in (0, 1, 2, 300, 1000, 2047)]
     grid = PartialGrid(SORTED, 4, ids)
     tree = treeify(grid)
-    @test tree isa DGG.HierarchicalGridCursor
-    @test Trees.ncells(tree) == 6
+    @test tree isa DGG.Hierarchy.HierarchyCursor
+    @test STI.split_weight(tree) == 6
     @test leaf_indices(tree) == collect(1:6)
 
     # Every node's window is a slice of the id vector, and children partition it.
@@ -729,44 +750,37 @@ end
         @test sort(covered) == collect(EN.node_indices(node))
     end
 
-    # A sparse internal node tightens its extent past the system's own
-    # `node_extent`, which is the one thing the cursor adds to the hierarchy.
-    tightened = false
+    # An internal node carries the system's own `descendant_extent`, however sparse
+    # its window: the cursor adds no tightening.
     walk(tree) do node
         STI.isleaf(node) && return
         node.level < 0 && return
-        count = length(EN.node_indices(node))
-        if 0 < count < RADIX^(4 - node.level)
-            if STI.node_extent(node).radius < node_extent(SORTED, node.id).radius
-                tightened = true
-            end
-        end
+        @test STI.node_extent(node) == descendant_extent(SORTED, node.id)
     end
-    @test tightened
 
-    # ... and it still covers what it claims to.
+    # ... and every node covers what it claims to.
     walk(tree) do node
         extent = STI.node_extent(node)
         for i in EN.node_indices(node)
-            for p in cell_boundary(grid, cellindex(grid, i))
+            for p in cell_boundary(grid, cell_id(grid, i))
                 @test US._contains(extent, p)
             end
         end
     end
 
     # A rooted chunk starts descent at its own root, not at the sphere.
-    chunk = subtree(SORTED, LevelIndex(1, 5), 4)
+    chunk = descendant_grid(SORTED, LevelCell(1, 5), 4)
     rooted = treeify(chunk)
     @test rooted.level == 1
-    @test rooted.id === LevelIndex(1, 5)
-    @test rooted.complete_subtree
+    @test rooted.id === LevelCell(1, 5)
+    @test rooted.shift != DGG.Hierarchy.NOSHIFT   # every descendant is stored
     @test leaf_indices(rooted) == collect(1:ncells(chunk))
     walk(rooted) do node
-        @test node.complete_subtree
+        @test node.shift == rooted.shift
     end
 
     # Bucketed descent stops early and scans.
-    bucketed = treeify(subtree(SORTED, LevelIndex(1, 5), 4; bucket_size=16))
+    bucketed = treeify(descendant_grid(SORTED, LevelCell(1, 5), 4), 16)
     @test leaf_indices(bucketed) == collect(1:ncells(chunk))
     leaves = 0
     walk(bucketed) do node
@@ -775,19 +789,16 @@ end
     @test leaves == ncells(chunk) ÷ 16
 
     # The selection-mode cursor over the same subset agrees.
-    unsorted_ids = [LevelIndex(4, i) for i in (0, 1, 2, 300, 1000, 2047)]
+    unsorted_ids = [LevelCell(4, i) for i in (0, 1, 2, 300, 1000, 2047)]
     unsorted = treeify(PartialGrid(UNSORTED, 4, unsorted_ids))
-    @test unsorted.selection isa Vector{Int}
+    @test unsorted isa DGG.Hierarchy.SelectionCursor
     @test leaf_indices(unsorted) == collect(1:6)
 end
 
-@testset "index-space fallback tree" begin
+@testset "the tree of a grid with no system" begin
     grid = OctantGrid()
     tree = treeify(grid)
-    @test tree isa EN.IndexTreeNode
     @test STI.isspatialtree(typeof(tree))
-    @test !STI.node_extent_is_expensive(typeof(tree))
-    @test Trees.ncells(tree) == 8
     @test leaf_indices(tree) == collect(1:8)
     @test system(grid) === nothing && level(grid) === nothing
 
@@ -796,28 +807,27 @@ end
         extent = STI.node_extent(node)
         if STI.isleaf(node)
             for (index, _) in STI.child_indices_extents(node)
-                for p in cell_boundary(grid, cellindex(grid, index))
-                    @test US._contains(extent, p)
+                for p in cell_boundary(grid, cell_id(grid, index))
+                    @test all(k -> extent[k][1] <= p[k] <= extent[k][2], 1:3)
                 end
             end
         end
     end
 
-    # A bigger grid actually branches (8 cells fit in one leaf block).
+    # A bigger grid actually branches.
     big = treeify(levelgrid(SORTED, 2))
     @test STI.nchild(big) > 0
 
-    # `treeify` is idempotent and manifold-agnostic.
-    @test treeify(GO.Spherical(), grid) isa EN.IndexTreeNode
-    @test treeify(tree) === tree
-    @test treeify(GO.Spherical(), tree) === tree
+    # `treeify` is idempotent on a cursor.
+    @test treeify(big) === big
+    @test treeify(GO.Spherical(), big) === big
 end
 
 @testset "cellat" begin
     grid = levelgrid(SORTED, 2)
     for i in 1:ncells(grid)
-        c = cellindex(grid, i)
-        @test cellat(grid, cell_centroid(grid, c)) === c
+        c = cell_id(grid, i)
+        @test cellat(grid, cell_centroid(grid, c)) === i
     end
     # The lon/lat wrapper takes degrees.
     @test cellat(grid, -179.0, -44.0) === cellat(grid, sph(-179.0, -44.0))
@@ -825,10 +835,10 @@ end
     @test cellat(grid, 0.0, 80.0) === nothing
     @test cellat(grid, 0.0, -80.0) === nothing
 
-    # A standalone grid goes through the index tree.
+    # A standalone grid.
     octants = OctantGrid()
-    for c in all_cells(octants)
-        @test cellat(octants, cell_centroid(octants, c)) === c
+    for i in 1:ncells(octants)
+        @test cellat(octants, cell_centroid(octants, cell_id(octants, i))) === i
     end
     # A boundary point belongs to exactly one cell, deterministically the first
     # in canonical order among the cells that legitimately claim it. The
@@ -840,36 +850,36 @@ end
     claimants = [c for (c, v) in verdicts if v === true]
     undecided = [c for (c, v) in verdicts if v === nothing]
     @test length(claimants) + length(undecided) > 1     # genuinely shared
-    onedge = cellat(octants, corner)
+    onedge = cell_id(octants, cellat(octants, corner))
     @test onedge === (isempty(claimants) ? first(undecided) : first(claimants))
-    @test onedge === OctantIndex(0)
+    @test onedge === OctantCell(0)
 end
 
 @testset "cellat over a subset of a level the system does not locate" begin
     # The mocks name no cell for a point on their own, so a subset of one of
     # their levels must keep searching its own cells: a search over the whole
     # level would cost more and then discard everything outside the subset.
-    @test !DGG.has_direct_location(SORTED)
-    @test !DGG.has_direct_location(UNSORTED)
+    @test !DGG.has_analytic_location(levelgrid(SORTED, 2))
+    @test !DGG.has_analytic_location(levelgrid(UNSORTED, 2))
 
-    searched(g, p) = invoke(cellat, Tuple{AbstractGrid,GO.UnitSphericalPoint}, g, p)
+    searched(g, p) = GridInterface.fallback_cellat(GridInterface.best_manifold(g), g, p)
     grid = levelgrid(SORTED, 2)
-    held = [cellindex(grid, i) for i in 1:3:ncells(grid)]
+    held = [cell_id(grid, i) for i in 1:3:ncells(grid)]
     pg = PartialGrid(SORTED, 2, held)
     for c in held
         p = cell_centroid(grid, c)
-        @test cellat(pg, p) === c
+        @test cellat(pg, p) === localindex(pg, c)
         @test cellat(pg, p) === searched(pg, p)
     end
 
     # A cell of the level the subset does not hold is outside coverage...
     for i in 2:3:ncells(grid)
-        @test cellat(pg, cell_centroid(grid, cellindex(grid, i))) === nothing
+        @test cellat(pg, cell_centroid(grid, cell_id(grid, i))) === nothing
     end
     # ...as is a point outside the band these mocks cover at all, and every
     # point at all when the subset is empty.
     @test cellat(pg, 0.0, 80.0) === nothing
-    @test cellat(PartialGrid(SORTED, 2, LevelIndex[]), 0.0, 0.0) === nothing
+    @test cellat(PartialGrid(SORTED, 2, LevelCell[]), 0.0, 0.0) === nothing
 end
 
 @testset "geometric neighbors and ring" begin
@@ -878,8 +888,8 @@ end
     # exactly one vertex with the three two flips away; the antipode shares
     # nothing.
     for c in all_cells(octants)
-        moore = neighbors(octants, c)
-        vonneumann = neighbors(octants, c; connectivity=Edge())
+        moore = neighbors(byid(octants), c)
+        vonneumann = neighbors(byid(octants), c; connectivity=Edge())
         @test length(moore) == 6
         @test length(vonneumann) == 3
         # NOT `issorted`: the order is rotational now, and only the membership
@@ -890,44 +900,44 @@ end
         @test vonneumann ⊆ moore
         @test !(c in moore)
         @test all(d -> count_ones(xor(c.code, d.code)) == 1, vonneumann)
-        @test OctantIndex(xor(c.code, 7)) ∉ moore
+        @test OctantCell(xor(c.code, 7)) ∉ moore
     end
 
     # Symmetry, both connectivities.
     for c in all_cells(octants), conn in (Vertex(), Edge())
-        for d in neighbors(octants, c; connectivity=conn)
-            @test c in neighbors(octants, d; connectivity=conn)
+        for d in neighbors(byid(octants), c; connectivity=conn)
+            @test c in neighbors(byid(octants), d; connectivity=conn)
         end
     end
 
     # k = 0 is empty, rings shell out, and the disc is the union of the shells.
-    c = OctantIndex(0)
-    @test isempty(neighbors(octants, c, 0))
-    @test ring(octants, c, 0) == [c]
-    @test ring(octants, c, 1) == neighbors(octants, c, 1)
-    @test ring(octants, c, 2) == [OctantIndex(7)]
+    c = OctantCell(0)
+    @test isempty(neighbors(byid(octants), c, 0))
+    @test ring(byid(octants), c, 0) == [c]
+    @test ring(byid(octants), c, 1) == neighbors(byid(octants), c, 1)
+    @test ring(byid(octants), c, 2) == [OctantCell(7)]
     # The disc is the rings concatenated OUTWARD — no sort, or the shells would
     # interleave and `ring` would stop being the tail block.
-    @test vcat(ring(octants, c, 1), ring(octants, c, 2)) ==
-          neighbors(octants, c, 2)
-    @test length(neighbors(octants, c, 3)) == 7
-    @test_throws ArgumentError neighbors(octants, c, -1)
-    @test_throws ArgumentError ring(octants, c, -1)
+    @test vcat(ring(byid(octants), c, 1), ring(byid(octants), c, 2)) ==
+          neighbors(byid(octants), c, 2)
+    @test length(neighbors(byid(octants), c, 3)) == 7
+    @test_throws ArgumentError neighbors(byid(octants), c, -1)
+    @test_throws ArgumentError ring(byid(octants), c, -1)
 
     # The mock grid: an interior cell has 8 Moore and 4 edge neighbours...
     grid = levelgrid(SORTED, 1)
-    interior = LevelIndex(1, 2)            # lon -180..-135, lat -22.5..0
+    interior = LevelCell(1, 2)            # lon -180..-135, lat -22.5..0
     @test length(neighbors(grid, interior; connectivity=Edge())) == 4
     @test length(neighbors(grid, interior)) == 8
     @test all(d -> d != interior, neighbors(grid, interior))
     # ... and a cell on the coverage edge simply has fewer: neighbours outside
     # the grid are ABSENT from the result, never padded.
-    edge = LevelIndex(1, 5)                # lon -45..0, lat -45..-22.5
+    edge = LevelCell(1, 5)                # lon -45..0, lat -45..-22.5
     @test length(neighbors(grid, edge; connectivity=Edge())) == 3
     @test length(neighbors(grid, edge)) == 5
     # Longitude wraps across the antimeridian even though the grid's own
     # coordinates jump from 180 to -180 there.
-    @test LevelIndex(1, 15) in neighbors(grid, interior)   # lon 135..180
+    @test LevelCell(1, 15) in neighbors(grid, interior)   # lon 135..180
 end
 
 @testset "rotational neighbour order" begin
@@ -939,13 +949,13 @@ end
 
     subjects = vcat([(octants, c) for c in all_cells(octants)],
         [(g1, c) for c in all_cells(g1)],
-        [(g2, LevelIndex(2, i)) for i in (0, 21, 42, 100)])
+        [(g2, LevelCell(2, i)) for i in (0, 21, 42, 100)])
 
     for (g, c) in subjects, conn in (Vertex(), Edge())
         # 1. Shell concatenation: the disc IS the rings, outward, never sorted.
         for k in 0:2
-            disc = neighbors(g, c, k; connectivity=conn)
-            rings = [ring(g, c, j; connectivity=conn) for j in 1:k]
+            disc = neighbors(byid(g), c, k; connectivity=conn)
+            rings = [ring(byid(g), c, j; connectivity=conn) for j in 1:k]
             @test disc == reduce(vcat, rings; init=typeof(c)[])
             @test allunique(disc)
             @test !(c in disc)
@@ -954,18 +964,18 @@ end
         #    the head of a disc is the next smaller disc, so a coarser
         #    neighbourhood extends a finer one by appending.
         for k in 1:2
-            shell = ring(g, c, k; connectivity=conn)
-            disc = neighbors(g, c, k; connectivity=conn)
+            shell = ring(byid(g), c, k; connectivity=conn)
+            disc = neighbors(byid(g), c, k; connectivity=conn)
             isempty(shell) && continue
             @test disc[(end-length(shell)+1):end] == shell
             @test disc[1:(end-length(shell))] ==
-                  neighbors(g, c, k - 1; connectivity=conn)
+                  neighbors(byid(g), c, k - 1; connectivity=conn)
         end
         # 3. Every shell is ordered by azimuth about the subject's centroid,
         #    measured from ONE spoke — ring 1's first cell — so ring 2 does not
         #    get a zero direction of its own. Recomputed here from the offsets
         #    rather than from the fallback's frame.
-        r1 = ring(g, c, 1; connectivity=conn)
+        r1 = ring(byid(g), c, 1; connectivity=conn)
         if !isempty(r1)
             p = cell_centroid(g, c)
             spoke = cell_centroid(g, first(r1))
@@ -977,7 +987,7 @@ end
             phase(q) = (a = ccw_angle(p, spoke, q);
                 a >= 2 * Float64(pi) - FB.SPOKE_ATOL ? 0.0 : a)
             for k in 1:2
-                shell = ring(g, c, k; connectivity=conn)
+                shell = ring(byid(g), c, k; connectivity=conn)
                 @test issorted([phase(cell_centroid(g, d)) for d in shell])
             end
         end
@@ -996,7 +1006,7 @@ end
          if length(neighbors(g1, c; connectivity=conn)) == (conn isa Edge ? 4 : 8)])
     @test count(t -> t[1] === g1, encircling) > 0     # the filter is not empty
     for (g, c, conn) in encircling
-        r = ring(g, c, 1; connectivity=conn)
+        r = ring(byid(g), c, 1; connectivity=conn)
         @test length(r) >= 3
         p = cell_centroid(g, c)
         qs = [cell_centroid(g, d) for d in r]
@@ -1007,7 +1017,7 @@ end
 
     # ... and a partial arc still winds, step by step, even though it does not
     # close: this is the coverage-edge cell the testset above measured at 5.
-    let c = LevelIndex(1, 5), p = cell_centroid(g1, c)
+    let c = LevelCell(1, 5), p = cell_centroid(g1, c)
         r = ring(g1, c, 1)
         @test length(r) == 5
         qs = [cell_centroid(g1, d) for d in r]
@@ -1032,23 +1042,31 @@ end
 
     for (name, target) in targets
         expected = brute_force(grid, target)
-        got = query(grid, Intersects(target))
+        got = cell_ids(grid, Intersects(target))
         @test issorted(got)
         @test got == expected
+        # `query` is the same answer in indices, for DE9IM.jl's predicate and
+        # for GridInterface's alike, and `cell_ids` reads either family.
+        indices = query(grid, Intersects(target))
+        @test indices isa Vector{Int} && issorted(indices)
+        @test [cell_id(grid, i) for i in indices] == got
+        @test query(grid, GridInterface.Intersects(target)) == indices
+        @test cell_ids(grid, GridInterface.Intersects(target)) == got
+        @test query(grid, Disjoint(target)) == setdiff(1:ncells(grid), indices)
 
         # `Disjoint` against its own oracle — the engine computes it as the
         # complement of `Intersects`, so checking it against that complement
         # would only restate the implementation.
-        @test query(grid, Disjoint(target)) == brute_force(grid, target, GO.pred_disjoint)
+        @test cell_ids(grid, Disjoint(target)) == brute_force(grid, target, GO.pred_disjoint)
 
         # `Within` and `Covers` against their own oracles.
-        @test query(grid, Within(target)) ==
+        @test cell_ids(grid, Within(target)) ==
               brute_force(grid, target, GO.pred_contains)
-        @test query(grid, Covers(target)) ==
+        @test cell_ids(grid, Covers(target)) ==
               brute_force(grid, target, GO.pred_coveredby)
-        @test query(grid, Touches(target)) ==
+        @test cell_ids(grid, Touches(target)) ==
               brute_force(grid, target, GO.pred_touches)
-        @test query(grid, Within(target)) ⊆ got
+        @test cell_ids(grid, Within(target)) ⊆ got
     end
 
     # The border sandwich is an optimisation, so switching it off must not change
@@ -1056,17 +1074,17 @@ end
     target = targets["triangle"]
     prepared = GO.prepare(GO.RelateNG(; manifold=GO.Spherical()), target)
     plain = EN.GeometryTarget(prepared, EN._geometry_cap(prepared, target), nothing)
-    @test EN._run_query(grid, Intersects(target), plain) == query(grid, Intersects(target))
+    @test EN._matching_indices(grid, Intersects(target), plain) == query(grid, Intersects(target))
 
     # The system-level form answers at the requested level.
-    @test query(SORTED, Intersects(targets["box"]); level=3) == query(grid, Intersects(targets["box"]))
-    @test query(SORTED, Intersects(targets["box"]); level=1) ==
-          query(levelgrid(SORTED, 1), Intersects(targets["box"]))
+    @test cell_ids(SORTED, Intersects(targets["box"]); level=3) == cell_ids(grid, Intersects(targets["box"]))
+    @test cell_ids(SORTED, Intersects(targets["box"]); level=1) ==
+          cell_ids(levelgrid(SORTED, 1), Intersects(targets["box"]))
 
     # Selection mode gives the same answers as window mode.
     for (_, target) in targets
-        @test query(levelgrid(UNSORTED, 2), Intersects(target)) ==
-              query(levelgrid(SORTED, 2), Intersects(target))
+        @test cell_ids(levelgrid(UNSORTED, 2), Intersects(target)) ==
+              cell_ids(levelgrid(SORTED, 2), Intersects(target))
     end
 
     # A lon/lat target (2-D coordinates, degrees) is lifted to the sphere at
@@ -1074,26 +1092,25 @@ end
     # same ring already expressed in unit-sphere xyz.
     lonlat_box = GI.Polygon([GI.LinearRing([(10.0, 10.0), (40.0, 10.0),
         (40.0, 30.0), (10.0, 30.0), (10.0, 10.0)])])
-    @test query(grid, Intersects(lonlat_box)) == query(grid, Intersects(targets["box"]))
+    @test cell_ids(grid, Intersects(lonlat_box)) == cell_ids(grid, Intersects(targets["box"]))
 
-    # A standalone grid: the index tree, same oracle.
+    # A standalone grid, same oracle.
     octants = OctantGrid()
     small = lonlat_ring([sph(10.0, 10.0), sph(20.0, 10.0), sph(20.0, 20.0), sph(10.0, 20.0)])
-    @test query(octants, Intersects(small)) == brute_force(octants, small)
-    @test length(query(octants, Intersects(small))) == 1
+    @test cell_ids(octants, Intersects(small)) == brute_force(octants, small)
+    @test length(cell_ids(octants, Intersects(small))) == 1
 end
 
-@testset "cellsize: a standalone grid measures an area of interest through its space" begin
-    # The octants share one area, so a regional median equals the global one;
-    # the space route reaches it where the grid route has no hierarchy to sample.
-    octants = OctantGrid()
-    arctic = Extents.Extent(X = (-180.0, 180.0), Y = (75.0, 90.0))
-    @test cellsize(DGG.DGGSpace(octants); over = arctic) == cellsize(octants)
-    @test_throws "belongs to a grid system" cellsize(octants; over = arctic)
+@testset "cellsize: a standalone grid" begin
+    @test cellsize(OctantGrid()) ≈ sqrt(4π / 8)
 end
 
-@testset "query: CentroidCovered" begin
+@testset "query: CentroidIn" begin
     grid = levelgrid(SORTED, 3)
+    # GridInterface's `query` answers the centroid rule in ascending indices;
+    # the comparisons below read them as ids, beside the id-answering DE9IM forms.
+    centroid_ids(region) = (is = query(grid, CentroidIn(region));
+        @assert issorted(is) && eltype(is) == Int; [cell_id(grid, i) for i in is])
     # The oracle: the point form of `brute_force`, over every centroid.
     centroid_oracle(grid, geom) = (prepared = GO.prepare(GO.RelateNG(; manifold=GO.Spherical()), geom);
         [c for c in all_cells(grid)
@@ -1104,49 +1121,65 @@ end
     # whose edges cross cells: a border cell is kept or dropped by where its
     # centroid falls, never by its footprint.
     box = lonlat_ring([sph(10.0, 10.0), sph(40.0, 10.0), sph(40.0, 30.0), sph(10.0, 30.0)])
-    centred = query(grid, CentroidCovered(box))
-    @test issorted(centred)
+    @test query(grid, CentroidIn(box)) isa Vector{Int}
+    @test issorted(query(grid, CentroidIn(box)))
+    centred = centroid_ids(box)
     @test centred == centroid_oracle(grid, box)
-    @test query(grid, Within(box)) ⊊ centred ⊊ query(grid, Intersects(box))
-    @test Base.parent(CentroidCovered(box)) === box
+    @test cell_ids(grid, Within(box)) ⊊ centred ⊊ cell_ids(grid, Intersects(box))
+    @test CentroidIn(box).region === box
 
     # The rule is boundary-inclusive: a polygon with a cell's centroid as a
     # vertex keeps that cell, while `Within` cannot.
-    c = LevelIndex(3, 100)
+    c = LevelCell(3, 100)
     p = cell_centroid(grid, c)
     lon, lat = lonlat(p)
     through = lonlat_ring([p, sph(lon + 20.0, lat), sph(lon + 20.0, lat + 10.0)])
-    @test c in query(grid, CentroidCovered(through))
-    @test c ∉ query(grid, Within(through))
-    @test query(grid, CentroidCovered(through)) == centroid_oracle(grid, through)
+    @test c in centroid_ids(through)
+    @test c ∉ cell_ids(grid, Within(through))
+    @test centroid_ids(through) == centroid_oracle(grid, through)
 
     # A hole around a centroid drops that cell, which still meets the outer ring.
-    inner = first(query(grid, Within(box)))
+    inner = first(cell_ids(grid, Within(box)))
     lon, lat = lonlat(cell_centroid(grid, inner))
     hole = GI.LinearRing([sph(lon - 1.0, lat - 1.0), sph(lon - 1.0, lat + 1.0),
         sph(lon + 1.0, lat + 1.0), sph(lon + 1.0, lat - 1.0), sph(lon - 1.0, lat - 1.0)])
     holed = GI.Polygon([GI.getring(box, 1), hole])
-    @test inner ∉ query(grid, CentroidCovered(holed))
-    @test inner in query(grid, Intersects(holed))
-    @test query(grid, CentroidCovered(holed)) == centroid_oracle(grid, holed)
+    @test inner ∉ centroid_ids(holed)
+    @test inner in cell_ids(grid, Intersects(holed))
+    @test centroid_ids(holed) == centroid_oracle(grid, holed)
 
     # A region the grid's centroids never reach selects nothing.
     far = lonlat_ring([sph(-100.0, -5.0), sph(-99.9, -5.0), sph(-99.9, -4.9)])
-    @test query(grid, CentroidCovered(far)) == centroid_oracle(grid, far)
+    @test centroid_ids(far) == centroid_oracle(grid, far)
 
     # An `Extents.Extent` in lon/lat degrees and a spherical cap are regions too.
     extent = Extents.Extent(X=(10.0, 40.0), Y=(10.0, 30.0))
     in_extent(c) = (ll = lonlat(cell_centroid(grid, c));
         10.0 <= ll[1] <= 40.0 && 10.0 <= ll[2] <= 30.0)
-    @test query(grid, CentroidCovered(extent)) == filter(in_extent, all_cells(grid))
+    @test centroid_ids(extent) == filter(in_extent, all_cells(grid))
     cap = US.SphericalCap(sph(20.0, 20.0), deg2rad(10.0))
-    @test query(grid, CentroidCovered(cap)) == [c for c in all_cells(grid)
+    @test centroid_ids(cap) == [c for c in all_cells(grid)
         if US.spherical_distance(cell_centroid(grid, c), cap.point) <= cap.radius]
-    @test !isempty(query(grid, CentroidCovered(cap)))
-    @test query(SORTED, CentroidCovered(cap); level=3) == query(grid, CentroidCovered(cap))
+    @test !isempty(centroid_ids(cap))
+    @test cell_ids(SORTED, CentroidIn(cap); level=3) == centroid_ids(cap)
 
     # The region is required.
-    @test_throws ArgumentError query(grid, CentroidCovered())
+    @test_throws ArgumentError query(grid, CentroidIn(nothing))
+end
+
+@testset "query: a grid whose answers are held takes the same targets" begin
+    poly = GI.Polygon([[(5.0, 5.0), (40.0, 5.0), (40.0, 35.0), (5.0, 35.0), (5.0, 5.0)]])
+    full = levelgrid(DGG.H3System(), 2)
+    for grid in (full, GridInterface.subset(full, 1:2000), DGG.AuthalicGrid(full))
+        held = GridInterface.GridAndCache(grid, cell_geometry, GridInterface.cell_extent, GridInterface.treeify)
+        recent = GridInterface.GridAndCache(grid, cell_geometry => GridInterface.Recent(8))
+        for target in (poly, DGG.Within(poly), DGG.Disjoint(poly), DGG.CentroidIn(poly))
+            expected = DGG.query(grid, target)
+            @test !isempty(expected)
+            @test DGG.query(held, target) == expected
+            @test DGG.query(recent, target) == expected
+        end
+    end
 end
 
 @testset "query: predicate direction" begin
@@ -1165,20 +1198,20 @@ end
         (Intersects, GO.intersects), (Touches, GO.touches),
         (Overlaps, GO.overlaps), (Disjoint, GO.disjoint))
         expected = [c for c in all_cells(grid)
-                    if relation(alg, cell_polygon(grid, c), target)]
-        @test query(grid, predicate(target)) == expected
+                    if relation(alg, cell_geometry(grid, c), target)]
+        @test cell_ids(grid, predicate(target)) == expected
     end
 
     # ... and the asymmetric pair really is asymmetric on this target, so the
     # loop above has something to catch: cells are far smaller than the target.
-    @test !isempty(query(grid, Within(target)))
-    @test isempty(query(grid, Contains(target)))
-    @test !isempty(query(grid, Overlaps(target)))
+    @test !isempty(cell_ids(grid, Within(target)))
+    @test isempty(cell_ids(grid, Contains(target)))
+    @test !isempty(cell_ids(grid, Overlaps(target)))
 
     # `Equals` needs a target that is one cell exactly, and then it must find
     # that cell and no other.
-    twin = cell_polygon(grid, LevelIndex(3, 100))
-    @test query(grid, Equals(twin)) == [LevelIndex(3, 100)]
+    twin = cell_geometry(grid, LevelCell(3, 100))
+    @test cell_ids(grid, Equals(twin)) == [LevelCell(3, 100)]
 end
 
 @testset "query: targets and predicate errors" begin
@@ -1187,15 +1220,15 @@ end
 
     # An `Extents.Extent` in lon/lat degrees densifies to the same answer as
     # the equivalent polygon, up to the sag of the densified parallels.
-    from_extent = query(grid, Intersects(Extents.Extent(X=(10.0, 40.0), Y=(10.0, 30.0))))
-    @test from_extent ⊇ query(grid, Within(box))
+    from_extent = cell_ids(grid, Intersects(Extents.Extent(X=(10.0, 40.0), Y=(10.0, 30.0))))
+    @test from_extent ⊇ cell_ids(grid, Within(box))
     @test !isempty(from_extent)
 
     # A spherical cap target, answered exactly and without polygonising it.
     cap = US.SphericalCap(sph(20.0, 20.0), deg2rad(10.0))
-    hits = query(grid, Intersects(cap))
+    hits = cell_ids(grid, Intersects(cap))
     @test !isempty(hits)
-    missed = query(grid, Disjoint(cap))
+    missed = cell_ids(grid, Disjoint(cap))
     near_checked = 0
     far_checked = 0
     for c in all_cells(grid)
@@ -1217,16 +1250,16 @@ end
         end
     end
     @test near_checked > 0 && far_checked > 0
-    @test query(grid, Within(cap)) ⊆ hits
-    @test_throws ArgumentError query(grid, Touches(cap))
+    @test cell_ids(grid, Within(cap)) ⊆ hits
+    @test_throws ArgumentError cell_ids(grid, Touches(cap))
 
     # Unimplemented predicate, unusable target, band extent.
-    @test_throws ArgumentError query(grid, Crosses(box))
-    @test_throws ArgumentError query(grid, Intersects(nothing))
-    @test_throws ArgumentError query(grid, Intersects(Extents.Extent(X=(-180.0, 180.0), Y=(-10.0, 10.0))))
+    @test_throws ArgumentError cell_ids(grid, Crosses(box))
+    @test_throws ArgumentError cell_ids(grid, Intersects(nothing))
+    @test_throws ArgumentError cell_ids(grid, Intersects(Extents.Extent(X=(-180.0, 180.0), Y=(-10.0, 10.0))))
     # ... but a full-longitude extent reaching a pole IS a cap: cells that
     # reach past 40N are in the answer, cells that stay well south of it not.
-    polar = query(grid, Intersects(Extents.Extent(X=(-180.0, 180.0), Y=(40.0, 90.0))))
+    polar = cell_ids(grid, Intersects(Extents.Extent(X=(-180.0, 180.0), Y=(40.0, 90.0))))
     high = 0
     low = 0
     for c in all_cells(grid)
@@ -1242,16 +1275,16 @@ end
     @test high > 0 && low > 0
 
     # An empty grid answers empty rather than erroring.
-    empty_grid = PartialGrid(SORTED, 2, LevelIndex[])
-    @test isempty(query(empty_grid, Intersects(box)))
-    @test isempty(query(empty_grid, Disjoint(box)))
+    empty_grid = PartialGrid(SORTED, 2, LevelCell[])
+    @test isempty(cell_ids(empty_grid, Intersects(box)))
+    @test isempty(cell_ids(empty_grid, Disjoint(box)))
 end
 
 @testset "ConservativeRegridding end to end" begin
     # The whole `Trees` surface, exercised by the consumer it exists for:
     # `best_manifold` picks the manifold, `treeify` builds both cursors,
     # the dual depth-first search walks them against each other with
-    # `node_extent`/`child_indices_extents`, and `getcell` resolves the pairs.
+    # `node_extent`/`child_indices_extents`, and `cell_geometry` resolves the pairs.
     src = levelgrid(SORTED, 2)
     dst = levelgrid(SORTED, 3)
     regridder = ConservativeRegridding.Regridder(dst, src)
@@ -1277,27 +1310,38 @@ end
     # bounding its children, so the lens between them belongs to a different
     # parent than to the children that tile it.
     exact = count(1:ncells(dst)) do i
-        p = parent(SORTED, cellindex(dst, i))
+        p = parent(SORTED, cell_id(dst, i))
         isapprox(out[i], ramp[globalindex(src, p)]; rtol=1e-8)
     end
     @test exact > ncells(dst) ÷ 2
 end
 
-@testset "MultiOrderCoverage" begin
+@testset "multi-order coverage" begin
     target = lonlat_ring([sph(-20.0, -20.0), sph(20.0, -20.0), sph(20.0, 20.0), sph(-20.0, 20.0)])
-    coverage = MultiOrderCoverage(target)
-    @test parent(coverage) === target
+    coverage = target
 
-    set = query(SORTED, coverage; level=4)
-    @test set isa MultiOrderCellSet
-    @test !isempty(set)
-    @test eltype(set) === LevelIndex
-    @test occursin("MultiOrderCellSet", sprint(show, set))
+    set = MultiLevelSet(SORTED, coverage; level=4)
+    @test set isa MultiLevelSet
+    @test ncells(set) > 0
+    @test eltype(cell_ids(set)) === LevelCell
+    @test occursin("MultiLevelSet", sprint(show, set))
     @test DGG.system(set) === SORTED
 
-    cells = collect(set)
-    # Indexing and iteration are separate methods; they must agree.
-    @test all(set[i] === cells[i] for i in 1:length(set))
+    cells = cell_ids(set)
+    # The ids are the members in index order, and the stored vector itself.
+    @test all(cell_id(set, i) === cells[i] for i in 1:ncells(set))
+    @test cell_ids(set) === cells
+    # The set is a grid, not a container of ids.
+    @test !hasmethod(iterate, Tuple{typeof(set)})
+    @test !hasmethod(length, Tuple{typeof(set)})
+    @test !hasmethod(getindex, Tuple{typeof(set),Int})
+    # A vector of ids is still the set's own members, not a region.
+    @test cell_ids(MultiLevelSet(SORTED, cells)) == cells
+    # Every grid answers its ids in index order.
+    level2 = levelgrid(SORTED, 2)
+    @test cell_ids(level2) == [cell_id(level2, i) for i in 1:ncells(level2)]
+    part = descendant_grid(SORTED, LevelCell(1, 5), 3)
+    @test cell_ids(part) == [cell_id(part, i) for i in 1:ncells(part)]
     @test allunique(cells)
     # Mixed levels, coarsest possible: at least one cell above the max depth.
     @test minimum(level, cells) < 4
@@ -1332,9 +1376,9 @@ end
     # The coverage brackets the two single-level queries at that depth: every
     # cell wholly inside the target is in it, and nothing outside the target is.
     grid = levelgrid(SORTED, 4)
-    inside = query(grid, Within(target))
-    touching = query(grid, Intersects(target))
-    expanded = FB.cellindices(set, 4)
+    inside = cell_ids(grid, Within(target))
+    touching = cell_ids(grid, Intersects(target))
+    expanded = DGG.cell_ids(set, 4)
     @test inside ⊆ expanded
     @test expanded ⊆ touching
 
@@ -1343,21 +1387,21 @@ end
     # ... and a system without descendant ranges has no index ranges at all,
     # though it must still find the same cells: the two mocks are the same
     # hierarchy over the same geometry, so their coverages have to agree.
-    unsorted_set = query(UNSORTED, coverage; level=2)
-    @test !isempty(unsorted_set)
+    unsorted_set = MultiLevelSet(UNSORTED, coverage; level=2)
+    @test ncells(unsorted_set) > 0
     @test_throws ArgumentError level_ranges(unsorted_set, 2)
-    @test sort!(reduce(vcat, [descendants(UNSORTED, c, 2) for c in unsorted_set])) ==
-          FB.cellindices(query(SORTED, coverage; level=2), 2)
+    @test sort!(reduce(vcat, [descendants(UNSORTED, c, 2) for c in cell_ids(unsorted_set)])) ==
+          DGG.cell_ids(MultiLevelSet(SORTED, coverage; level=2), 2)
 
-    @test_throws ArgumentError query(SORTED, coverage; level=MAXLEVEL + 1)
+    @test_throws ArgumentError MultiLevelSet(SORTED, coverage; level=MAXLEVEL + 1)
 
     # A cap target works the same way. Oracle: a cell whose centroid is inside
     # the cap certainly meets it and so must be covered, and a cell further off
     # than the cap's radius plus its own circumradius certainly does not.
     cap = US.SphericalCap(sph(0.0, 0.0), deg2rad(15.0))
-    cap_set = query(SORTED, MultiOrderCoverage(cap); level=3)
-    @test !isempty(cap_set)
-    covered = FB.cellindices(cap_set, 3)
+    cap_set = MultiLevelSet(SORTED, cap; level=3)
+    @test ncells(cap_set) > 0
+    covered = DGG.cell_ids(cap_set, 3)
     grid3 = levelgrid(SORTED, 3)
     checked_near = 0
     checked_far = 0
@@ -1379,12 +1423,12 @@ end
 @testset "query: zero-radius caps contain their center" begin
     grid = levelgrid(HEALPixSystem(), 3)
     p = sph(12.3, 45.6)
-    c = cellat(grid, p)
+    c = cell_id(grid, cellat(grid, p))
     cap = US.SphericalCap(p, 0.0)
     @test cell_centroid(grid, c) != p
-    @test query(grid, Intersects(cap)) == [c]
-    @test c ∉ query(grid, Disjoint(cap))
-    @test length(query(grid, Disjoint(cap))) == ncells(grid) - 1
+    @test cell_ids(grid, Intersects(cap)) == [c]
+    @test c ∉ cell_ids(grid, Disjoint(cap))
+    @test length(cell_ids(grid, Disjoint(cap))) == ncells(grid) - 1
     @test !EN._cell_meets_cap(cap, grid, c, true)
     @test EN._cell_meets_cap(cap, grid, c, false)
 end
@@ -1417,26 +1461,26 @@ end
         return true
     end
 
-    inside = query(grid, Within(wide))
+    inside = cell_ids(grid, Within(wide))
     @test inside == [c for c in all_cells(grid) if boundary_inside(grid, c, wide)]
     @test !isempty(inside)                       # ... and the oracle is not trivial
     @test length(inside) < ncells(grid)
-    @test inside ⊆ query(grid, Intersects(wide))
+    @test inside ⊆ cell_ids(grid, Intersects(wide))
 
     # A cap covering the whole sphere holds every cell; the query engine must
     # not trip over the degenerate complement.
-    @test query(grid, Within(FB.full_sphere_cap())) == all_cells(grid)
-    @test query(grid, Within(US.SphericalCap(sph(0.0, 0.0), Float64(pi)))) == all_cells(grid)
+    @test cell_ids(grid, Within(FB.full_sphere_cap())) == all_cells(grid)
+    @test cell_ids(grid, Within(US.SphericalCap(sph(0.0, 0.0), Float64(pi)))) == all_cells(grid)
 
     # Exercise both coverage paths: coarse cells emitted whole and boundary
     # cells reached by recursive descent.
-    set = query(SORTED, MultiOrderCoverage(wide); level=3)
-    cells = collect(set)
+    set = MultiLevelSet(SORTED, wide; level=3)
+    cells = cell_ids(set)
     @test minimum(level, cells) < 3              # emitted coarse
     @test maximum(level, cells) == 3             # recursed to the border
     @test allunique(cells)
 
-    covered = FB.cellindices(set, 3)
+    covered = DGG.cell_ids(set, 3)
     deep = levelgrid(SORTED, 3)
     met = 0
     missed = 0
@@ -1456,7 +1500,7 @@ end
     @test met > 0 && missed > 0
 end
 
-@testset "MultiOrderCoverage: children that overhang their parents" begin
+@testset "multi-order coverage: children that overhang their parents" begin
     # The regression test for the substrate's one real soundness trap. Under a
     # non-congruent refinement a cell can be disjoint from the target while one
     # of its children meets it, so the exact intersection test may decide what
@@ -1466,7 +1510,7 @@ end
 
     # First: the mock is legitimate. Its extents still cover every descendant...
     for l in 0:2, c in all_cells(levelgrid(OVERHANG, l))
-        extent = node_extent(OVERHANG, c)
+        extent = descendant_extent(OVERHANG, c)
         for deeper in l:min(l + 2, MAXLEVEL)
             grid = levelgrid(OVERHANG, deeper)
             for d in descendants(OVERHANG, c, deeper)
@@ -1475,7 +1519,7 @@ end
         end
     end
     # ... and its children really do escape their parents.
-    let p = LevelIndex(1, 2), g1 = levelgrid(OVERHANG, 1), g2 = levelgrid(OVERHANG, 2)
+    let p = LevelCell(1, 2), g1 = levelgrid(OVERHANG, 1), g2 = levelgrid(OVERHANG, 2)
         outside = 0
         for child in children(OVERHANG, p), v in cell_boundary(g2, child)
             FB.point_in_cell(cell_boundary(g1, p), v) === false && (outside += 1)
@@ -1491,19 +1535,19 @@ end
 
     grid1 = levelgrid(OVERHANG, 1)
     grid2 = levelgrid(OVERHANG, 2)
-    met1 = query(grid1, Intersects(target))
-    touching = query(grid2, Intersects(target))
+    met1 = cell_ids(grid1, Intersects(target))
+    touching = cell_ids(grid2, Intersects(target))
     @test !isempty(touching)
 
     # The witness: level-2 cells that meet the target although their parents do
     # not. Without these the testset would pass for the wrong reason.
     witness = [c for c in touching if !(parent(OVERHANG, c) in met1)]
     @test !isempty(witness)
-    @test LevelIndex(2, 9) in witness
-    @test !(LevelIndex(1, 2) in met1)
+    @test LevelCell(2, 9) in witness
+    @test !(LevelCell(1, 2) in met1)
 
-    set = query(OVERHANG, MultiOrderCoverage(target); level=2)
-    expanded = FB.cellindices(set, 2)
+    set = MultiLevelSet(OVERHANG, target; level=2)
+    expanded = DGG.cell_ids(set, 2)
     # The coverage covers every cell that meets the target, overhang included.
     @test touching ⊆ expanded
     @test witness ⊆ expanded
@@ -1524,7 +1568,7 @@ end
     # lattice cell cannot be on the border), and the definitional loops below pin
     # the exact answer.
     for sys in (SORTED, UNSORTED)
-        root = LevelIndex(0, 3)
+        root = LevelCell(0, 3)
 
         # A depth-0 subtree is the cell itself, and it is all border.
         @test eager_border(sys, root, 0) == [root]
@@ -1563,8 +1607,8 @@ end
             Set(eager_border(sys, root, 2)))
 
         # Asking below the cell's own level is an error, not an empty answer.
-        @test_throws ArgumentError eager_border(sys, LevelIndex(2, 0), 1)
-        @test_throws ArgumentError eager_interior(sys, LevelIndex(2, 0), 1)
+        @test_throws ArgumentError eager_border(sys, LevelCell(2, 0), 1)
+        @test_throws ArgumentError eager_interior(sys, LevelCell(2, 0), 1)
     end
 end
 

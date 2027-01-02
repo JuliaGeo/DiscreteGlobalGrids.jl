@@ -50,16 +50,16 @@ end
 # cell would be the wrong state entirely.
 DGG.subtree_curve(::S2System) = HilbertCurve()
 
-DGG.subtree_orientation(::S2System, c::DGG.LevelIndex) =
-    _hilbert_orientation(Int64(c.index), DGG.nside(DGG.level(c)))
+DGG.subtree_orientation(::S2System, c::DGG.LevelCell) =
+    _hilbert_orientation(Int64(c.cell_number), DGG.nside(DGG.level(c)))
 
 # Square-walk hooks. At a cube corner `wrap_xyf` returns `nothing` and there is
 # simply no diagonal candidate for the seam band to find.
-DGG.lattice_decode(sys::S2System, c::DGG.LevelIndex) =
-    hilbert_to_xyf(c.index, DGG.nside(DGG.level(c)))
+DGG.lattice_decode(sys::S2System, c::DGG.LevelCell) =
+    hilbert_to_xyf(c.cell_number, DGG.nside(DGG.level(c)))
 
 DGG.lattice_cell(sys::S2System, l::Int, ix::Integer, iy::Integer,
-    face::Integer) = DGG.LevelIndex(l, xyf_to_hilbert(ix, iy, face, DGG.nside(l)))
+    face::Integer) = DGG.LevelCell(l, xyf_to_hilbert(ix, iy, face, DGG.nside(l)))
 
 DGG.face_orientation(sys::S2System, face::Integer) =
     isodd(face) ? UInt8(SWAP_MASK) : 0x0

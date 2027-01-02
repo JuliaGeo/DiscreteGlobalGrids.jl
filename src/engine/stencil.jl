@@ -26,7 +26,7 @@
         "would answer about cells this collection does not contain"))
 end
 
-@inline function _member_or_throw(sub, c::AbstractCellIndex)
+@inline function _member_or_throw(sub, c)
     p = localindex(sub, c)
     p === nothing && _not_a_member(sub, c)
     return p
@@ -64,77 +64,55 @@ function _clip(sub, cells)
     return out
 end
 
-"""
-    neighbors(pg::PartialGrid, c, k = 1; connectivity = Vertex())
-    ring(pg::PartialGrid, c, k; connectivity = Vertex())
-
-The complete level's neighbourhood of `c`, clipped to the subset — which is
-what [`neighbors`](@ref) means on a subset. The complete grid is
-`levelgrid(system(pg), level(pg))`, so this reaches the system's own automaton
-and never the geometric tree walk; the clip is one `localindex` per candidate.
-
-`c` outside `pg` throws an `ArgumentError` rather than answering about cells
-`pg` does not hold.
-"""
-Base.@constprop :aggressive function neighbors(pg::PartialGrid, c::AbstractCellIndex, k::Integer = 1;
+Base.@constprop :aggressive function neighbors(pg::PartialGrid, c::AbstractCellID, k::Integer = 1;
         connectivity::Connectivity = Vertex())
     _member_or_throw(pg, c)
-    return _clip(pg, neighbors(pg.complete, c, Int(k); connectivity))
+    return _clip(pg, disc_ids(parent(pg), c, Int(k), connectivity))
 end
 
-Base.@constprop :aggressive function ring(pg::PartialGrid, c::AbstractCellIndex, k::Integer;
+Base.@constprop :aggressive function ring(pg::PartialGrid, c::AbstractCellID, k::Integer;
         connectivity::Connectivity = Vertex())
     _member_or_throw(pg, c)
-    return _clip(pg, ring(pg.complete, c, Int(k); connectivity))
+    return _clip(pg, ring_ids(parent(pg), c, Int(k), connectivity))
 end
 
-"""
-    neighbors(cv::CellVector, c, k = 1; connectivity = Vertex())
-    ring(cv::CellVector, c, k; connectivity = Vertex())
-
-[`neighbors`](@ref) and [`ring`](@ref) on the compressed collection, with the
-same clipped-to-membership meaning a [`PartialGrid`](@ref) has. Membership is
-the window search — `O(log #windows)` — so the clip costs nothing the vector
-was not already able to answer.
-"""
-Base.@constprop :aggressive function neighbors(cv::CellVector, c::AbstractCellIndex, k::Integer = 1;
+Base.@constprop :aggressive function neighbors(cv::CellVector, c::AbstractCellID, k::Integer = 1;
         connectivity::Connectivity = Vertex())
     _member_or_throw(cv, c)
-    return _clip(cv, neighbors(cv.grid, c, Int(k); connectivity))
+    return _clip(cv, disc_ids(cv.grid, c, Int(k), connectivity))
 end
 
-Base.@constprop :aggressive function ring(cv::CellVector, c::AbstractCellIndex, k::Integer;
+Base.@constprop :aggressive function ring(cv::CellVector, c::AbstractCellID, k::Integer;
         connectivity::Connectivity = Vertex())
     _member_or_throw(cv, c)
-    return _clip(cv, ring(cv.grid, c, Int(k); connectivity))
+    return _clip(cv, ring_ids(cv.grid, c, Int(k), connectivity))
 end
 
-# A `CellVector` is not an `AbstractGrid`, so the interface's `Val` forward does
-# not cover it. It clips to membership and hands back a `Vector` either way, so
-# there is nothing for a static capacity to hold on to — forwarding is the whole
-# implementation, and it keeps the membership check and the clip.
-#
-# These belong on whatever abstract type the cell-vector backings come to share,
-# so that a new backing gains the `Val` form with the `Integer` ones rather than
-# needing its own copy.
-neighbors(cv::CellVector, c::AbstractCellIndex, ::Val{K};
-    connectivity::Connectivity = Vertex()) where {K} =
-    neighbors(cv, c, K; connectivity)
-
-ring(cv::CellVector, c::AbstractCellIndex, ::Val{K};
-    connectivity::Connectivity = Vertex()) where {K} =
-    ring(cv, c, K; connectivity)
+# The clip answers in a `Vector` from either form, so a static radius buys
+# nothing here and forwards.
+for S in (:PartialGrid, :CellVector)
+    @eval neighbors(sub::$S, c::AbstractCellID, ::Val{K};
+        connectivity::Connectivity = Vertex()) where {K} =
+        neighbors(sub, c, K; connectivity)
+    @eval ring(sub::$S, c::AbstractCellID, ::Val{K};
+        connectivity::Connectivity = Vertex()) where {K} =
+        ring(sub, c, K; connectivity)
+end
 
 # ===========================================================================
 # Neighbour counts default to the length of the clipped one-ring. Systems with
 # structural degree information may specialize this method.
 # ===========================================================================
 
-neighborcount(grid::AbstractGrid, c::AbstractCellIndex;
+neighborcount(grid, c::AbstractCellID;
         connectivity::Connectivity = Vertex()) =
-    length(neighbors(grid, c, 1; connectivity))
+    length(disc_ids(grid, c, 1, connectivity))
 
-neighborcount(cv::CellVector, c::AbstractCellIndex;
+neighborcount(pg::PartialGrid, c::AbstractCellID;
+        connectivity::Connectivity = Vertex()) =
+    length(neighbors(pg, c, 1; connectivity))
+
+neighborcount(cv::CellVector, c::AbstractCellID;
         connectivity::Connectivity = Vertex()) =
     length(neighbors(cv, c, 1; connectivity))
 
@@ -150,8 +128,8 @@ neighborcount(cv::CellVector, c::AbstractCellIndex;
 # ===========================================================================
 
 # The generic route, for a grid with no faster membership test than its own
-# `localindex`. A complete level grid lands here too, where the clip is a
-# no-op.
+# `localindex`. A complete level grid has its own methods below, where there is
+# nothing to clip.
 @inline function _indices(sub, cells::SmallCollections.SmallVector{N}) where {N}
     # Build mutably, then freeze once. Repeated immutable `SmallVector.push`
     # copies the inline payload at every surviving neighbour and is slower than
@@ -164,78 +142,137 @@ neighborcount(cv::CellVector, c::AbstractCellIndex;
     return SmallCollections.SmallVector(out)
 end
 
+# One pass into a result sized once: the candidates bound the answer, so the
+# vector is allocated at that length and trimmed, never grown.
 function _indices(sub, cells)
-    out = Int[]
+    out = Vector{Int}(undef, length(cells))
+    n = 0
     for nb in cells
         p = localindex(sub, nb)
-        p === nothing || push!(out, p)
+        p === nothing && continue
+        @inbounds out[n += 1] = p
     end
+    n == length(out) || resize!(out, n)
     return out
 end
 
-"""
-    neighbors(grid::AbstractGrid, p::Int, k = 1; connectivity = Vertex()) -> AbstractVector{Int}
-    ring(grid::AbstractGrid, p::Int, k; connectivity = Vertex()) -> AbstractVector{Int}
+# On a complete level nothing is clipped — every cell the system answers with
+# is a cell of the level — and the local index IS the system's global one. So a
+# heap answer (`k >= 2`) is not copied into a second vector: the ids are read as
+# indices in place, one `globalindex` per element looked at. The id form the
+# system built is the only allocation, which is what it cost before indices
+# were the primary spelling.
+#
+# `LevelIndices(grid, cells)` is that reading: `v[i] == localindex(grid,
+# cells[i])`, computed on access. `collect` it for a `Vector{Int}`.
+struct LevelIndices{G<:HierarchicalLevelGrid,V<:AbstractVector} <: AbstractVector{Int}
+    grid::G
+    cells::V
+end
 
-The neighbourhood of the cell at **local index** `p`, as in-set local indices in
-the same counter-clockwise order the id form answers in. `p` outside
-`1:ncells(grid)` is a `BoundsError`, from [`cellindex`](@ref).
+Base.size(v::LevelIndices) = size(v.cells)
+Base.showarg(io::IO, ::LevelIndices, toplevel) = print(io, "LevelIndices")
+Base.IndexStyle(::Type{<:LevelIndices}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(v::LevelIndices, i::Int) =
+    _level_index(v.grid, v.cells[i])
 
-See [`neighbors`](@ref) for the contract these keep, and [`adjacency`](@ref)
-for a whole region's worth at once.
-"""
-neighbors(grid::AbstractGrid, p::Int, k::Integer = 1;
+# `_canonical` has nothing to decide for a cell the grid's own system just
+# produced, so this is the system's index walk and nothing else.
+@inline _level_index(grid::HierarchicalLevelGrid, c::AbstractCellID) =
+    globalindex(grid.system, c)::Int
+
+@inline function _indices(grid::HierarchicalLevelGrid,
+        cells::SmallCollections.SmallVector{N}) where {N}
+    out = SmallCollections.MutableSmallVector{N,Int}()
+    for nb in cells
+        push!(out, _level_index(grid, nb))
+    end
+    return SmallCollections.SmallVector(out)
+end
+
+@inline _indices(grid::HierarchicalLevelGrid, cells::AbstractVector) =
+    LevelIndices(grid, cells)
+
+# Inlined, and with `k` propagated: the answer's container follows `k` (inline
+# at `k == 1`, a view of the system's heap answer beyond), so a caller that
+# names `k` gets the one concrete type, and one that does not gets the small
+# union split at the call site instead of a boxed return.
+Base.@constprop :aggressive @inline neighbors(grid::HierarchicalLevelGrid, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
-    _indices(grid, neighbors(grid, cellindex(grid, p), Int(k); connectivity))
+    _indices(grid, neighbors(grid, cell_id(grid, p), Int(k); connectivity))
 
-ring(grid::AbstractGrid, p::Int, k::Integer;
+Base.@constprop :aggressive @inline ring(grid::HierarchicalLevelGrid, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
-    _indices(grid, ring(grid, cellindex(grid, p), Int(k); connectivity))
+    _ring_indices(grid, grid, cell_id(grid, p), Int(k), connectivity)
 
-"""
-    neighbors(sub::PartialGrid, p::Int, k = 1; connectivity = Vertex()) -> AbstractVector{Int}
-    ring(sub::PartialGrid, p::Int, k; connectivity = Vertex()) -> AbstractVector{Int}
-    neighbors(cv::CellVector, p::Int, k = 1; connectivity = Vertex()) -> AbstractVector{Int}
-    ring(cv::CellVector, p::Int, k; connectivity = Vertex()) -> AbstractVector{Int}
+# The authalic wrapper's index forms are the wrapped grid's. GridInterface's
+# forward does not propagate a constant `k`, which the answer's type follows.
+Base.@constprop :aggressive @inline neighbors(grid::AuthalicGrid, p::Int, k::Integer = 1;
+        connectivity::Connectivity = Vertex()) =
+    neighbors(parent(grid), p, k; connectivity)
+Base.@constprop :aggressive @inline ring(grid::AuthalicGrid, p::Int, k::Integer;
+        connectivity::Connectivity = Vertex()) =
+    ring(parent(grid), p, k; connectivity)
 
-The index forms on the two subset collections: local indices in the subset, in
-the ring order [`neighbors`](@ref) states. The conversion preserves a
-fixed-capacity `SmallVector` returned by the system's one-ring, changing only
-its element type to `Int`; larger rings that arrive in a `Vector` remain one.
+# The id selector on a complete level, `neighbors(grid, p, CellID{T}())`, in the grid's
+# canonical scheme: the system's one-ring is already those ids, so it is handed
+# back as it came instead of going to indices and lazily back again, which is
+# what GridInterface's generic method does for an index-native grid. Any other
+# `T` — another declared scheme, or one to refuse — stays that method's.
+function neighbors(grid::HierarchicalLevelGrid, p::Int, sel::CellID{T};
+        connectivity::Connectivity = Vertex()) where {T<:AbstractCellID}
+    T === first(cellidtypes(grid)) || return invoke(neighbors,
+        Tuple{Any,Integer,CellID{T}}, grid, p, sel; connectivity)
+    return neighbors(grid, cell_id(grid, p), 1; connectivity)
+end
 
-The complete level's candidates are clipped ONCE here rather than by going
-through the id form and testing membership again on the way back — a local
-index already names a cell of the subset, so there is nothing for the id
-form's out-of-set check to decide.
-"""
+# The one-ring is `neighbors(grid, c, 1)` by contract (ring 1 is the whole
+# disc) and arrives in the system's fixed-capacity `SmallVector`, which the
+# conversion keeps; a wider ring's capacity depends on the run-time `k`, so the
+# system answers it in a `Vector` and the conversion follows the container it
+# is handed — a `Vector{Int}` on a subset, the lazy `LevelIndices` on a
+# complete level — rather than letting the answer's type depend on `k`.
+@inline function _ring_indices(sub, grid, c, k::Int, connectivity::Connectivity)
+    k == 1 && return _indices(sub, disc_ids(grid, c, 1, connectivity))
+    return _indices(sub, ring_ids(grid, c, k, connectivity))
+end
+
 @inline neighbors(pg::PartialGrid, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
-    _indices(pg, neighbors(pg.complete, cellindex(pg, p), Int(k); connectivity))
+    _indices(pg, disc_ids(parent(pg), cell_id(pg, p), Int(k), connectivity))
 
 ring(pg::PartialGrid, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
-    _indices(pg, ring(pg.complete, cellindex(pg, p), Int(k); connectivity))
+    _ring_indices(pg, parent(pg), cell_id(pg, p), Int(k), connectivity)
 
 @inline neighbors(cv::CellVector, p::Int, k::Integer = 1;
         connectivity::Connectivity = Vertex()) =
-    _indices(cv, neighbors(cv.grid, cv[p], Int(k); connectivity))
+    _indices(cv, disc_ids(cv.grid, cv[p], Int(k), connectivity))
 
 ring(cv::CellVector, p::Int, k::Integer;
         connectivity::Connectivity = Vertex()) =
-    _indices(cv, ring(cv.grid, cv[p], Int(k); connectivity))
+    _ring_indices(cv, cv.grid, cv[p], Int(k), connectivity)
 
-# The subtree's index block, or `nothing` when this grid is not one. The
-# count decides it: the ids are validated ascending and inside the root's range,
-# so holding as many of them as the range is long means holding all of it.
+# The cell whose whole subtree this grid is, or `nothing`: the declared root when
+# the grid holds as many cells as it has descendants, else the cell an unrooted
+# run of indices turns out to be the descendants of.
 #
 # This is the one predicate `halo`, `border`, `interior` and `adjacency` all
 # branch on, read from one function so that "is a subtree" cannot come to mean
 # two things.
-function _whole_subtree_range(pg::PartialGrid)
-    _is_rooted(pg) || return nothing
-    has_sorted_subtrees(pg.system) || return nothing
-    r = descendant_range(pg.system, pg.root_id, pg.level)
-    return length(r) == ncells(pg) ? r : nothing
+function _subtree_root(pg::PartialGrid)
+    sys, l = system(pg), level(pg)
+    (isempty(pg.cells) || !has_sorted_subtrees(sys)) && return nothing
+    if pg.root !== nothing
+        return length(descendant_range(sys, pg.root, l)) == ncells(pg) ? pg.root : nothing
+    end
+    pg.cells isa AbstractUnitRange || return nothing
+    c = cell_id(pg, 1)
+    for k in first(levels(sys)):l
+        root = ancestor(sys, c, k)
+        descendant_range(sys, root, l) == pg.cells && return root
+    end
+    return nothing
 end
 
 # ===========================================================================
@@ -243,7 +280,7 @@ end
 # ===========================================================================
 
 """
-    member_neighbors(set::MultiOrderCellSet, c; connectivity = Vertex()) -> Vector
+    member_neighbors(set::MultiLevelSet, c; connectivity = Vertex()) -> Vector
 
 The members of `set` that share a boundary with the member `c` — its neighbours
 in a set whose cells sit at different levels, so a neighbour may be COARSER than
@@ -293,7 +330,7 @@ than approximated away.
 
 Where children do not tile their parent — IGEO7 and H3 (aperture 7) and A5 —
 a member's footprint is NOT its descendants' union, and no level-`L` statement
-can be a statement about the drawn polygons; see [`MultiOrderCoverage`](@ref)
+can be a statement about the drawn polygons; see [`MultiLevelSet`](@ref)
 for the size of that gap. The answer there is the hierarchy's, which is the
 same relation [`border`](@ref) is defined by, and it is consistent with
 every other subtree verb in this package. That is a carve-out about the
@@ -305,7 +342,7 @@ SYSTEMS, not about this walk.
     border iterator materialises the subtree rather than walking it. The answer
     is unchanged.
 """
-function member_neighbors(set::MultiOrderCellSet, c::AbstractCellIndex;
+function member_neighbors(set::MultiLevelSet, c::AbstractCellID;
         connectivity::Connectivity = Vertex())
     sys = set.system
     L = set.reference_level
@@ -313,12 +350,12 @@ function member_neighbors(set::MultiOrderCellSet, c::AbstractCellIndex;
     lookup = _member_lookup(set)
     home = _home_index(lookup, set, L, c)
     home === nothing && throw(ArgumentError(
-        "$c is not a member of this MultiOrderCellSet, so it has no neighbours " *
+        "$c is not a member of this MultiLevelSet, so it has no neighbours " *
         "in it; the verb is about members, not about cells of a level"))
     hits = Int[]
     seen = Set{Int}((home,))
     for d in EdgeCellIterator(sys, c, L; connectivity)
-        for nb in neighbors(grid, d, 1; connectivity)
+        for nb in disc_ids(grid, d, 1, connectivity)
             i = _member_of(lookup, set, grid, nb)
             (i === nothing || i in seen) && continue
             push!(seen, i)
@@ -329,7 +366,7 @@ function member_neighbors(set::MultiOrderCellSet, c::AbstractCellIndex;
     # `(level, key)` IS ascending `(level, index)`: within one level the keys
     # are that level's own order, whichever branch built them. It is the tie
     # break and the start anchor, not the order — the order is the ring's.
-    rank(i) = (level(set.cells[i]), set.keys[i])
+    rank(i) = (level(set.cells[i]), _member_key(set, i))
     sort!(hits; by = rank)
     # Each member is read on its own level's grid, because a coarse neighbour
     # has no centroid at `L`.
@@ -353,26 +390,26 @@ struct AncestorLookup{ID}
     index::Dict{ID,Int}
 end
 
-_member_lookup(set::MultiOrderCellSet) =
+_member_lookup(set::MultiLevelSet) =
     has_sorted_subtrees(set.system) ? CurveKeyLookup() :
     AncestorLookup(Dict(c => i for (i, c) in enumerate(set.cells)))
 
 # Is `c` a member, and which one — the same two structures answering about a
 # cell at its OWN level rather than at the reference level. Binary search again
 # rather than a scan, so the membership check is not the expensive step.
-function _home_index(::CurveKeyLookup, set::MultiOrderCellSet, L::Int,
-        c::AbstractCellIndex)
+function _home_index(::CurveKeyLookup, set::MultiLevelSet, L::Int,
+        c::AbstractCellID)
     level(c) <= L || return nothing
     i = searchsortedfirst(set.keys, first(descendant_range(set.system, c, L)))
     (i <= length(set.cells) && set.cells[i] == c) || return nothing
     return i
 end
 
-_home_index(lk::AncestorLookup, ::MultiOrderCellSet, ::Int, c::AbstractCellIndex) =
+_home_index(lk::AncestorLookup, ::MultiLevelSet, ::Int, c::AbstractCellID) =
     get(lk.index, c, nothing)
 
-function _member_of(::CurveKeyLookup, set::MultiOrderCellSet, grid::AbstractGrid,
-        nb::AbstractCellIndex)
+function _member_of(::CurveKeyLookup, set::MultiLevelSet, grid,
+        nb::AbstractCellID)
     p = globalindex(grid, nb)
     p === nothing && return nothing
     i = searchsortedlast(set.keys, p)
@@ -381,8 +418,8 @@ function _member_of(::CurveKeyLookup, set::MultiOrderCellSet, grid::AbstractGrid
            i : nothing
 end
 
-function _member_of(lk::AncestorLookup, set::MultiOrderCellSet, grid::AbstractGrid,
-        nb::AbstractCellIndex)
+function _member_of(lk::AncestorLookup, set::MultiLevelSet, grid,
+        nb::AbstractCellID)
     top = first(levels(set.system))
     a = nb
     while true

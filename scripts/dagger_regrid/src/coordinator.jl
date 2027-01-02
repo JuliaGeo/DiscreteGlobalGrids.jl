@@ -70,10 +70,10 @@ function launch_batch!(flights, ready, slot, state, pid, items)
 end
 
 function claim_items!(schedule, order, chunks, failpoints)
-    positions = claim!(schedule)
-    positions === nothing && return nothing
+    claimed = claim!(schedule)
+    claimed === nothing && return nothing
     return [WorkItem(order[p], chunks[order[p]],
-        get(failpoints, chunks[order[p]], nothing)) for p in positions]
+        get(failpoints, chunks[order[p]], nothing)) for p in claimed]
 end
 
 function record_batch!(log, report, failures)

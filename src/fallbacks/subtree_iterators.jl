@@ -13,13 +13,13 @@
 The border of `c`'s subtree at level `l`, lazily: every level-`l` descendant of `c`
 with a neighbour that is not one, in ascending canonical order.
 
-The walk `border(subtree(sys, c, l))` reads.
+The walk `border(descendant_grid(sys, c, l))` reads.
 `l == level(c)` yields exactly `c` — a cell is its own border. `l < level(c)` and
-`l > maxlevel(sys)` throw an `ArgumentError`, as the eager verb does.
+`l > last(levels(sys))` throw an `ArgumentError`, as the eager verb does.
 
 Memory is `O(depth)` and independent of the border's size: IGeo7, H3, HEALPix,
 ISEA4R and S2 walk a pruned subtree from an `isbits` stack and allocate nothing
-per element. `eltype` is `cellindextype(sys)`.
+per element. `eltype` is `first(cellidtypes(sys))`.
 
 `Base.IteratorSize` is `HasLength()` wherever the count is closed-form —
 `3^(d+1)-3` / `5(3^d-1)/2` on the two hexagonal systems, `4·2^d-4` on the three
@@ -27,9 +27,9 @@ square ones, `d = l - level(c)` — and `SizeUnknown()` for the generic scan,
 which has no count short of running it. There is no `length` that would.
 
 See also [`InnerCellIterator`](@ref), the complement, and
-[`descendant_range`](@ref DiscreteGlobalGrids.descendant_range).
+[`descendant_range`](@ref DGG.descendant_range).
 """
-struct EdgeCellIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellIndex,
+struct EdgeCellIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellID,
         K<:Connectivity,E}
     system::S
     cell::C
@@ -38,7 +38,7 @@ struct EdgeCellIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellIndex,
     engine::E
 end
 
-function EdgeCellIterator(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function EdgeCellIterator(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         l::Integer; connectivity::Connectivity = Vertex())
     target = Int(l)
     return EdgeCellIterator(sys, c, target, connectivity,
@@ -51,7 +51,7 @@ end
 The interior of `c`'s subtree at level `l`, lazily: the level-`l` descendants
 that are **not** on the border, in ascending canonical order.
 
-The walk `interior(subtree(sys, c, l))` reads, and
+The walk `interior(descendant_grid(sys, c, l))` reads, and
 together with [`EdgeCellIterator`](@ref) it partitions
 [`descendants`](@ref)`(sys, c, l)`. `l == level(c)` is empty.
 
@@ -64,7 +64,7 @@ Memory and `eltype` are [`EdgeCellIterator`](@ref)'s. The count is closed-form
 on the five systems with an automaton (`(2^d-2)^2` on the square ones), so
 `IteratorSize` is `HasLength()` there and `SizeUnknown()` for the generic scan.
 """
-struct InnerCellIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellIndex,
+struct InnerCellIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellID,
         K<:Connectivity,E}
     system::S
     cell::C
@@ -73,7 +73,7 @@ struct InnerCellIterator{S<:AbstractHierarchicalGridSystem,C<:AbstractCellIndex,
     engine::E
 end
 
-function InnerCellIterator(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function InnerCellIterator(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         l::Integer; connectivity::Connectivity = Vertex())
     target = Int(l)
     return InnerCellIterator(sys, c, target, connectivity,
@@ -166,7 +166,7 @@ Base.IteratorSize(::Type{<:ScanBorderEngine}) = Base.SizeUnknown()
 Base.iterate(e::ScanBorderEngine) = iterate(e, e.first)
 function Base.iterate(e::ScanBorderEngine, i::Int)
     while i <= e.last
-        d = cellindex(e.grid, i)
+        d = cell_id(e.grid, i)
         _has_outside_neighbor(e.system, e.grid, e.root, e.rootlevel, d,
             e.connectivity) && return (d, i + 1)
         i += 1
@@ -195,7 +195,7 @@ Base.IteratorSize(::Type{<:ScanInteriorEngine}) = Base.SizeUnknown()
 Base.iterate(e::ScanInteriorEngine) = iterate(e, e.first)
 function Base.iterate(e::ScanInteriorEngine, i::Int)
     while i <= e.last
-        d = cellindex(e.grid, i)
+        d = cell_id(e.grid, i)
         _has_outside_neighbor(e.system, e.grid, e.root, e.rootlevel, d,
             e.connectivity) || return (d, i + 1)
         i += 1
@@ -207,12 +207,12 @@ end
 # Generic engine construction
 # ===========================================================================
 
-function border_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function border_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         target::Int, connectivity::Connectivity)
     lc = level(c)
     target >= lc || throw(ArgumentError(
         "border: level $target is above the cell's own level $lc"))
-    C = cellindextype(sys)
+    C = first(cellidtypes(sys))
     target == lc && return EagerEngine(C[c])
     has_sorted_subtrees(sys) || return EagerEngine(
         _eager_border(sys, c, target, connectivity))
@@ -221,12 +221,12 @@ function border_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex
         first(r), last(r), connectivity)
 end
 
-function interior_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function interior_engine(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         target::Int, connectivity::Connectivity)
     lc = level(c)
     target >= lc || throw(ArgumentError(
         "interior: level $target is above the cell's own level $lc"))
-    C = cellindextype(sys)
+    C = first(cellidtypes(sys))
     target == lc && return EagerEngine(C[])
     has_sorted_subtrees(sys) || return EagerEngine(
         _eager_interior(sys, c, target, connectivity))
@@ -237,22 +237,22 @@ end
 
 # Systems without `descendant_range` materialize descendants before iterating,
 # using O(subtree) rather than O(depth) memory. A5 currently uses this path.
-function _eager_border(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function _eager_border(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         target::Int, connectivity::Connectivity)
     lc = level(c)
     grid = levelgrid(sys, target)
-    out = cellindextype(sys)[]
+    out = first(cellidtypes(sys))[]
     for d in descendants(sys, c, target)
         _has_outside_neighbor(sys, grid, c, lc, d, connectivity) && push!(out, d)
     end
     return out
 end
 
-function _eager_interior(sys::AbstractHierarchicalGridSystem, c::AbstractCellIndex,
+function _eager_interior(sys::AbstractHierarchicalGridSystem, c::AbstractCellID,
         target::Int, connectivity::Connectivity)
     lc = level(c)
     grid = levelgrid(sys, target)
-    out = cellindextype(sys)[]
+    out = first(cellidtypes(sys))[]
     for d in descendants(sys, c, target)
         _has_outside_neighbor(sys, grid, c, lc, d, connectivity) || push!(out, d)
     end
@@ -260,9 +260,9 @@ function _eager_interior(sys::AbstractHierarchicalGridSystem, c::AbstractCellInd
 end
 
 # Authalic wrapping does not change the hierarchy or subtree membership.
-border_engine(sys::AuthalicSystem, c::AbstractCellIndex, target::Int,
+border_engine(sys::AuthalicSystem, c::AbstractCellID, target::Int,
     connectivity::Connectivity) = border_engine(sys.system, c, target, connectivity)
-interior_engine(sys::AuthalicSystem, c::AbstractCellIndex, target::Int,
+interior_engine(sys::AuthalicSystem, c::AbstractCellID, target::Int,
     connectivity::Connectivity) = interior_engine(sys.system, c, target, connectivity)
 
 # ===========================================================================
@@ -341,7 +341,7 @@ The perimeter of the `side x side` block whose first cell has raw index `base`,
 in ascending id. `4·side - 4` cells for `side > 1`, `O(depth)` memory, `O(border)`
 time.
 
-Yields [`LevelIndex`](@ref) because the traversal constructs each dense id as
+Yields [`LevelCell`](@ref) because the traversal constructs each dense id as
 `base` plus its curve offset. Systems using another id type require a different
 engine or a cell-construction parameter.
 """
@@ -380,13 +380,13 @@ end
     return code - p * half * half
 end
 
-Base.eltype(::Type{<:SquareBorderEngine}) = LevelIndex
+Base.eltype(::Type{<:SquareBorderEngine}) = LevelCell
 Base.IteratorSize(::Type{<:SquareBorderEngine}) = Base.HasLength()
 Base.length(e::SquareBorderEngine) = e.side == 1 ? 1 : Int(4 * e.side - 4)
 
 function Base.iterate(e::SquareBorderEngine)
     e.side == 1 &&
-        return (LevelIndex(e.level, e.base), SquareWalk(_empty_square_stack(), Int64(0)))
+        return (LevelCell(e.level, e.base), SquareWalk(_empty_square_stack(), Int64(0)))
     return iterate(e, _root_walk(e))
 end
 
@@ -410,7 +410,7 @@ function Base.iterate(e::SquareBorderEngine, w::SquareWalk)
         child = code + p * half * half
         # A border leaf is emitted without descending, so `code` still describes the
         # frame on top and needs no restoring on the way back in.
-        half == 1 && return (LevelIndex(e.level, e.base + child), SquareWalk(st, code))
+        half == 1 && return (LevelCell(e.level, e.base + child), SquareWalk(st, code))
         st = Helpers.small_push(st, SquareFrame(m, o, 0x0))
         code = child
     end
@@ -440,7 +440,7 @@ struct SquareInteriorState
     stop::Int64
 end
 
-Base.eltype(::Type{<:SquareInteriorEngine}) = LevelIndex
+Base.eltype(::Type{<:SquareInteriorEngine}) = LevelCell
 Base.IteratorSize(::Type{<:SquareInteriorEngine}) = Base.HasLength()
 Base.length(e::SquareInteriorEngine) =
     e.side <= 2 ? 0 : Int((e.side - 2) * (e.side - 2))
@@ -457,7 +457,7 @@ function Base.iterate(e::SquareInteriorEngine, s::SquareInteriorState)
     stop = s.stop
     while true
         if nxt < stop
-            return (LevelIndex(e.level, e.base + nxt),
+            return (LevelCell(e.level, e.base + nxt),
                 SquareInteriorState(SquareWalk(st, code), nxt + Int64(1), stop))
         end
         isempty(st) && return nothing

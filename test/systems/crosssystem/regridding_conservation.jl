@@ -40,7 +40,7 @@ function has_reflex_vertex(poly)
     end
 end
 
-all_rings_convex(grid) = !any(has_reflex_vertex(DGG.cell_polygon(grid, DGG.cellindex(grid, i)))
+all_rings_convex(grid) = !any(has_reflex_vertex(DGG.cell_geometry(grid, DGG.cell_id(grid, i)))
                               for i in 1:DGG.ncells(grid))
 
 "Largest relative disagreement between the matrix's marginals and the cell areas."

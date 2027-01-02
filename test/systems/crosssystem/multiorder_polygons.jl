@@ -122,10 +122,11 @@ end
 
 function uncovered(sys, set, leaf, samples)
     grid = DGG.levelgrid(sys, leaf)
-    emitted = Set(collect(set))
+    emitted = Set(DGG.cell_ids(set))
     misses = Tuple{Float64,Float64}[]
     for (lon, lat) in samples
-        c = DGG.cellat(grid, lon, lat)
+        i = DGG.cellat(grid, lon, lat)
+        c = i === nothing ? nothing : DGG.cell_id(grid, i)
         if c === nothing
             push!(misses, (lon, lat))
             continue
@@ -141,17 +142,17 @@ function uncovered(sys, set, leaf, samples)
 end
 
 function emitted_ancestors(sys, set)
-    emitted = Set(collect(set))
-    return [(c, l) for c in set for l in first(DGG.levels(sys)):DGG.level(c)-1
+    emitted = Set(DGG.cell_ids(set))
+    return [(c, l) for c in DGG.cell_ids(set) for l in first(DGG.levels(sys)):DGG.level(c)-1
             if DGG.ancestor(sys, c, l) in emitted]
 end
 
 # The parents of every complete sibling family emitted below the maximum depth.
 function complete_families(sys, set, leaf)
-    emitted = Set(collect(set))
-    seen = Set{eltype(set)}()
-    out = eltype(set)[]
-    for c in set
+    emitted = Set(DGG.cell_ids(set))
+    seen = Set{eltype(DGG.cell_ids(set))}()
+    out = eltype(DGG.cell_ids(set))[]
+    for c in DGG.cell_ids(set)
         (DGG.level(c) <= first(DGG.levels(sys)) || DGG.level(c) >= leaf) && continue
         p = parent(sys, c)
         p in seen && continue
@@ -162,8 +163,8 @@ function complete_families(sys, set, leaf)
 end
 
 # The set expanded to `l`, whichever way the system can be asked.
-expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
-                      sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in set]))
+expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cell_ids(set, l) :
+                      sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in DGG.cell_ids(set)]))
 
 # ---------------------------------------------------------------------------
 # The laws, per system
@@ -172,13 +173,13 @@ expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
 @testset "coverage of a real outline: $(syslabel(sys))" for (sys, leaf, coarse) in SWEEP
     congruent = isquadface(sys)
     target = prepare(MAINLAND)
-    set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level=leaf)
+    set = DGG.MultiLevelSet(sys, MAINLAND; level=leaf)
 
-    @test set isa DGG.MultiOrderCellSet
+    @test set isa DGG.MultiLevelSet
     @test DGG.system(set) === sys
-    @test eltype(set) === DGG.cellindextype(sys)
-    @test !isempty(set)
-    cells = collect(set)
+    @test eltype(DGG.cell_ids(set)) === first(DGG.cellidtypes(sys))
+    @test DGG.ncells(set) > 0
+    cells = DGG.cell_ids(set)
     @test allunique(cells)
     @test minimum(DGG.level, cells) < leaf
     @test maximum(DGG.level, cells) == leaf
@@ -228,37 +229,37 @@ expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
     end
 
     @testset "contained vs crossed" begin
-        @test length(EN.curve_keys(set)) == length(set)
-        contained = [i for i in eachindex(set) if DGG.iscontained(set, i)]
+        @test length(EN.curve_keys(set)) == DGG.ncells(set)
+        contained = [i for i in 1:DGG.ncells(set) if DGG.iscontained(set, i)]
         @test !isempty(contained)
-        @test all(i -> DGG.iscontained(set, i) == (DGG.level(set[i]) < leaf), eachindex(set))
+        @test all(i -> DGG.iscontained(set, i) == (DGG.level(DGG.cell_id(set, i)) < leaf), 1:DGG.ncells(set))
         # And where the flag is exact, it agrees with the predicate it stands for.
         for i in Iterators.take(contained, 12)
-            c = set[i]
+            c = DGG.cell_id(set, i)
             @test EN._matches(DGG.Within(nothing), target, DGG.levelgrid(sys, DGG.level(c)), c)
         end
         best = DGG.coarsest_contained(set)
         @test best !== nothing
         @test EN._matches(DGG.Within(nothing), target,
             DGG.levelgrid(sys, DGG.level(best)), best)
-        @test DGG.level(best) == minimum(DGG.level(set[i]) for i in contained)
+        @test DGG.level(best) == minimum(DGG.level(DGG.cell_id(set, i)) for i in contained)
     end
 
     @testset "geometry of a mixed-level set" begin
-        polys = DGG.cell_polygons(set)
-        @test length(polys) == length(set)
-        for i in (1, length(set) ÷ 2, length(set))
-            c = set[i]
+        polys = [DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)]
+        @test length(polys) == DGG.ncells(set)
+        for i in (1, DGG.ncells(set) ÷ 2, DGG.ncells(set))
+            c = DGG.cell_id(set, i)
             g = DGG.levelgrid(sys, DGG.level(c))
             @test DGG.cell_boundary(set, c) == DGG.cell_boundary(g, c)
             @test DGG.cell_centroid(set, c) == DGG.cell_centroid(g, c)
-            @test GI.coordinates(DGG.cell_polygon(set, c)) == GI.coordinates(polys[i])
+            @test GI.coordinates(DGG.cell_geometry(set, c)) == GI.coordinates(polys[i])
         end
     end
 
     @testset "expansion against the single-level query" begin
-        coarse_set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level=coarse)
-        brute = DGG.query(DGG.levelgrid(sys, coarse), DGG.Intersects(MAINLAND))
+        coarse_set = DGG.MultiLevelSet(sys, MAINLAND; level=coarse)
+        brute = DGG.cell_ids(DGG.levelgrid(sys, coarse), DGG.Intersects(MAINLAND))
         @test !isempty(brute)
         expanded = expand(sys, coarse_set, coarse)
         # The law: nothing that meets the target is lost. Equality is the
@@ -286,7 +287,7 @@ end
 # Fraction of the target's interior that lies in NO emitted cell's polygon.
 function sliver_fraction(sys, set, geom, n::Int)
     t = prepare(geom)
-    rings = [FB.open_ring(DGG.cell_boundary(set, c)) for c in set]
+    rings = [FB.open_ring(DGG.cell_boundary(set, c)) for c in DGG.cell_ids(set)]
     caps = [FB.points_cap(view(r[1], 1:r[2])) for r in rings]
     ext = GI.extent(geom)
     x0, x1 = ext.X
@@ -317,7 +318,7 @@ end
 
     congruent = isquadface(sys)
 
-    set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level=leaf)
+    set = DGG.MultiLevelSet(sys, MAINLAND; level=leaf)
     missed, total = sliver_fraction(sys, set, MAINLAND, 90)
     @test total > 2000
     if congruent
@@ -332,7 +333,7 @@ end
 
 
 @testset "multipolygon: the offshore islands: $(syslabel(sys))" for (sys, leaf, _) in SWEEP
-    set = DGG.query(sys, DGG.MultiOrderCoverage(CALIFORNIA); level=leaf)
+    set = DGG.MultiLevelSet(sys, CALIFORNIA; level=leaf)
     @test isempty(emitted_ancestors(sys, set))
     # Every one of the eight parts has to be covered, not just the big one. The
     # smallest is Santa Barbara Island, 2.6 km across — smaller than a leaf cell
@@ -345,12 +346,12 @@ end
         @test isempty(uncovered(sys, set, leaf, samples)) || error("part $k uncovered")
     end
     # The islands add cells rather than replacing them.
-    @test length(set) > length(DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level=leaf))
+    @test DGG.ncells(set) > DGG.ncells(DGG.MultiLevelSet(sys, MAINLAND; level=leaf))
 end
 
 @testset "hole: $(syslabel(sys))" for (sys, leaf, _) in SWEEP
     t = prepare(DONUT)
-    set = DGG.query(sys, DGG.MultiOrderCoverage(DONUT); level=leaf)
+    set = DGG.MultiLevelSet(sys, DONUT; level=leaf)
     @test isempty(emitted_ancestors(sys, set))
 
     # The ring between the two boundaries is covered ...
@@ -360,7 +361,7 @@ end
 
     # ... and no emitted cell lies inside the hole. Cells that STRADDLE the
     # hole's edge are emitted, and must be: they meet the target.
-    for c in set
+    for c in DGG.cell_ids(set)
         g = DGG.levelgrid(sys, DGG.level(c))
         @test !EN._matches(DGG.Within(nothing), prepare(HOLE), g, c)
     end
@@ -376,8 +377,8 @@ end
     @test inside(t, -179.0, -17.5)
     @test !inside(t, 170.0, -17.5)
 
-    set = DGG.query(sys, DGG.MultiOrderCoverage(SEAM); level=leaf)
-    @test !isempty(set)
+    set = DGG.MultiLevelSet(sys, SEAM; level=leaf)
+    @test DGG.ncells(set) > 0
     @test isempty(emitted_ancestors(sys, set))
     samples = [(lon > 180 ? lon - 360 : lon, lat)
                for lon in 176.0:0.2:182.0, lat in -19.0:0.2:-16.0]
@@ -397,10 +398,10 @@ end
     @test inside(t, 0.0, 50.0) && inside(t, 0.0, -50.0)
     @test !inside(t, 0.0, 0.0)
 
-    set = DGG.query(sys, DGG.MultiOrderCoverage(WIDE); level=coarse)
-    @test !isempty(set)
+    set = DGG.MultiLevelSet(sys, WIDE; level=coarse)
+    @test DGG.ncells(set) > 0
     @test isempty(emitted_ancestors(sys, set))
-    @test length(set) < DGG.ncells(DGG.levelgrid(sys, coarse))
+    @test DGG.ncells(set) < DGG.ncells(DGG.levelgrid(sys, coarse))
 
     samples = [(lon, lat) for lon in -170.0:20.0:170.0, lat in -85.0:5.0:85.0]
     samples = [q for q in samples if inside(t, q...)]
@@ -408,8 +409,9 @@ end
     @test isempty(uncovered(sys, set, coarse, samples))
 
     # And the equatorial band, which is outside the target, is not covered.
-    equator = [DGG.cellat(DGG.levelgrid(sys, coarse), lon, 0.0) for lon in -180.0:10.0:170.0]
-    emitted = Set(collect(set))
+    coarsegrid = DGG.levelgrid(sys, coarse)
+    equator = [DGG.cell_id(coarsegrid, DGG.cellat(coarsegrid, lon, 0.0)) for lon in -180.0:10.0:170.0]
+    emitted = Set(DGG.cell_ids(set))
     for c in equator
         c === nothing && continue
         @test !(c in emitted)
@@ -426,11 +428,11 @@ end
     # compares, on the two systems whose refinements are furthest apart.
     function unpruned(sys, geom, maxlevel)
         target = EN._query_target(geom)
-        cells = DGG.cellindextype(sys)[]
+        cells = first(DGG.cellidtypes(sys))[]
         top = first(DGG.levels(sys))
         grids = [DGG.levelgrid(sys, l) for l in top:maxlevel]
         function visit(c)
-            GO.Extents.intersects(target.cap, DGG.node_extent(sys, c)) || return nothing
+            GO.Extents.intersects(target.cap, DGG.descendant_extent(sys, c)) || return nothing
             lc = DGG.level(c)
             grid = grids[lc-top+1]
             meets = EN._matches(DGG.Intersects(nothing), target, grid, c)
@@ -454,22 +456,24 @@ end
     end
 
     for (sys, level) in ((DGG.IGeo7System(), 5), (DGG.S2System(), 7))
-        set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level)
-        @test sort(collect(set); by=c -> (DGG.level(c), c)) == unpruned(sys, MAINLAND, level)
+        set = DGG.MultiLevelSet(sys, MAINLAND; level)
+        @test sort(DGG.cell_ids(set); by=c -> (DGG.level(c), c)) == unpruned(sys, MAINLAND, level)
     end
 
     # And it really does prune: the node extent of a cell on the far side of the
     # planet is provably outside California.
     target = EN._query_target(MAINLAND)
-    far = DGG.cellat(DGG.levelgrid(DGG.S2System(), 3), 60.0, 20.0)
-    @test EN._subtree_outside(target, DGG.node_extent(DGG.S2System(), far))
-    near = DGG.cellat(DGG.levelgrid(DGG.S2System(), 6), -120.0, 37.0)
-    @test !EN._subtree_outside(target, DGG.node_extent(DGG.S2System(), near))
+    s2grid3 = DGG.levelgrid(DGG.S2System(), 3)
+    far = DGG.cell_id(s2grid3, DGG.cellat(s2grid3, 60.0, 20.0))
+    @test EN._subtree_outside(target, DGG.descendant_extent(DGG.S2System(), far))
+    s2grid6 = DGG.levelgrid(DGG.S2System(), 6)
+    near = DGG.cell_id(s2grid6, DGG.cellat(s2grid6, -120.0, 37.0))
+    @test !EN._subtree_outside(target, DGG.descendant_extent(DGG.S2System(), near))
     # A cap target carries no boundary arcs, so no proof is available and the
     # traversal keeps its cap prune alone.
     cap = GO.UnitSpherical.SphericalCap(FB.unit_point(0.0, 0.0), 0.1)
     @test !EN._subtree_outside(EN._query_target(cap),
-        DGG.node_extent(DGG.S2System(), far))
+        DGG.descendant_extent(DGG.S2System(), far))
 end
 
 end # module MultiOrderPolygonTests

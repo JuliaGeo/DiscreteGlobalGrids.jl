@@ -173,10 +173,11 @@ const SAMPLES = vcat(interior_samples(MAINLAND, TARGET, 40),
 function leaf_misses(sys, set, samples)
     leaf = set.reference_level
     grid = DGG.levelgrid(sys, leaf)
-    emitted = Set(collect(set))
+    emitted = Set(DGG.cell_ids(set))
     n = 0
     for (lon, lat) in samples
-        c = DGG.cellat(grid, lon, lat)
+        i = DGG.cellat(grid, lon, lat)
+        c = i === nothing ? nothing : DGG.cell_id(grid, i)
         if c === nothing
             n += 1
             continue
@@ -192,7 +193,7 @@ function leaf_misses(sys, set, samples)
 end
 
 function union_misses(set, samples)
-    rings = [FB.open_ring(DGG.cell_boundary(set, c)) for c in set]
+    rings = [FB.open_ring(DGG.cell_boundary(set, c)) for c in DGG.cell_ids(set)]
     caps = [FB.points_cap(view(r[1], 1:r[2])) for r in rings]
     n = 0
     for (lon, lat) in samples
@@ -211,13 +212,13 @@ function union_misses(set, samples)
 end
 
 function emitted_ancestors(sys, set)
-    emitted = Set(collect(set))
-    return [(c, l) for c in set for l in first(DGG.levels(sys)):DGG.level(c)-1
+    emitted = Set(DGG.cell_ids(set))
+    return [(c, l) for c in DGG.cell_ids(set) for l in first(DGG.levels(sys)):DGG.level(c)-1
             if DGG.ancestor(sys, c, l) in emitted]
 end
 
-expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
-                      sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in set]))
+expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cell_ids(set, l) :
+                      sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in DGG.cell_ids(set)]))
 
 # ---------------------------------------------------------------------------
 # The keyword rules — one system is enough, they are not per-system
@@ -225,21 +226,18 @@ expand(sys, set, l) = DGG.has_sorted_subtrees(sys) ? DGG.cellindices(set, l) :
 
 @testset "the two modes are modes, not a bound and a hint" begin
     sys = DGG.S2System()
-    cov = DGG.MultiOrderCoverage(MAINLAND)
+    cov = MAINLAND
 
-    @test_throws ArgumentError DGG.query(sys, cov)
-    @test_throws ArgumentError DGG.query(sys, cov; level=5, maxcells=10)
-    @test_throws ArgumentError DGG.query(sys, cov; level=5, maxlevel=7)
-    @test_throws ArgumentError DGG.query(sys, cov; maxcells=0)
-    @test_throws ArgumentError DGG.query(sys, cov; maxcells=-3)
-    @test_throws ArgumentError DGG.query(sys, cov; maxcells=10, maxlevel=99)
-    @test_throws ArgumentError DGG.query(sys, cov; maxcells=10, maxlevel=-1)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov; level=5, maxcells=10)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov; level=5, maxlevel=7)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov; maxcells=0)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov; maxcells=-3)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov; maxcells=10, maxlevel=99)
+    @test_throws ArgumentError DGG.MultiLevelSet(sys, cov; maxcells=10, maxlevel=-1)
     # `level` mode is untouched by any of it.
-    @test length(DGG.query(sys, cov; level=5)) > 0
-    # The type constructor is the same two modes and the same errors.
-    @test EN.MultiOrderCellSet(sys, cov; maxcells=12) isa DGG.MultiOrderCellSet
-    @test_throws ArgumentError EN.MultiOrderCellSet(sys, cov)
-    @test_throws ArgumentError EN.MultiOrderCellSet(sys, cov; level=5, maxcells=10)
+    @test DGG.ncells(DGG.MultiLevelSet(sys, cov; level=5)) > 0
+    @test DGG.MultiLevelSet(sys, cov; maxcells=12) isa DGG.MultiLevelSet
 end
 
 # ---------------------------------------------------------------------------
@@ -253,21 +251,21 @@ end
     # The laws below branch on the trait the traversal itself branches on.
     @test DGG.has_congruent_refinement(sys) == isquadface(sys)
 
-    sets = Dict(b => DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); maxcells=b)
+    sets = Dict(b => DGG.MultiLevelSet(sys, MAINLAND; maxcells=b)
                 for b in BUDGETS)
 
     @testset "shape" begin
         for b in BUDGETS
             set = sets[b]
-            @test set isa DGG.MultiOrderCellSet
+            @test set isa DGG.MultiLevelSet
             @test DGG.system(set) === sys
-            @test eltype(set) === DGG.cellindextype(sys)
-            @test !isempty(set)
-            cells = collect(set)
+            @test eltype(DGG.cell_ids(set)) === first(DGG.cellidtypes(sys))
+            @test DGG.ncells(set) > 0
+            cells = DGG.cell_ids(set)
             @test allunique(cells)
             @test isempty(emitted_ancestors(sys, set))
             @test set.reference_level == maximum(DGG.level, cells)
-            @test length(DGG.cell_polygons(set)) == length(set)
+            @test length([DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)]) == DGG.ncells(set)
             if DGG.has_sorted_subtrees(sys)
                 intervals = [DGG.descendant_range(sys, c, set.reference_level) for c in cells]
                 @test issorted(intervals; by=first)
@@ -283,11 +281,11 @@ end
     @testset "the budget is a bound, and size climbs with it" begin
         sizes = Int[]
         for b in LADDER
-            set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); maxcells=b)
-            push!(sizes, length(set))
+            set = DGG.MultiLevelSet(sys, MAINLAND; maxcells=b)
+            push!(sizes, DGG.ncells(set))
             # The seed here is one or two root cells, so the over-budget
             # exception cannot fire; that case has its own testset.
-            @test length(set) <= max(b, 2)
+            @test DGG.ncells(set) <= max(b, 2)
         end
         @test issorted(sizes)                 # measurement of the schedule
         # And the budget is spent: freed and settled claims recycle into the
@@ -297,9 +295,9 @@ end
 
     @testset "determinism" begin
         for b in (10, 137)
-            a = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); maxcells=b)
-            c = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); maxcells=b)
-            @test collect(a) == collect(c)
+            a = DGG.MultiLevelSet(sys, MAINLAND; maxcells=b)
+            c = DGG.MultiLevelSet(sys, MAINLAND; maxcells=b)
+            @test DGG.cell_ids(a) == DGG.cell_ids(c)
             @test a.contained == c.contained
             @test EN.curve_keys(a) == EN.curve_keys(c)
             @test a.reference_level == c.reference_level
@@ -312,8 +310,8 @@ end
         # asked of every admitted cell and the flag is exact BOTH ways — which
         # the accuracy mode's is not, at its own maximum depth.
         @test set.reference_level < last(DGG.levels(sys))
-        @test all(eachindex(set)) do i
-            c = set[i]
+        @test all(1:DGG.ncells(set)) do i
+            c = DGG.cell_id(set, i)
             DGG.iscontained(set, i) == EN._matches(DGG.Within(nothing), TARGET,
                 DGG.levelgrid(sys, DGG.level(c)), c)
         end
@@ -322,7 +320,7 @@ end
         @test EN._matches(DGG.Within(nothing), TARGET,
             DGG.levelgrid(sys, DGG.level(best)), best)
         @test DGG.level(best) ==
-              minimum(DGG.level(set[i]) for i in eachindex(set) if DGG.iscontained(set, i))
+              minimum(DGG.level(DGG.cell_id(set, i)) for i in 1:DGG.ncells(set) if DGG.iscontained(set, i))
     end
 
     @testset "a maxlevel the refinement reaches restores the blind spot" begin
@@ -333,16 +331,16 @@ end
         # every cell is continent-sized, `false` would be a true statement,
         # and the blind spot would prove nothing.
         cap = first(DGG.levels(sys)) + 6
-        set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); maxcells=10_000, maxlevel=cap)
+        set = DGG.MultiLevelSet(sys, MAINLAND; maxcells=10_000, maxlevel=cap)
         @test set.reference_level == cap
-        stranded = [i for i in eachindex(set) if DGG.level(set[i]) == cap]
+        stranded = [i for i in 1:DGG.ncells(set) if DGG.level(DGG.cell_id(set, i)) == cap]
         @test !isempty(stranded)
         @test all(i -> !DGG.iscontained(set, i), stranded)
         # And it IS a blind spot rather than a negative fact: ask `Within` of
         # the same cells and some of them say yes. The flag does not, because
         # nobody asked it.
         grid = DGG.levelgrid(sys, cap)
-        fits = count(i -> EN._matches(DGG.Within(nothing), TARGET, grid, set[i]), stranded)
+        fits = count(i -> EN._matches(DGG.Within(nothing), TARGET, grid, DGG.cell_id(set, i)), stranded)
         @test fits > 0
     end
 
@@ -375,25 +373,25 @@ end
 
     @testset "a budget the size of a level reproduces that level" begin
         for l in (first(DGG.levels(sys))+1):toplevel
-            accurate = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); level=l)
-            budgeted = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND);
-                maxcells=length(accurate), maxlevel=l)
+            accurate = DGG.MultiLevelSet(sys, MAINLAND; level=l)
+            budgeted = DGG.MultiLevelSet(sys, MAINLAND;
+                maxcells=DGG.ncells(accurate), maxlevel=l)
             if congruent
                 # The sharpest available statement that this is one traversal
                 # with two schedules: same cells, same order, same flags.
-                @test collect(budgeted) == collect(accurate)
+                @test DGG.cell_ids(budgeted) == DGG.cell_ids(accurate)
                 @test budgeted.contained == accurate.contained
                 @test budgeted.reference_level == accurate.reference_level
             else
-                @test length(budgeted) <= length(accurate)
-                @test !isempty(budgeted)
+                @test DGG.ncells(budgeted) <= DGG.ncells(accurate)
+                @test DGG.ncells(budgeted) > 0
                 # With four times the room nothing is refused and completeness
                 # becomes an equality: the budget descent reaches every cell
                 # `level` mode reaches, in the same order. Only `==` tells a
                 # complete descent from a lucky one.
-                roomy = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND);
-                    maxcells=4 * length(accurate), maxlevel=l)
-                @test collect(roomy) == collect(accurate)
+                roomy = DGG.MultiLevelSet(sys, MAINLAND;
+                    maxcells=4 * DGG.ncells(accurate), maxlevel=l)
+                @test DGG.cell_ids(roomy) == DGG.cell_ids(accurate)
             end
         end
     end
@@ -428,11 +426,11 @@ end
     # Every root cell meets a target covering 66% of the sphere, so the seed
     # IS the top level and cannot fit in three cells. The seed over budget is
     # the documented answer: there is nothing to refine away.
-    set = DGG.query(sys, DGG.MultiOrderCoverage(WIDE); maxcells=3)
+    set = DGG.MultiLevelSet(sys, WIDE; maxcells=3)
     roots = collect(DGG.rootcells(sys))
-    @test length(set) > 3
-    @test length(set) <= length(roots)
-    @test all(c -> DGG.level(c) == first(DGG.levels(sys)), set)
+    @test DGG.ncells(set) > 3
+    @test DGG.ncells(set) <= length(roots)
+    @test all(c -> DGG.level(c) == first(DGG.levels(sys)), DGG.cell_ids(set))
     @test set.reference_level == first(DGG.levels(sys))
     @test isempty(emitted_ancestors(sys, set))
     # And it does cover: at the top level the two readings coincide.
@@ -447,20 +445,20 @@ end
     # A budget of one cannot split anything, so refinement can only follow the
     # single crossing child down — the chain stops at the first cell the target
     # crosses into two of.
-    one = DGG.query(sys, DGG.MultiOrderCoverage(BLOCK); maxcells=1)
-    @test length(one) == 1
+    one = DGG.MultiLevelSet(sys, BLOCK; maxcells=1)
+    @test DGG.ncells(one) == 1
     # A floor on depth: the chain must actually have descended to the block.
-    @test DGG.level(one[1]) >= BLOCK_DEPTH[syslabel(sys)]
+    @test DGG.level(DGG.cell_id(one, 1)) >= BLOCK_DEPTH[syslabel(sys)]
     @test !DGG.iscontained(one, 1)
     @test DGG.coarsest_contained(one) === nothing
-    @test one.reference_level == DGG.level(one[1])
+    @test one.reference_level == DGG.level(DGG.cell_id(one, 1))
     t = prepare(BLOCK)
     @test EN._matches(DGG.Intersects(nothing), t,
-        DGG.levelgrid(sys, DGG.level(one[1])), one[1])
+        DGG.levelgrid(sys, DGG.level(DGG.cell_id(one, 1))), DGG.cell_id(one, 1))
     # More budget can only go deeper or wider, never fewer.
-    more = DGG.query(sys, DGG.MultiOrderCoverage(BLOCK); maxcells=8)
-    @test length(more) >= length(one)
-    @test length(more) <= 8
+    more = DGG.MultiLevelSet(sys, BLOCK; maxcells=8)
+    @test DGG.ncells(more) >= DGG.ncells(one)
+    @test DGG.ncells(more) <= 8
 end
 
 @testset "the end phase cannot spend what it was not handed: $(syslabel(sys))" for
@@ -469,9 +467,9 @@ end
     # A hand-back rule that does not count slots overruns the budget here: far
     # fewer slots were freed than there are specks asking for one.
     for b in (20, 30)
-        set = DGG.query(sys, DGG.MultiOrderCoverage(SPECKS); maxcells=b)
-        @test length(set) <= b
-        @test !isempty(set)
+        set = DGG.MultiLevelSet(sys, SPECKS; maxcells=b)
+        @test DGG.ncells(set) <= b
+        @test DGG.ncells(set) > 0
         # A hand-back must not be the ancestor of a member already paid for.
         @test isempty(emitted_ancestors(sys, set))
     end
@@ -479,12 +477,12 @@ end
 
 @testset "an empty answer is still a set" begin
     sys = DGG.S2System()
-    empty = EN._sorted_cell_set(sys, DGG.cellindextype(sys)[], falses(0),
+    empty = EN._sorted_cell_set(sys, first(DGG.cellidtypes(sys))[], falses(0),
         first(DGG.levels(sys)))
-    @test isempty(empty)
-    @test length(empty) == 0
+    @test DGG.ncells(empty) == 0
+    @test isempty(DGG.cell_ids(empty))
     @test DGG.coarsest_contained(empty) === nothing
-    @test isempty(DGG.cell_polygons(empty))
+    @test isempty([DGG.cell_geometry(empty, i) for i in 1:DGG.ncells(empty)])
 end
 
 # ---------------------------------------------------------------------------
@@ -494,16 +492,16 @@ end
 @testset "the budget traversal needs children, not descendant ranges" begin
     sys = DGG.A5System()
     @test !DGG.has_sorted_subtrees(sys)
-    set = DGG.query(sys, DGG.MultiOrderCoverage(MAINLAND); maxcells=100)
-    @test length(set) == 100
+    set = DGG.MultiLevelSet(sys, MAINLAND; maxcells=100)
+    @test DGG.ncells(set) == 100
     # The schedule's tie-break is `globalindex` within a level, which every
     # system answers; `descendant_range` has no method here at all, and the
     # traversal never reaches for one.
-    @test_throws MethodError DGG.descendant_range(sys, first(collect(set)),
+    @test_throws MethodError DGG.descendant_range(sys, first(DGG.cell_ids(set)),
         set.reference_level)
     @test_throws ArgumentError DGG.level_ranges(set, set.reference_level)
     # Everything downstream of the set still works, through the selection path.
-    @test issorted(collect(set); by=c -> (DGG.level(c), c))
+    @test issorted(DGG.cell_ids(set); by=c -> (DGG.level(c), c))
     lk = DGG.CellLookup(set)
     @test length(lk) == length(expand(sys, set, set.reference_level))
 end
@@ -512,16 +510,16 @@ end
     # The offshore islands are separate components, and a budget spent on the
     # mainland must not lose them: every part has to meet some emitted cell.
     for (sys, _) in SWEEP
-        set = DGG.query(sys, DGG.MultiOrderCoverage(CALIFORNIA); maxcells=200)
-        @test length(set) <= 200
+        set = DGG.MultiLevelSet(sys, CALIFORNIA; maxcells=200)
+        @test DGG.ncells(set) <= 200
         @test isempty(emitted_ancestors(sys, set))
-        emitted = Set(collect(set))
+        emitted = Set(DGG.cell_ids(set))
         for (k, part) in enumerate(PARTS)
             poly = topolygon(part)
             t = prepare(poly)
             # The seed cell of each part is coarse enough that SOME emitted cell
             # meets it, whatever depth the budget reached elsewhere.
-            hit = any(set) do c
+            hit = any(DGG.cell_ids(set)) do c
                 EN._matches(DGG.Intersects(nothing), t,
                     DGG.levelgrid(sys, DGG.level(c)), c)
             end
@@ -546,8 +544,8 @@ end
     target = GI.MultiPolygon([blob, speck(sx, sy)])
     samples = vec([(sx + 0.05 * i / 6, sy + 0.05 * j / 6) for i in 0:6, j in 0:6])
     for b in (10, 20, 50, 100, 200)
-        set = DGG.query(sys, DGG.MultiOrderCoverage(target); maxcells=b)
-        @test length(set) <= b
+        set = DGG.MultiLevelSet(sys, target; maxcells=b)
+        @test DGG.ncells(set) <= b
         @test isempty(emitted_ancestors(sys, set))
         @test union_misses(set, samples) == 0
     end
@@ -566,7 +564,7 @@ end
 
 tilearea(x0, y0) = deg2rad(1) * (sind(y0 + 1) - sind(y0)) / (4pi)
 setsphere(sys, set) =
-    sum(1.0 / DGG.ncells(DGG.levelgrid(sys, DGG.level(c))) for c in set; init=0.0)
+    sum(1.0 / DGG.ncells(DGG.levelgrid(sys, DGG.level(c))) for c in DGG.cell_ids(set); init=0.0)
 
 # A lon/lat box's own lattice points are already interior samples.
 tilesamples(x0, y0; n::Int=12) =
@@ -594,22 +592,22 @@ annuluslabel(sys, x0, y0, cap) = "$(syslabel(sys)) at ($x0, $y0), " *
     samples = tilesamples(x0, y0)
     @test length(samples) > 100
     for b in (10, 200)
-        set = DGG.query(sys, DGG.MultiOrderCoverage(tile); maxcells=b, maxlevel=cap)
-        @test length(set) <= b
+        set = DGG.MultiLevelSet(sys, tile; maxcells=b, maxlevel=cap)
+        @test DGG.ncells(set) <= b
         # The drop must never take the whole covering with it.
-        @test !isempty(set)
-        @test allunique(collect(set))
+        @test DGG.ncells(set) > 0
+        @test allunique(DGG.cell_ids(set))
         @test isempty(emitted_ancestors(sys, set))
-        @test set.reference_level == maximum(DGG.level, collect(set))
+        @test set.reference_level == maximum(DGG.level, DGG.cell_ids(set))
         @test setsphere(sys, set) <= EXCESS_BOUND * unit
         # no single member dwarfs the target
         @test maximum(c -> 1.0 / DGG.ncells(DGG.levelgrid(sys, DGG.level(c))),
-                      collect(set)) <= MEMBER_BOUND * unit
+                      DGG.cell_ids(set)) <= MEMBER_BOUND * unit
         # Shrinking the answer must not open a hole in it.
         @test union_misses(set, samples) / length(samples) <=
               TILE_UNION_BOUND[syslabel(sys)]
-        again = DGG.query(sys, DGG.MultiOrderCoverage(tile); maxcells=b, maxlevel=cap)
-        @test collect(set) == collect(again)
+        again = DGG.MultiLevelSet(sys, tile; maxcells=b, maxlevel=cap)
+        @test DGG.cell_ids(set) == DGG.cell_ids(again)
     end
 end
 

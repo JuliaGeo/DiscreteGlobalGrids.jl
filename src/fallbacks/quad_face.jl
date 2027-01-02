@@ -32,7 +32,7 @@ and `0x0`; a system whose curve advances with depth overrides both.
 subtree_curve(::AbstractQuadFaceGridSystem) = MortonCurve()
 
 @doc (@doc subtree_curve)
-subtree_orientation(::AbstractQuadFaceGridSystem, ::LevelIndex) = 0x0
+subtree_orientation(::AbstractQuadFaceGridSystem, ::LevelCell) = 0x0
 
 """
     nside(level) -> Int64
@@ -50,17 +50,17 @@ level, and in the grid form against the grid's level too. Chart decoders read
 this rather than [`rawid`](@ref): an out-of-range id would otherwise decode to
 the geometry of a cell that does not exist.
 """
-@inline function checked_id(sys::AbstractQuadFaceGridSystem, c::LevelIndex)
+@inline function checked_id(sys::AbstractQuadFaceGridSystem, c::LevelCell)
     l = level(c)
     n = ncells(sys, l)
-    0 <= c.index < n || throw(ArgumentError(
-        "$(idname(sys)) $(c.index) is out of range 0:$(n - 1) at level $l"))
-    return c.index
+    0 <= c.cell_number < n || throw(ArgumentError(
+        "$(idname(sys)) $(c.cell_number) is out of range 0:$(n - 1) at level $l"))
+    return c.cell_number
 end
 
 @doc (@doc checked_id)
 @inline function checked_id(g::HierarchicalLevelGrid{<:AbstractQuadFaceGridSystem},
-        c::LevelIndex)
+        c::LevelCell)
     level(c) == g.level || throw(ArgumentError(
         "cell $c is at level $(level(c)), not the grid's level $(g.level)"))
     return checked_id(g.system, c)
@@ -70,7 +70,7 @@ end
 # Identity and hierarchy
 # ===========================================================================
 
-cellindextype(::AbstractQuadFaceGridSystem) = LevelIndex
+cellidtypes(::AbstractQuadFaceGridSystem) = (LevelCell,)
 has_sorted_subtrees(::AbstractQuadFaceGridSystem) = true
 
 # Four children on the parent's own lattice block: they tile it, and
@@ -79,28 +79,28 @@ has_congruent_refinement(::AbstractQuadFaceGridSystem) = true
 
 # The family contract obliges every subtype to supply `cellat` on its own
 # level grid, so the declaration belongs to the family rather than to each.
-has_direct_location(::AbstractQuadFaceGridSystem) = true
+GridInterface.has_analytic_location(::HierarchicalLevelGrid{<:AbstractQuadFaceGridSystem}) = true
 
 """
     rootcells(sys::AbstractQuadFaceGridSystem)
 
-The base faces as level-0 cells `LevelIndex(0, 0:nbasefaces(sys)-1)`: at level 0
+The base faces as level-0 cells `LevelCell(0, 0:nbasefaces(sys)-1)`: at level 0
 the curve code is empty, so the id *is* the face number.
 """
 rootcells(sys::AbstractQuadFaceGridSystem) =
-    [LevelIndex(0, i) for i in 0:(nbasefaces(sys) - 1)]
+    [LevelCell(0, i) for i in 0:(nbasefaces(sys) - 1)]
 
 """
-    parent(sys::AbstractQuadFaceGridSystem, c) -> LevelIndex
+    parent(sys::AbstractQuadFaceGridSystem, c) -> LevelCell
 
 The radix-4 parent `index ÷ 4`, one level up. Throws an `ArgumentError` on a
 level-0 cell, which is a root.
 """
-function Base.parent(sys::AbstractQuadFaceGridSystem, c::LevelIndex)
+function Base.parent(sys::AbstractQuadFaceGridSystem, c::LevelCell)
     l = level(c)
     l > 0 || throw(ArgumentError(
         "level-0 $(systemname(sys)) cell $c is a root and has no parent"))
-    return LevelIndex(l - 1, c.index >> 2)
+    return LevelCell(l - 1, c.cell_number >> 2)
 end
 
 """
@@ -108,18 +108,20 @@ end
 
 The four children `4*index .+ (0:3)`, ascending at the next level. Refinement is
 a uniform quadtree, so every cell has exactly four. Throws an `ArgumentError` at
-`maxlevel`.
+the last level, `last(levels(sys))`.
 """
-function children(sys::AbstractQuadFaceGridSystem, c::LevelIndex)
+function children(sys::AbstractQuadFaceGridSystem, c::LevelCell)
     l = level(c)
-    l < maxlevel(sys) || throw(ArgumentError(
-        "$(systemname(sys)) cell $c is at maxlevel $(maxlevel(sys)) and has no children"))
-    base = c.index << 2
-    return [LevelIndex(l + 1, base + k) for k in 0:3]
+    l < last(levels(sys)) || throw(ArgumentError(
+        "$(systemname(sys)) cell $c is at maxlevel $(last(levels(sys))) and has no children"))
+    base = c.cell_number << 2
+    # fixed capacity: no allocation per node of a tree descent
+    return SmallCollections.SmallVector{4,LevelCell}((LevelCell(l + 1, base), LevelCell(l + 1, base + 1),
+        LevelCell(l + 1, base + 2), LevelCell(l + 1, base + 3)))
 end
 
 """
-    ancestor(sys::AbstractQuadFaceGridSystem, c, l) -> LevelIndex
+    ancestor(sys::AbstractQuadFaceGridSystem, c, l) -> LevelCell
 
 The ancestor at level `l`, in one shift: `index >> 2Δ`.
 
@@ -128,14 +130,14 @@ positional — dropping its low `2Δ` bits drops `Δ` bits from each lattice
 coordinate, which is exactly `Δ` steps up the quadtree, and the face term divides
 through untouched.
 """
-function ancestor(sys::AbstractQuadFaceGridSystem, c::LevelIndex, l::Integer)
+function ancestor(sys::AbstractQuadFaceGridSystem, c::LevelCell, l::Integer)
     target = Int(l)
     lc = level(c)
     target <= lc || throw(ArgumentError(
         "ancestor level $target is deeper than the cell's own level $lc"))
     target >= 0 || throw(ArgumentError(
         "ancestor level $target is above the root level 0"))
-    return LevelIndex(target, c.index >> (2 * (lc - target)))
+    return LevelCell(target, c.cell_number >> (2 * (lc - target)))
 end
 
 """
@@ -150,16 +152,16 @@ Exact and hole-free in both directions, which is what
 construction, the id space is dense, and sibling ranges tile the parent's
 exactly.
 """
-function descendant_range(sys::AbstractQuadFaceGridSystem, c::LevelIndex, l::Integer)
+function descendant_range(sys::AbstractQuadFaceGridSystem, c::LevelCell, l::Integer)
     target = Int(l)
     lc = level(c)
     target >= lc || throw(ArgumentError(
         "descendant level $target is above the cell's own level $lc"))
-    target <= maxlevel(sys) || throw(ArgumentError(
-        "descendant level $target is past maxlevel $(maxlevel(sys))"))
+    target <= last(levels(sys)) || throw(ArgumentError(
+        "descendant level $target is past maxlevel $(last(levels(sys)))"))
     shift = 2 * (target - lc)
-    lo = c.index << shift
-    hi = ((c.index + 1) << shift) - 1
+    lo = c.cell_number << shift
+    hi = ((c.cell_number + 1) << shift) - 1
     return Int(lo + 1):Int(hi + 1)
 end
 
@@ -167,13 +169,13 @@ end
     descendants(sys::AbstractQuadFaceGridSystem, c, l)
 
 Every level-`l` descendant of `c`, ascending: the dense, subtree-contiguous
-[`descendant_range`](@ref DiscreteGlobalGrids.descendant_range) read off as consecutive ids, with no `children`
+[`descendant_range`](@ref DGG.descendant_range) read off as consecutive ids, with no `children`
 recursion and no sort.
 """
-function descendants(sys::AbstractQuadFaceGridSystem, c::LevelIndex, l::Integer)
+function descendants(sys::AbstractQuadFaceGridSystem, c::LevelCell, l::Integer)
     r = descendant_range(sys, c, l)          # validates `l` both ways
     target = Int(l)
-    return [LevelIndex(target, i - 1) for i in r]
+    return [LevelCell(target, i - 1) for i in r]
 end
 
 # ===========================================================================
@@ -184,7 +186,7 @@ ncells(sys::AbstractQuadFaceGridSystem, l::Integer) =
     Int(nbasefaces(sys) * (Int64(1) << (2 * Int(l))))
 
 # The grid bounds-checks `i`, so this is the bijection and nothing else.
-cellindex(::AbstractQuadFaceGridSystem, l::Integer, i::Int) = LevelIndex(l, i - 1)
+cell_id(::AbstractQuadFaceGridSystem, l::Integer, i::Int) = LevelCell(l, i - 1)
 
 """
     globalindex(sys::AbstractQuadFaceGridSystem, c) -> Union{Int,Nothing}
@@ -192,9 +194,9 @@ cellindex(::AbstractQuadFaceGridSystem, l::Integer, i::Int) = LevelIndex(l, i - 
 `index + 1` for an in-range id, `nothing` otherwise. The grid has already
 rejected a cell from another level and converted any alternate scheme.
 """
-function globalindex(sys::AbstractQuadFaceGridSystem, c::LevelIndex)
-    0 <= c.index < ncells(sys, level(c)) || return nothing
-    return Int(c.index + 1)
+function globalindex(sys::AbstractQuadFaceGridSystem, c::LevelCell)
+    0 <= c.cell_number < ncells(sys, level(c)) || return nothing
+    return Int(c.cell_number + 1)
 end
 
 # ===========================================================================
@@ -211,20 +213,20 @@ end
 # ===========================================================================
 
 # `descendant_range` validates the target level and yields the block's first id.
-function _quad_block(sys::AbstractQuadFaceGridSystem, c::LevelIndex, target::Int)
+function _quad_block(sys::AbstractQuadFaceGridSystem, c::LevelCell, target::Int)
     r = descendant_range(sys, c, target)
     checked_id(sys, c)
     return Int64(first(r)) - 1, Int64(1) << (target - level(c))
 end
 
-function border_engine(sys::AbstractQuadFaceGridSystem, c::LevelIndex, target::Int,
+function border_engine(sys::AbstractQuadFaceGridSystem, c::LevelCell, target::Int,
         connectivity::Connectivity)
     lo, side = _quad_block(sys, c, target)
     return SquareBorderEngine(subtree_curve(sys), lo, target, side,
         subtree_orientation(sys, c))
 end
 
-function interior_engine(sys::AbstractQuadFaceGridSystem, c::LevelIndex, target::Int,
+function interior_engine(sys::AbstractQuadFaceGridSystem, c::LevelCell, target::Int,
         connectivity::Connectivity)
     lo, side = _quad_block(sys, c, target)
     return SquareInteriorEngine(subtree_curve(sys), lo, target, side,

@@ -30,12 +30,12 @@ neighbour values in the counter-clockwise order [`neighbors`](@ref) states, so
 each ring follows directional order. A disc concatenates rings without boundary markers.
 
 `needs` names the per-neighbour fields the kernel reads — a tuple of `Cell`,
-`Index`, `Value` and `Centroid` requests — and the callback becomes
+`LocalIndex()`, `GlobalIndex()`, `CellID{T}()`, `Value` and `Centroid` requests — and the callback becomes
 `f(center, rings)`: one entry per need for the visited cell, and one ring per
 need for its clipped neighbours. The rings are field-major, `rings[j]` being
 need `j`'s value for every neighbour, with slot `i` of every ring naming the
 same neighbour; a caller who wants one record per neighbour writes
-`zip(rings...)`. `Index(Local())` is the index in the collection passed here,
+`zip(rings...)`. `LocalIndex()` is the index in the collection passed here,
 and it stays that index however the sweep is run: [`mapneighbors!`](@ref DiscreteGlobalGrids.mapneighbors!)
 answers the same request chunk by chunk and translates each chunk's own
 numbering back to this collection's, so its result is this one's cell for
@@ -84,7 +84,7 @@ is an `ArgumentError`.
 
 `needs` names the per-neighbour fields the kernel reads instead of `pass`, and
 the callback becomes `f(center, rings)` — the contract is the [`CellVector`](@ref)
-method's, and the requests are `Cell`, `Index`, `Value` and `Centroid`. Values
+method's, and the requests are `Cell()`, `LocalIndex()`, `GlobalIndex()`, `CellID{T}()`, `Value` and `Centroid()`. Values
 reach the callback through the request's `Value` entries rather than from `A`
 itself, so an array of any dimensionality gives one result per cell, on the
 cell dimension. Any `pass` other than the default alongside `needs` is an
@@ -95,7 +95,7 @@ cube whose data is chunked on disk is swept along those chunks rather than cell
 by cell — see [`chunkplan`](@ref DiscreteGlobalGrids.chunkplan). The result is identical either way; what
 changes is that each stored chunk is decoded once instead of once per scalar
 read, and that a request's stored `Value`s are read the same way.
-`Index(Local())` still answers this cube's cell-axis index, never a chunk's
+`LocalIndex()` still answers this cube's cell-axis index, never a chunk's
 own. A permutation `order` names a visit order over the whole axis and a
 chunked sweep visits by chunk, so the two cannot both be honoured and the
 permutation wins.
@@ -125,7 +125,7 @@ traversal rather than be fetched by the callback.
 `needs` names the per-neighbour fields the kernel reads instead, and the
 callback becomes `f(center, rings)` — [`mapneighbors`](@ref)'s field-request
 contract, here on the chunk route. The request is stated once, about the cube
-the caller passed, and translated onto each chunk: `Index(Local())` answers
+the caller passed, and translated onto each chunk: `LocalIndex()` answers
 that cube's cell-axis index on every chunk, never a chunk-local one, and a
 [`Value`](@ref) over a stored array is read along its own storage chunks the
 way the swept data is. `dest` then holds one result per cell.

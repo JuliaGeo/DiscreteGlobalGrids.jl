@@ -50,16 +50,17 @@ const CONFIG = (
 "The exact grids and spaces used by the harness, without building their trees."
 function build_spaces()
     source_system = DGG.CopernicusDEMSystem(CONFIG.source_resolution)
-    source_tile = DGG.cellat(
-        DGG.levelgrid(source_system, 0), CONFIG.longitude, CONFIG.latitude)
-    source_grid = DGG.subtree(source_system, source_tile, 1)
+    tilegrid = DGG.levelgrid(source_system, 0)
+    source_tile = DGG.cell_id(tilegrid,
+        DGG.cellat(tilegrid, CONFIG.longitude, CONFIG.latitude))
+    source_grid = DGG.descendant_grid(source_system, source_tile, 1)
     source_space = DGG.DGGSpace(source_grid; chunklevel = 0)
 
     destination_system = DGG.IGeo7System()
-    destination_root = DGG.cellat(
-        DGG.levelgrid(destination_system, CONFIG.destination_ancestor),
-        CONFIG.longitude, CONFIG.latitude)
-    destination_grid = DGG.subtree(
+    rootgrid = DGG.levelgrid(destination_system, CONFIG.destination_ancestor)
+    destination_root = DGG.cell_id(rootgrid,
+        DGG.cellat(rootgrid, CONFIG.longitude, CONFIG.latitude))
+    destination_grid = DGG.descendant_grid(
         destination_system, destination_root, CONFIG.destination_level)
     destination_space = DGG.DGGSpace(
         destination_grid; chunklevel = CONFIG.destination_ancestor)
@@ -92,11 +93,12 @@ end
 function build_multi_spaces()
     source_system = DGG.CopernicusDEMSystem(CONFIG.source_resolution)
     source_tiles = map(CONFIG.multi_source_longitudes) do longitude
-        DGG.cellat(DGG.levelgrid(source_system, 0), longitude, CONFIG.latitude)
+        tilegrid = DGG.levelgrid(source_system, 0)
+        DGG.cell_id(tilegrid, DGG.cellat(tilegrid, longitude, CONFIG.latitude))
     end
     @assert allunique(source_tiles)
     source_grids = map(source_tiles) do tile
-        DGG.subtree(source_system, tile, 1)
+        DGG.descendant_grid(source_system, tile, 1)
     end
     source_grid = combine_grids(source_grids)
     source_space = DGG.DGGSpace(source_grid; chunklevel = 0)
@@ -106,13 +108,13 @@ function build_multi_spaces()
         source_tile_extent(source_system, tile)
     end
     root_parts = map(source_extents) do extent
-        coverage = DGG.query(destination_system, DGG.MultiOrderCoverage(extent);
+        coverage = DGG.MultiLevelSet(destination_system, extent;
             level = CONFIG.destination_ancestor)
         DGG.CellVector(coverage; level = CONFIG.destination_ancestor)
     end
     destination_roots = collect(reduce(union, root_parts))
     destination_grids = map(destination_roots) do root
-        DGG.subtree(destination_system, root, CONFIG.destination_level)
+        DGG.descendant_grid(destination_system, root, CONFIG.destination_level)
     end
     destination_grid = combine_grids(destination_grids)
     destination_space = DGG.DGGSpace(
@@ -143,7 +145,6 @@ function build_destination_tree(spaces)
     return GR.subtree(spaces.destination_space, indices)
 end
 
-destination_cursor(tree::DGG.CapCachedTree) = tree.node
 destination_cursor(tree) = tree
 
 # Keep compilation out of the reported tree-build time.
@@ -176,9 +177,8 @@ function print_workload(spaces, source_tree, destination_tree, tree_build)
     println("  source tree:       ", nameof(typeof(source_tree)))
     cursor = destination_cursor(destination_tree)
     println("  destination tree:  ", nameof(typeof(destination_tree)),
-        " (bucket ", cursor.bucket_size, ")")
-    println("  destination caps:  ", destination_tree isa DGG.CapCachedTree ?
-        "precomputed" : "analytical, constructed per fixed-leaf descent")
+        " (bucket ", cursor.bucket, ")")
+    println("  destination caps:  derived per leaf visit")
     sample_entries = STI.child_indices_extents(first_leaf(destination_tree))
     println("  leaf entries:      ", nameof(typeof(sample_entries)),
         " (sample leaf length ", length(sample_entries), ")")
@@ -207,9 +207,8 @@ function print_multi_workload(spaces, source_tree, destination_tree, tree_build)
         length(source_tree.tree.tiles), " packed tiles")
     cursor = destination_cursor(destination_tree)
     println("  destination tree:  ", nameof(typeof(destination_tree)),
-        " (bucket ", cursor.bucket_size, ")")
-    println("  destination caps:  ", destination_tree isa DGG.CapCachedTree ?
-        "precomputed" : "analytical, constructed per fixed-leaf descent")
+        " (bucket ", cursor.bucket, ")")
+    println("  destination caps:  derived per leaf visit")
     sample_entries = STI.child_indices_extents(first_leaf(destination_tree))
     @printf("  leaf payload:      %.2f KiB traversal-owned, no retained cache\n",
         sizeof(sample_entries) / 2.0^10)
@@ -286,8 +285,8 @@ end
 
 "Change only the analytical destination leaf size; no cap vector is built."
 function destination_tree_with_bucket(spaces, destination_tree, bucket_size)
-    return DGG.HierarchicalGridCursor(
-        spaces.destination_grid; bucket_size = bucket_size)
+    return DGG.Hierarchy.hierarchy_tree(
+        spaces.destination_grid; bucket = bucket_size)
 end
 
 function sweep_buckets!(pairs, spaces, source_tree, destination_tree,

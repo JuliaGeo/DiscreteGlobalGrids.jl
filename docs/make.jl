@@ -2,6 +2,7 @@ const FAST_DOCS = lowercase(get(ENV, "DGG_DOCS_FAST", "false")) in ("1", "true",
 
 using DiscreteGlobalGrids
 using Documenter
+import GridInterface
 using Literate
 using Zarr
 
@@ -53,7 +54,8 @@ if FAST_DOCS
     # Keep every page in the build so references and @docs blocks are checked.
     # These pages contain the examples that need graphics, downloads, optional
     # development packages, or large datasets. Convert their @example blocks
-    # to ordinary Julia code fences in the staged copy only.
+    # to ordinary Julia code fences in the staged copy only, and drop their
+    # @setup blocks, which only feed those examples.
     skipped_example_pages = [
         joinpath(DOCS_SOURCE, "index.md"),
         joinpath(DOCS_SOURCE, "all_dggs.md"),
@@ -62,6 +64,7 @@ if FAST_DOCS
     ]
     for page in skipped_example_pages
         source = read(page, String)
+        source = replace(source, r"```@setup[^\n]*\n.*?```\n"s => "")
         write(page, replace(source, r"```@example[^\n]*" => "```julia"))
     end
     @info "Fast docs mode: skipped executable examples" pages = relpath.(skipped_example_pages, DOCS_SOURCE)
@@ -71,10 +74,14 @@ end
 # docstrings belong to those packages; `GlobalRegridding` is not a direct
 # dependency of this environment, so reach it through a name it owns.
 const GlobalRegridding = parentmodule(DiscreteGlobalGrids.regrid)
-const Trees = DiscreteGlobalGrids.Trees
 
 const DOCS_MODULES = [
+    # The docstrings of the grid verbs and their types are GridInterface's.
+    GridInterface,
+    GridInterface.Indices, GridInterface.Geometry, GridInterface.Trees,
+    GridInterface.Location, GridInterface.Neighbors, GridInterface.Subsets,
     DiscreteGlobalGrids,
+    DiscreteGlobalGrids.Hierarchy,
     DiscreteGlobalGrids.Fallbacks,
     DiscreteGlobalGrids.Engine,
     DiscreteGlobalGrids.Encodings,
@@ -84,7 +91,6 @@ const DOCS_MODULES = [
     Base.get_extension(DiscreteGlobalGrids, :DiscreteGlobalGridsZarrExt),
     DiscreteGlobalGrids.DE9IM,
     GlobalRegridding,
-    Trees,
 ]
 
 const DOCS_PAGES = [
@@ -106,6 +112,7 @@ const DOCS_PAGES = [
     "Writing a grid system" => "extending.md",
     "API" => [
         "The grid interface" => "api/grid-interface.md",
+        "The generic hierarchy layer" => "api/hierarchy.md",
         "Selecting cells" => "api/selecting-cells.md",
         "Rasterize, extract, and zonal" => "api/raster-work.md",
         "Regridding calls and plans" => "api/regridding.md",

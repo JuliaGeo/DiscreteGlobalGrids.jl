@@ -25,20 +25,20 @@ const MEASUREMENTS = joinpath(OUTDIR, "2026-08-21-chunk-dag-api.ndjson")
 # A lazy concatenation of consecutive runs of a complete level grid: the ids of
 # every descendant of a sorted set of ancestors, without materializing 10^10
 # cell indices. This is the same trick the production run's `TileIds` uses.
-struct ConcatIds{G<:DGG.AbstractGrid,ID} <: AbstractVector{ID}
+struct ConcatIds{G,ID} <: AbstractVector{ID}
     grid::G
     starts::Vector{Int}    # first index of each run in `grid`
     offsets::Vector{Int}   # cumulative run lengths, `offsets[1] == 0`
 end
 
-function ConcatIds(grid::DGG.AbstractGrid, ranges::Vector{UnitRange{Int}})
+function ConcatIds(grid, ranges::Vector{UnitRange{Int}})
     starts = [first(r) for r in ranges]
     offsets = Vector{Int}(undef, length(ranges) + 1)
     offsets[1] = 0
     for (k, r) in enumerate(ranges)
         offsets[k+1] = offsets[k] + length(r)
     end
-    ID = typeof(DGG.cellindex(grid, first(starts)))
+    ID = typeof(DGG.cell_id(grid, first(starts)))
     return ConcatIds{typeof(grid),ID}(grid, starts, offsets)
 end
 
@@ -47,7 +47,7 @@ Base.IndexStyle(::Type{<:ConcatIds}) = Base.IndexLinear()
 Base.@propagate_inbounds function Base.getindex(v::ConcatIds, i::Int)
     @boundscheck checkbounds(v, i)
     b = searchsortedlast(v.offsets, i - 1)
-    return DGG.cellindex(v.grid, v.starts[b] + (i - 1 - v.offsets[b]))
+    return DGG.cell_id(v.grid, v.starts[b] + (i - 1 - v.offsets[b]))
 end
 # The runs are ascending and disjoint by construction, so the O(n) ascent check
 # `PartialGrid` would otherwise run over 10^10 ids has nothing to find.
@@ -138,7 +138,7 @@ function main()
         lon = parse(Int, m[4]) * (m[3] == "W" ? -1 : 1)
         CD.tilecell(sys, lat, lon)
     end
-    ordinals = [Int(c.index) for c in tilecells]
+    ordinals = [Int(c.cell_number) for c in tilecells]
     perm = sortperm(ordinals)
     tilestems = stems[perm]           # source chunk k <-> tilestems[k]
     tileordinals = ordinals[perm]
@@ -146,7 +146,7 @@ function main()
 
     g1 = DGG.levelgrid(sys, 1)
     tsrc = @elapsed begin
-        srcranges = [let r = DGG.descendant_range(sys, DGG.LevelIndex(0, o), 1)
+        srcranges = [let r = DGG.descendant_range(sys, DGG.LevelCell(0, o), 1)
                          Int(first(r)):Int(last(r))
                      end for o in tileordinals]
         srcids = ConcatIds(g1, srcranges)
@@ -170,7 +170,7 @@ function main()
         issorted(cols) && allunique(cols))
     g5, g12 = DGG.levelgrid(sys7, 5), DGG.levelgrid(sys7, 12)
     tdst = @elapsed begin
-        dstranges = [let r = DGG.descendant_range(sys7, DGG.cellindex(g5, c), 12)
+        dstranges = [let r = DGG.descendant_range(sys7, DGG.cell_id(g5, c), 12)
                          Int(first(r)):Int(last(r))
                      end for c in cols]
         dstids = ConcatIds(g12, dstranges)
@@ -243,7 +243,7 @@ function main()
     tilelat = Float64[]
     tilelon = Float64[]
     for o in tileordinals
-        lat_s, lon_w = CD.tilecorner(sys, DGG.LevelIndex(0, o))
+        lat_s, lon_w = CD.tilecorner(sys, DGG.LevelCell(0, o))
         push!(tilelat, lat_s + 0.5)
         push!(tilelon, lon_w + 0.5)
     end
@@ -307,7 +307,7 @@ function main()
     @printf("wrote %s (%.1f MiB)\n", REFINED, filesize(REFINED) / 2^20)
 
     # Cross-check against the independently built adjacency. That one uses the
-    # run's own exact `MultiOrderCoverage` rule; this one uses covering caps, so
+    # run's own exact multi-order coverage rule; this one uses covering caps, so
     # the correct relation between them is CONTAINMENT, not equality: every
     # exact edge must appear here, and the excess is this graph's conservatism.
     println("\n== cross-check ==")

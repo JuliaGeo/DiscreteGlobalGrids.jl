@@ -11,14 +11,14 @@
 # digit path)` within a level and resolution-major across levels.
 
 """
-    H3Cell(id::UInt64) <: AbstractCellIndex
+    H3Cell(id::UInt64) <: AbstractCellID
 
 H3's `UInt64` cell encoding, with resolution in bits 52–55. [`level`](@ref)
 reads that field and [`rawid`](@ref) returns the libh3-compatible value.
 Unsigned comparison is `(base cell, digit path)` order within a level and
 resolution-major across levels; deleted pentagon paths are absent.
 """
-struct H3Cell <: AbstractCellIndex
+struct H3Cell <: AbstractCellID
     id::UInt64
 end
 
@@ -68,11 +68,3 @@ Whether `c` is one of the twelve pentagons at its resolution — the cells with
 five neighbours and six children instead of six and seven.
 """
 ispentagon(c::H3Cell) = H3Native.is_pentagon(c.id)
-
-"""
-    basecell(c::H3Cell) -> Int
-
-The `0:121` base cell `c` descends from: bits 45-51 of the index, and the
-major key of the canonical order.
-"""
-basecell(c::H3Cell) = H3Native.get_base_cell(c.id)

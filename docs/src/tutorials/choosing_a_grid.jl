@@ -27,7 +27,7 @@ fig                                                                            #
 # resolutions. Choose a system for its cell geometry and compatibility with
 # your data, then choose a level for the cell size you need.
 #
-# This tutorial compares the global systems, finds a level from a size in metres,
+# This tutorial compares the global systems, finds a level from a cell size,
 # and checks the coordinate convention used to locate cells. The globes above
 # show cells roughly 800 km across. This tutorial compares five systems;
 # the [DGGS gallery](../all_dggs.md) shows the supported global systems.
@@ -62,11 +62,11 @@ using Statistics
 #
 # | level | IGeo7 | A5 | H3 | HEALPix | ISEA4R |
 # |---|---|---|---|---|---|
-# | 0 | 6520 km | 6524 km | 2026 km | 6520 km | 7142 km |
-# | 1 | 2721 km | 2917 km | 776 km | 3260 km | 3571 km |
-# | 2 | 1021 km | 1459 km | 298 km | 1630 km | 1786 km |
-# | 3 | 386 km | 729 km | 113 km | 815 km | 893 km |
-# | 4 | 146 km | 365 km | 43 km | 408 km | 446 km |
+# | 0 | 6520 km | 6520 km | 2045 km | 6520 km | 7142 km |
+# | 1 | 2662 km | 2916 km | 778 km | 3260 km | 3571 km |
+# | 2 | 1018 km | 1458 km | 294 km | 1630 km | 1786 km |
+# | 3 | 386 km | 729 km | 111 km | 815 km | 893 km |
+# | 4 | 146 km | 364 km | 42 km | 408 km | 446 km |
 # | 5 | 55 km | 182 km | 16 km | 204 km | 223 km |
 # | 6 | 21 km | 91 km | 6 km | 102 km | 112 km |
 # | 7 | 8 km | 46 km | 2 km | 51 km | 56 km |
@@ -76,13 +76,13 @@ using Statistics
 #
 # ## Find the level for a cell size
 #
-# `cellsize(sys, level)` is the typical cell width in metres, the side of a
-# square with the median cell's area:
+# `cellsize(sys, level)` is a ballpark cell width, the side of a square with
+# the mean cell's area. It is in the radius unit of the system's manifold:
 
 DGG.cellsize(DGG.IGeo7System(), 5)
 
 # Use `levelfor` to choose the closest available level. It accepts a size in
-# metres, a raster, or another grid:
+# that same unit, a raster, or another grid:
 
 DGG.levelfor(DGG.IGeo7System(), 25_000)
 
@@ -100,14 +100,14 @@ DGG.levelfor(DGG.IGeo7System(), 25_000)
 # Compare the two rules at Zürich:
 
 igeo7 = DGG.levelgrid(DGG.IGeo7System(), 4)
-zurich = DGG.cellat(igeo7, 8.5, 47.4)
+zurich = DGG.cell_id(igeo7, DGG.cellat(igeo7, 8.5, 47.4))
 (DGG.neighborcount(igeo7, zurich; connectivity = DGG.Edge()),
  DGG.neighborcount(igeo7, zurich; connectivity = DGG.Vertex()))
 
 #
 
 healpix = DGG.levelgrid(DGG.HEALPixSystem(), 4)
-diamond = DGG.cellat(healpix, 8.5, 47.4)
+diamond = DGG.cell_id(healpix, DGG.cellat(healpix, 8.5, 47.4))
 (DGG.neighborcount(healpix, diamond; connectivity = DGG.Edge()),
  DGG.neighborcount(healpix, diamond; connectivity = DGG.Vertex()))
 
@@ -175,7 +175,7 @@ end
 #
 # | | verbs |
 # |---|---|
-# | read at geodetic latitude | `cell_boundary`, `cell_centroid`, `cell_area`, `cell_cap` |
+# | read at geodetic latitude | `cell_boundary`, `cell_centroid`, `cell_area`, `cell_extent` |
 # | takes its query point at geodetic latitude | `cellat` |
 # | forwarded unchanged | cell ids, `level`, `neighbors`, `ring`, `parent`, `children`, ordering |
 #
@@ -195,7 +195,8 @@ maximum(abs, shift)
 maximum(abs, shift) * 111.2   # a degree of latitude is about 111.2 km
 
 # A 14 km shift crosses a cell boundary once the cells are smaller than that.
-# Zürich at 8 km cells lands in a different cell on each grid:
+# Zürich at 8 km cells lands in a different cell on each grid (the two grids
+# number their cells alike, so the indices compare):
 
 level = DGG.levelfor(sys, 10_000)
 DGG.cellat(DGG.levelgrid(sys, level), 8.5, 47.4),

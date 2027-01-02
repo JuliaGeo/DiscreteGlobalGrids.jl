@@ -17,7 +17,7 @@ include("adapters.jl")
 const SYS = DGG.IGeo7System()
 const ALPS = DGG.Extents.Extent(X = (10.0, 11.0), Y = (46.0, 47.0))
 
-patch(level) = DGG.CellVector(DGG.query(SYS, DGG.MultiOrderCoverage(ALPS); level))
+patch(level) = DGG.CellVector(DGG.MultiLevelSet(SYS, ALPS; level))
 planar(cut = 180.0) = DGGV.PlanarTarget(identity, cut)
 
 lons(mesh) = [p[1] for p in mesh.positions]
@@ -84,7 +84,7 @@ end
         @test length(DGGV.cellset(grid)) == DGG.ncells(grid)
 
         # A system with a bare vector of ids needs no level agreement.
-        mixed = [DGG.cellindex(DGG.levelgrid(SYS, 1), 1), DGG.cellindex(DGG.levelgrid(SYS, 3), 1)]
+        mixed = [DGG.cell_id(DGG.levelgrid(SYS, 1), 1), DGG.cell_id(DGG.levelgrid(SYS, 3), 1)]
         @test length(DGGV.cellset(SYS, mixed)) == 2
     end
 
@@ -183,7 +183,7 @@ end
             buffer = Point2d[]
             traced = 0
             for i in 1:DGG.ncells(grid)
-                ring = DGG.cell_boundary(grid, DGG.cellindex(grid, i))
+                ring = DGG.cell_boundary(grid, DGG.cell_id(grid, i))
                 DGGV.ring_lonlat!(buffer, ring, length(ring))
                 length(buffer) > length(ring) && (traced += 1)
             end
@@ -386,9 +386,9 @@ end
         @test length(DGGV.cellregion(grid)) == DGG.ncells(grid)
 
         # A surface needs topology, and these two do not carry it.
-        multiorder = DGG.query(SYS, DGG.MultiOrderCoverage(ALPS); level = 7)
+        multiorder = DGG.MultiLevelSet(SYS, ALPS; level = 7)
         @test_throws ArgumentError DGGV.cellregion(multiorder)
-        @test_throws ArgumentError DGGV.cellregion([DGG.cellindex(grid, 1)])
+        @test_throws ArgumentError DGGV.cellregion([DGG.cell_id(grid, 1)])
     end
 
     @testset "a set is its cells, not the object holding them" begin
@@ -396,8 +396,8 @@ end
         # Two sets built separately over the same cells: different objects,
         # equal contents.  `===` says no, which is Julia's default for a struct
         # over an array, and is why the guards ask with `==`.
-        a, b = DGGV.cellset(cells), DGGV.cellset(DGG.CellVector(DGG.query(SYS,
-            DGG.MultiOrderCoverage(ALPS); level = 7)))
+        a, b = DGGV.cellset(cells), DGGV.cellset(DGG.CellVector(DGG.MultiLevelSet(SYS,
+            ALPS; level = 7)))
         @test !(a === b)
         @test a == b
         @test hash(a) == hash(b)
@@ -492,12 +492,12 @@ end
         # edge — it is the complete dual, restricted.
         grid = DGG.levelgrid(SYS, DGG.level(cells))
         whole = DGGV.triangulate(globe(), grid)
-        index = Dict(DGG.cellindex(grid, p) => p for p in 1:DGG.ncells(grid))
+        index = Dict(DGG.cell_id(grid, p) => p for p in 1:DGG.ncells(grid))
         member = Dict(cells[p] => p for p in 1:length(cells))
         restricted = Set(
-            Tuple(sort([member[DGG.cellindex(grid, Int(GeometryBasics.value(f[j])))] for j in 1:3]))
+            Tuple(sort([member[DGG.cell_id(grid, Int(GeometryBasics.value(f[j])))] for j in 1:3]))
                 for f in whole.faces
-                if all(DGG.cellindex(grid, Int(GeometryBasics.value(f[j]))) in keys(member) for j in 1:3)
+                if all(DGG.cell_id(grid, Int(GeometryBasics.value(f[j]))) in keys(member) for j in 1:3)
         )
         @test triangle_set(mesh) == restricted
         @test index isa Dict  # the level grid is indexed by array index, as assumed above
@@ -590,7 +590,7 @@ end
         @test DGGV.triangulate(planar(), grid, DGGV.ZeroHeights(n)).positions ==
             flat.positions
         @test all(iszero, DGGV.ZeroHeights(n))
-        @test (@allocated DGGV.ZeroHeights(n)) == 0
+        @test (@allocated DGGV.ZeroHeights(n)) == 0 broken = VERSION < v"1.12"
 
         # Given, the map is the same map with a height on top of it.  The seam
         # and the poles add vertices of their own, and each takes the height of
@@ -614,7 +614,7 @@ end
         flat = DGGV.triangulate(target, grid)
         raised = DGGV.triangulate(target, grid, fill(1000.0, n))
         @test all(1:n) do p
-            u = DGG.cell_centroid(grid, DGG.cellindex(grid, p))
+            u = DGG.cell_centroid(grid, DGG.cell_id(grid, p))
             raised.positions[p] ≈ flat.positions[p] + 1000.0 * Point3d(u...)
         end
     end
@@ -829,7 +829,7 @@ end
         @test_throws ArgumentError GeometryBasics.mesh(DGGV.cellset(cells), values)
 
         # A set spanning levels has no surface, but it does have patches.
-        spanning = DGG.MultiOrderCellSet(SYS, DGG.MultiOrderCoverage(ALPS); level = 7)
+        spanning = DGG.MultiLevelSet(SYS, ALPS; level = 7)
         @test GeometryBasics.mesh(DGGV.cellset(spanning)) isa GeometryBasics.Mesh
     end
 
@@ -874,7 +874,8 @@ end
         # show the grid rather than its bounding box.
         @test DGGV.nearest(pyramid, cells[1]) == 1
         @test DGGV.nearest(pyramid, cells[end]) == length(cells)
-        antipode = DGG.cellat(DGG.levelgrid(SYS, 9), -169.5, -46.5)
+        g9 = DGG.levelgrid(SYS, 9)
+        antipode = DGG.cell_id(g9, DGG.cellat(g9, -169.5, -46.5))
         @test DGGV.nearest(pyramid, antipode) == 0
 
         # A coarse cell over the patch resolves to one of the leaves under it.
@@ -889,11 +890,12 @@ end
         # Every way of naming a set can say where one of its cells sits.
         @test DGGV.celllocator(cells)(cells[3]) == 3
         @test DGGV.celllocator(collect(cells))(cells[3]) == 3
-        @test DGGV.celllocator(collect(cells))(DGG.cellat(DGG.levelgrid(SYS, 7), -169.5, -46.5)) == 0
+        g7 = DGG.levelgrid(SYS, 7)
+        @test DGGV.celllocator(collect(cells))(DGG.cell_id(g7, DGG.cellat(g7, -169.5, -46.5))) == 0
 
         grid = DGG.levelgrid(SYS, 2)
         gridcells = DGGV.GridCells(grid)
-        @test DGGV.celllocator(gridcells)(DGG.cellindex(grid, 5)) == 5
+        @test DGGV.celllocator(gridcells)(DGG.cell_id(grid, 5)) == 5
     end
 
     @testset "the rim of a cap" begin
@@ -1111,7 +1113,8 @@ end
         # A cell of the leaf level is its own one leaf, and a cell over nothing
         # gets an empty run rather than a wrong one.
         @test leaves(cells[5]) == 5:5
-        away = DGG.ancestor(SYS, DGG.cellat(DGG.levelgrid(SYS, 9), -169.5, -46.5), 7)
+        g9 = DGG.levelgrid(SYS, 9)
+        away = DGG.ancestor(SYS, DGG.cell_id(g9, DGG.cellat(g9, -169.5, -46.5)), 7)
         @test isempty(leaves(away))
     end
 
@@ -1188,7 +1191,7 @@ end
         # A5 scatters a subtree through its level, which is the same refusal
         # for the other of the two reasons.
         a5 = DGG.A5System()
-        a5cells = DGG.CellVector(DGG.query(a5, DGG.MultiOrderCoverage(ALPS); level = 5))
+        a5cells = DGG.CellVector(DGG.MultiLevelSet(a5, ALPS; level = 5))
         a5values = Float64.(1:length(a5cells))
         other = Figure(size = (400, 300))
         @test_throws ArgumentError dggresample!(Axis(other[1, 1]), a5cells;

@@ -13,10 +13,10 @@
 
 # Square-walk hooks. Morton orientation is `0x0` on every diamond, which is the
 # family default, so only the codec pair is written here.
-DGG.lattice_decode(sys::ISEA4RSystem, c::DGG.LevelIndex) =
-    morton_to_xyd(c.index, DGG.nside(DGG.level(c)))
+DGG.lattice_decode(sys::ISEA4RSystem, c::DGG.LevelCell) =
+    morton_to_xyd(c.cell_number, DGG.nside(DGG.level(c)))
 
 DGG.lattice_cell(sys::ISEA4RSystem, l::Int, ix::Integer, iy::Integer,
-    diamond::Integer) = DGG.LevelIndex(l, xyd_to_morton(ix, iy, diamond, DGG.nside(l)))
+    diamond::Integer) = DGG.LevelCell(l, xyd_to_morton(ix, iy, diamond, DGG.nside(l)))
 
 DGG.face_orientation(sys::ISEA4RSystem, diamond::Integer) = 0x0

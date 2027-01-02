@@ -6,8 +6,8 @@ module CellCornersTests
 
 using Test
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: systems, levelgrid, ncells, cellindex, cell_boundary,
-    cell_corners, LevelIndex
+using DiscreteGlobalGrids: systems, levelgrid, ncells, cell_id, cell_boundary,
+    cell_corners, LevelCell
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel
@@ -17,18 +17,18 @@ const LEVEL = 2
 function sample_cells(grid, n::Int)
     total = ncells(grid)
     step = max(1, total ÷ n)
-    return [cellindex(grid, i) for i in 1:step:total]
+    return [cell_id(grid, i) for i in 1:step:total]
 end
 
 # The corner cells of every HEALPix base pixel at `LEVEL`.
 function healpix_base_corner_cells()
     nside = 2^LEVEL
-    return [LevelIndex(LEVEL, DGG.HEALPix.xyf_to_nested(ix, iy, face, nside))
+    return [LevelCell(LEVEL, DGG.HEALPix.xyf_to_nested(ix, iy, face, nside))
             for face in 0:11 for ix in (0, nside - 1) for iy in (0, nside - 1)]
 end
 
 igeo7_pentagons(grid) =
-    [c for c in (cellindex(grid, i) for i in 1:ncells(grid)) if DGG.IGeo7.is_pentagon(c)]
+    [c for c in (cell_id(grid, i) for i in 1:ncells(grid)) if DGG.IGeo7.is_pentagon(c)]
 
 # The corner count each system's cells have; a set where it varies by cell.
 expected_corners(::DGG.HEALPixSystem) = (4,)
@@ -74,7 +74,7 @@ end
 
     @testset "A5 level 1 triangles" begin
         grid = levelgrid(DGG.A5System(), 1)
-        cells = [cellindex(grid, i) for i in 1:ncells(grid)]
+        cells = [cell_id(grid, i) for i in 1:ncells(grid)]
         @test all(length(cell_corners(grid, c)) == 3 for c in cells)
         check_corners(grid, cells)
     end
@@ -82,7 +82,7 @@ end
     @testset "PartialGrid forwards to its complete grid" begin
         sys = DGG.HEALPixSystem()
         grid = levelgrid(sys, LEVEL)
-        held = [cellindex(grid, i) for i in 1:5:ncells(grid)]
+        held = [cell_id(grid, i) for i in 1:5:ncells(grid)]
         pg = DGG.PartialGrid(sys, LEVEL, held)
         for c in held
             @test length(cell_corners(pg, c)) == 4
@@ -99,9 +99,9 @@ end
     @testset "corner cells stay on the stack" begin
         for sys in (DGG.HEALPixSystem(), DGG.ISEA4RSystem())
             grid = levelgrid(sys, LEVEL)
-            c = cellindex(grid, 1)
+            c = cell_id(grid, 1)
             cell_corners(grid, c)
-            @test @allocated(cell_corners(grid, c)) == 0 skip = VERSION < v"1.12"
+            @test @allocated(cell_corners(grid, c)) == 0 broken = VERSION < v"1.12"
         end
     end
 end

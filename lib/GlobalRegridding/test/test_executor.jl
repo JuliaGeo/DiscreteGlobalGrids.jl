@@ -14,7 +14,7 @@ end
 CountingMethod(; kw...) = CountingMethod(ToyDiagonalMethod(; kw...), 0)
 
 function buildweights!(coo::WeightCOO, method::CountingMethod,
-    dst_space::RegridSpace, dst_inds, src_space::RegridSpace, src_inds)
+    dst_space, dst_inds, src_space, src_inds)
     countbuild!(method)
     return buildweights!(coo, method.inner, dst_space, dst_inds, src_space, src_inds)
 end
@@ -57,10 +57,10 @@ end
         holed[5, 1] = NaN
         punched = regrid(holed; kw...)
 
-        # Unrelated NaNs do not affect valid destinations.
+        # Unrelated NaNs do not affect destinations whose sources have data.
         kept = setdiff(1:n, holes)
         @test punched[kept] ≈ whole[kept]
-        # All-invalid destinations are blanked.
+        # Destinations whose sources all lack data are blanked.
         @test all(isnan, punched[holes])
 
         # `missing` in, `missing` out.
@@ -80,7 +80,7 @@ end
         field = rand(6, 3) .+ 1
         method = ToyDiagonalMethod(; scale = 2.0, withdenom = false)
 
-        # Blocks without denominators still normalize by valid row weight.
+        # Blocks without denominators still normalize by the row weight that has data.
         weighted = regrid(field; to = space, from = space, method,
             missingpolicy = Weighted(0.5))
         extensive = regrid(field; to = space, from = space, method,
@@ -169,7 +169,7 @@ end
                     missingval = -9999.0); rkw...)), flat(regrid(nanned; rkw...))))
         end
 
-        # Declared integer sentinels force a validity scan.
+        # Declared integer sentinels force a has-data scan.
         ints = rand(1:100, 6, 3)
         ints[2, 2] = -9999
         ikw = (; to = space, from = space, method = ToyDiagonalMethod(),
@@ -296,8 +296,8 @@ end
 
         GR.applyblock!(num, cover, block, x, nothing, ref)
         @test (@allocated GR.applyblock!(num, cover, block, x, nothing, ref)) <= 128
-        GR.applyblock!(num, cover, block, x, x, ref)
-        @test (@allocated GR.applyblock!(num, cover, block, x, x, ref)) <= 128
+        GR.applyblock!(num, cover, block, x, GR.CheckSource(), ref)
+        @test (@allocated GR.applyblock!(num, cover, block, x, GR.CheckSource(), ref)) <= 128
     end
 
     @testset "one reference vector lives in the final block" begin
@@ -381,7 +381,7 @@ end
         first = copy(dst)
         # Two accumulators and no third vector: a per-application reference would
         # cost another `8 * nwide` bytes on top.
-        @test (@allocated GR.applyplan!(dst, plan, src)) < 3 * 8 * nwide skip = VERSION < v"1.12"
+        @test (@allocated GR.applyplan!(dst, plan, src)) < 3 * 8 * nwide
         @test dst == first
     end
 
@@ -398,7 +398,7 @@ end
             src[9] = NaN
             num = zeros(3)
             cover = zeros(3)
-            GR.applyblock!(num, cover, block, src, src)
+            GR.applyblock!(num, cover, block, src, GR.CheckSource())
             dense = Matrix(W)
             @test num ≈ dense * map(x -> isnan(x) ? 0.0 : x, src)
             @test cover ≈ dense * map(x -> isnan(x) ? 0.0 : 1.0, src)
@@ -410,6 +410,54 @@ end
             GR.applyblock!(n2, c2, block, clean)
             @test n2 ≈ dense * clean
             @test c2 ≈ vec(sum(dense; dims = 2))
+        end
+    end
+
+    @testset "Bool sources and Bool masks" begin
+        # `false` is data to an area-weighted mean, `missing` is not.
+        coarse = ToyLonLatSpace(3, 3)
+        bools = Array{Union{Missing,Bool}}([isodd(i + j) for i in 1:6, j in 1:3])
+        bools[2, 2] = missing
+        numbers = map(x -> ismissing(x) ? missing : Float64(x), bools)
+        for policy in (Weighted(0.5), Weighted(0.0), Extensive()), lazy in (false, true)
+            kw = (; to = coarse, from = space, method = Conservative(),
+                missingpolicy = policy, lazy)
+            @test all(isequal.(collect(regrid(bools; kw...)), collect(regrid(numbers; kw...))))
+        end
+        mean = regrid(bools; to = coarse, from = space, method = Conservative())
+        @test mean[1] ≈ 0.5
+
+        # A separate mask leaves out the cells it marks `false`, and the source's
+        # own gaps with them, over sparse, very sparse and dense weights.
+        W = SparseArrays.sparse([1, 1, 1, 2, 3], [1, 2, 3, 2, 4], ones(5), 3, 4)
+        wide = SparseArrays.sparse([1, 1, 1, 2, 3], [1, 2, 3, 2, 4], ones(5), 3, 20_000)
+        @test GR._walknonzeros(wide)
+        # Measured in a function, where the argument types are known.
+        allocated(num, cover, block, src, mask) =
+            @allocated GR.applyblock!(num, cover, block, src, mask)
+        for weights in (W, Matrix(W), wide)
+            block = WeightBlock(weights, nothing)
+            pad = zeros(size(weights, 2) - 4)
+            mask = [true, false, true, true, (pad .== 0)...]
+            num, cover = zeros(3), zeros(3)
+            GR.applyblock!(num, cover, block, [2.0, 5.0, 4.0, NaN, pad...], mask)
+            @test num == [6.0, 0.0, 0.0]
+            @test cover == [2.0, 0.0, 0.0]
+
+            # The same `Bool` vector is a mask in one argument and data in the other.
+            flags = mask
+            num, cover = zeros(3), zeros(3)
+            GR.applyblock!(num, cover, block, flags, GR.CheckSource())
+            @test num == [2.0, 0.0, 1.0]
+            @test cover == [3.0, 1.0, 1.0]
+            num, cover = zeros(3), zeros(3)
+            GR.applyblock!(num, cover, block, flags, flags)
+            @test num == cover == [2.0, 0.0, 1.0]
+            for m in (flags, GR.CheckSource(), nothing)
+                allocated(num, cover, block, flags, m)
+                @test allocated(num, cover, block, flags, m) == 0
+            end
+            @test_throws "has-data mask" GR.applyblock!(num, cover, block, flags, [true])
         end
     end
 

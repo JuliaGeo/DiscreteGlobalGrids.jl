@@ -64,9 +64,6 @@ hexagon is `1/√3` and its corners bisect adjacent neighbor directions.
 """
 const CORNER_OFFS = ntuple(i -> (ecpx(UNITS[i]) + ecpx(UNITS[mod1(i + 1, 6)])) / 3, 6)
 
-"Closed-form cell areas: `HEX_AREA[r+1] = 4πR²/(10·7^r)` m²."
-const HEX_AREA = ntuple(i -> 4pi * R_AUTHALIC^2 / (10 * 7.0^(i - 1)), MAX_DIGITS)
-
 "`SIGMA_AB[d]` = axial offset of digit `d ∈ 1:6` (fused `UNITS[SIGMA_J[d]+1]`)."
 const SIGMA_AB = ntuple(d -> UNITS[SIGMA_J[d]+1], 6)
 
@@ -126,7 +123,7 @@ function _encode_lattice_rot(z::UInt64, base::Int, res::Int)
     dm = 0
     for k in 1:res
         # mulchi(a, b, k) with the chirality branch and digit tables inlined
-        # (identical arithmetic to engine.jl's mul_cbar/mul_c/sigma:
+        # (identical arithmetic to engine.jl's mul_cbar/mul_c:
         # cbar at odd levels, c at even)
         (a, b) = isodd(k) ? (2a + b, 3b - a) : (3a - b, a + 2b)
         d = _z7_digit(z, k)
@@ -276,22 +273,6 @@ function cell_boundary(z7::UInt64; closed_ring::Bool=true,
 end
 cell_boundary(z7::Unsigned; kwargs...) = cell_boundary(UInt64(z7); kwargs...)
 
-"""
-    cell_area(z7) -> Float64
-
-Cell area in square metres, closed form **[contract]**: every hexagon at
-resolution `r` has exactly `4πR²/(10·7^r)` and every pentagon exactly `5/6`
-of that (12 pentagons + `10·7^r − 10` hexagons tile the authalic sphere).
-The Snyder chart is exactly equal-area, so the closed form is the geometry
-(design Section 4.1).
-"""
-function cell_area(z7::UInt64)
-    res = _geometry_checked(z7)
-    hex = @inbounds HEX_AREA[res+1]
-    return z7_is_pentagon(z7) ? 5 * hex / 6 : hex
-end
-cell_area(z7::Unsigned) = cell_area(UInt64(z7))
-
 # ---------------------------------------------------------------------------
 # Decode
 # ---------------------------------------------------------------------------
@@ -355,10 +336,9 @@ function _decode_candidate(base::Int, u::ComplexF64, res::Int,
         z = zbase
         m = 0
         dm = 0
-        # engine.jl's decode_step chain with the chirality branch and digit
-        # tables inlined (identical arithmetic: res_cbar/res_c residue,
-        # sigma subtraction, exact div_cbar/div_c — cbar at odd levels,
-        # c at even), streaming digits directly into the Z7 word
+        # Exact fine-to-coarse decode: read each digit from the residue modulo
+        # chi_k, subtract its sigma and divide by chi_k (cbar at odd levels, c
+        # at even), streaming digits directly into the Z7 word.
         for k in res:-1:1
             if isodd(k)
                 d = @inbounds RES_TO_DIGIT_CBAR[mod(ca + 2cb, 7)+1]
@@ -450,8 +430,8 @@ end
 
 [`lonlat_to_z7`](@ref)'s decode body on a *grid-frame* unit vector: the
 containing face, its corner bases nearest-first, the three result-neutral
-search passes. Factored out so grid-frame producers — the neighbor step in
-[`_cell_neighbors`](@ref) hands over `dev_to_xyz` output directly — skip the
+search passes. Callers that already hold a grid-frame point, such as
+[`_cell_neighbors_ccw_geometric`](@ref) with its `dev_to_xyz` output, skip the
 degrees round trip and the orientation rotation.
 """
 function _xyz_to_z7(p::NTuple{3,Float64}, r::Int)
@@ -486,20 +466,6 @@ lonlat_to_cell(lon::Real, lat::Real, res::Integer; kwargs...) =
 
 # Edge neighbors are the six Eisenstein-unit steps from the physical lattice
 # point. Cone wrapping uses the center branch; pentagon duplicates are removed.
-
-"""
-    _cell_neighbors(z7) -> SmallList{6,UInt64}
-
-Canonical ids of the cells sharing an edge with `z7`, ascending: 6 for a
-hexagon and 5 for a pentagon. `gbt.jl`'s digit step answers this; the sort is
-over [`_cell_neighbors_ccw`](@ref)'s rotational order.
-
-Throws [`InvalidZ7Error`](@ref) for invalid ids and for resolution-20 ids
-(valid for prefix arithmetic, no geometry — hence no neighbors).
-"""
-function _cell_neighbors(z7::UInt64)
-    return Helpers.small_sort(_cell_neighbors_ccw(z7))
-end
 
 """
     _cell_neighbors_ccw_geometric(z7) -> SmallList{6,UInt64}
@@ -680,16 +646,6 @@ function index_to_cell(index::Integer, res::Integer)
     end
     return z
 end
-
-"""
-    lonlat_to_index(lon, lat, res; orientation=ORIENT_IDENTITY) -> Int
-
-Dense full-world index of the res-`res` cell containing `(lon, lat)`
-(degrees) — [`lonlat_to_z7`](@ref) composed with [`cell_to_index`](@ref),
-allocation-free **[contract]**.
-"""
-lonlat_to_index(lon::Real, lat::Real, res::Integer; kwargs...) =
-    cell_to_index(lonlat_to_z7(lon, lat, res; kwargs...))
 
 # --- hierarchy wrappers (geometry-side names) ------------------------------
 

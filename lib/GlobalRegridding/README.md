@@ -14,12 +14,14 @@ but meant to also support:
 - lazy and cached regridding for reuse across multidimensional datasets.
 
 
-Grids are described by the `RegridSpace` interface.  In here, we define the `RasterGrid`, which assumes longitude and latitude in degrees.
-Other packages like [DiscreteGlobalGrids.jl](../../README.md) define other spaces for their grids.
+A source or destination is any GridInterface grid (`GridInterface.isgrid`): cells, trees, chunks,
+point location and neighbours are read through GridInterface's verbs.  In here, we define the `RasterGrid`, a one-face
+`GridInterface.Structured` grid over a raster's lattice whose chunks are its DiskArrays tiles; it assumes longitude and
+latitude in degrees.  Other packages like [DiscreteGlobalGrids.jl](../../README.md) supply grids of their own.
 
 ## Quick start
 
-Use Julia 1.11 or later.  In the REPL, type:
+Use Julia 1.11 or later; the allocation-free fast paths are guaranteed on 1.12 and later. In the REPL, type:
 ```julia
 using Pkg
 Pkg.add("GlobalRegridding")
@@ -65,8 +67,8 @@ and authalic latitude conversion require an explicit chart. Projected CRSs are
 charted through Proj when both Rasters and Proj are loaded. With Rasters alone,
 CRSs requiring Proj interpretation throw an `ArgumentError`. Lookups with no CRS are assumed
 geographic; pass `native_to_unit_sphere` to chart them otherwise. For
-plain arrays, supply a source space with `from`. Put spatial dimensions first,
-in the source space's cell order.
+plain arrays, supply a source grid with `from`. Put spatial dimensions first,
+in the source grid's cell order.
 Dimensional results use the destination's axes and retain non-spatial dimensions,
 such as time.
 
@@ -82,20 +84,31 @@ such as time.
 
 See the [API docstrings](src/api.jl) for all keywords.
 
+A package whose grids need more than the GridInterface verbs extends the
+execution hooks, plain public functions with `Any` defaults whose docstrings
+state their contracts: `chunkranges` and `isknownempty` for
+storage reads; `samplerstate`, `weightsat!`, `dualcellat` and `supportradius`
+for point sampling; `chunkindex`, `candidatechunks!`, `overlappairs` and
+`locatecell` for discovery; `destinationdims`, `dimsource`, `rebuildoutput` and
+the missing-value hooks for labelling results; and `targetgrid` for a `to`
+that needs the source grid. Any other object a `to` or `from` may name, apart from a
+raster, has a `GridInterface.gridify` method.
+
 ## How it works
 
-1. Source and destination spaces describe cell geometry, cell order, and spatial
-   indexes on a common sphere.
+1. Source and destination grids describe cell geometry, cell order, chunks, and
+   spatial indexes on a common sphere through GridInterface's verbs.
 2. The method builds weights from geometry. `Conservative()` uses spherical
    polygon intersection areas; point methods use source samples.
 3. A plan applies these weights to each field or time slice. Eager plans store
    one sparse weight block. Lazy plans build and cache blocks as needed.
 
-The default `Weighted(0.5)` policy returns means normalized by valid source
-weight. It marks results as missing when valid weight falls below 50% of the
-source-covered weight, or no valid weight remains. `missing`, `NaN`, and declared
-nodata values do not contribute. `Extensive()` returns unnormalized weighted
-sums; with `Conservative()`, these represent integrals over valid source coverage.
+The default `Weighted(0.5)` policy returns means normalized by the weight
+of the source cells that have data. It marks results as missing when that weight
+falls below 50% of the source-covered weight, or is zero. `missing`, `NaN`, and
+declared nodata values do not contribute. `Extensive()` returns unnormalized weighted
+sums; with `Conservative()`, these represent integrals over the source
+cells that have data.
 
 Chunked sources default to lazy execution; set `lazy = true` to request it
 explicitly. A chunk dependency graph identifies which source chunks each

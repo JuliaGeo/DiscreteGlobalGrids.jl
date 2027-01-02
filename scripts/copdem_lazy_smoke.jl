@@ -24,7 +24,7 @@ function smoke()
         "Copernicus_DSM_COG_30_N60_00_E010_00_DEM",
         "Copernicus_DSM_COG_30_S90_00_E000_00_DEM",
     ]
-    ordinals = [Int(stemtile(sys, stem).index) for stem in stems]
+    ordinals = [Int(stemtile(sys, stem).cell_number) for stem in stems]
     listedset = Set(listed)
     check_smoke("all three smoke tiles are listed", all(in(listedset), ordinals))
 
@@ -56,7 +56,7 @@ function smoke()
     println("\nDecoded real tiles:")
     for (stem, ordinal) in zip(stems, ordinals)
         vals = loadtile(provider, ordinal)
-        tile = DGG.LevelIndex(0, ordinal)
+        tile = DGG.LevelCell(0, ordinal)
         lat, _ = CD.tilecorner(sys, tile)
         dims = (Int(CD.ncols_at(sys, lat)), Int(CD.lat_intervals(sys)))
         finite = count(isfinite, vals)
@@ -86,13 +86,13 @@ function smoke()
     g5 = DGG.levelgrid(sys7, 5)
     columns = covering_chunks(sys7, sys, [tile], 5)
     target = (6.5, 0.5)
-    distance(cpos) = let c = DGG.cellindex(g5, cpos),
+    distance(cpos) = let c = DGG.cell_id(g5, cpos),
                          ll = US.GeographicFromUnitSphere()(DGG.cell_centroid(g5, c))
         (ll[1] - target[1])^2 + (ll[2] - target[2])^2
     end
     column = columns[argmin(distance.(columns))]
-    ancestor = DGG.cellindex(g5, column)
-    dstgrid = DGG.subtree(sys7, ancestor, 12)
+    ancestor = DGG.cell_id(g5, column)
+    dstgrid = DGG.descendant_grid(sys7, ancestor, 12)
     dstspace = DGG.DGGSpace(dstgrid; chunklevel = 5)
     vals = Float32[]
     elapsed = @elapsed begin

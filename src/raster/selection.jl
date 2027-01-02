@@ -9,7 +9,7 @@ function _raster_boundary(boundary)
 end
 
 _raster_predicate(boundary) =
-    boundary === :center ? Engine.CentroidCovered() :
+    boundary === :center ? GridInterface.CentroidIn(nothing) :
     boundary === :inside ? DE9IM.Within(nothing) : DE9IM.Intersects(nothing)
 
 function _raster_shape(shape)
@@ -60,7 +60,7 @@ function _raster_empty_geometry(geom)
 end
 _raster_empty_geometry(::Union{Extents.Extent,GO.UnitSpherical.SphericalCap}) = false
 
-function _raster_indices(grid::AbstractGrid, geom; boundary=:center, shape=nothing)
+function _raster_indices(grid, geom; boundary=:center, shape=nothing)
     boundary = _raster_boundary(boundary)
     shape = _raster_shape(shape)
     (ismissing(geom) || geom === nothing) && return Int[]
@@ -80,7 +80,7 @@ function _raster_indices(grid::AbstractGrid, geom; boundary=:center, shape=nothi
     if trait isa Union{GI.PointTrait,GI.MultiPointTrait}
         out = Int[]
         for point in (trait isa GI.PointTrait ? (geom,) : GI.getpoint(geom))
-            i = localindex(grid, Fallbacks.query_point(point))
+            i = cellat(grid, Fallbacks.query_point(point))
             i === nothing || push!(out, i)
         end
         return sort!(unique!(out))
@@ -94,13 +94,13 @@ end
 
 # Extents use the query API's densified longitude/latitude outline. Polar
 # full-longitude extents have a native spherical-cap representation instead.
-function _raster_indices(grid::AbstractGrid, extent::Extents.Extent;
+function _raster_indices(grid, extent::Extents.Extent;
         boundary=:center, shape=nothing)
     shape === nothing || throw(ArgumentError("shape overrides require a GeoInterface geometry"))
     return _raster_indices(grid, Engine._extent_target(extent); boundary)
 end
 
-function _raster_indices(grid::AbstractGrid, cap::GO.UnitSpherical.SphericalCap;
+function _raster_indices(grid, cap::GO.UnitSpherical.SphericalCap;
         boundary=:center, shape=nothing)
     shape === nothing || throw(ArgumentError("shape overrides require a GeoInterface geometry"))
     return Engine._query_indices(grid, _raster_predicate(_raster_boundary(boundary)),

@@ -29,7 +29,7 @@ import DimensionalData as DD
 import DiskArrays
 import Extents
 using DiscreteGlobalGrids: IGeo7System, Cells, CellLookup, CellVector,
-    DGGSFormatError, SubzoneLayout, cellindex, children, columncell, columnindex,
+    DGGSFormatError, SubzoneLayout, cell_id, children, columncell, columnindex,
     columnlength, columnindices, dggread, dggwrite, dggwrite!, levelgrid,
     ncells, rootcells, subzone_cellvector, subzonestore
 

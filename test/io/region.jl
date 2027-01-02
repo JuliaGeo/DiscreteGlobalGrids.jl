@@ -23,7 +23,7 @@ end
 if HAS_ZARR
 
 import DimensionalData as DD
-using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, levelgrid, cellindex,
+using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, levelgrid, cell_id,
     ncells, Cells, CellVector, CellLookup, ChunkedCellLookup, dggread, dggwrite,
     mapneighbors, region, halo, border, interior, adjacency, PartialGrid
 using DiscreteGlobalGrids.Engine: nwindows, windows
@@ -67,8 +67,8 @@ function same_region(label, A, B)
         @test adjacency(got) == adjacency(want)
         pg, pgw = PartialGrid(got), PartialGrid(want)
         @test DGG.ncells(pg) == DGG.ncells(pgw)
-        @test [cellindex(pg, i) for i in 1:DGG.ncells(pg)] ==
-              [cellindex(pgw, i) for i in 1:DGG.ncells(pgw)]
+        @test [cell_id(pg, i) for i in 1:DGG.ncells(pg)] ==
+              [cell_id(pgw, i) for i in 1:DGG.ncells(pgw)]
 
         f = (c, nbrs) -> length(nbrs) * DGG.localindex(c)
         @test mapneighbors(f, got) == mapneighbors(f, want)
@@ -83,7 +83,7 @@ end
         grid = levelgrid(sys, L)
         # Holes and separated runs: enough stored intervals that the merge is
         # exercised, and enough boundary that the halo is not trivial.
-        cells = [cellindex(grid, p) for p in [50:149; 399:399; 699:848; 2000:2400]]
+        cells = [cell_id(grid, p) for p in [50:149; 399:399; 699:848; 2000:2400]]
 
         A, B = roundtrip(dir, "ranges.zarr", sys, L, cells; encoding=:ranges)
         same_region("ranges", A, B)
@@ -93,7 +93,7 @@ end
         same_region("dense", A, B)
 
         # Implicit needs the whole level, which is also the single-window case.
-        whole = [cellindex(grid, p) for p in 1:ncells(grid)]
+        whole = [cell_id(grid, p) for p in 1:ncells(grid)]
         A, B = roundtrip(dir, "implicit.zarr", sys, L, whole; encoding=:implicit)
         same_region("implicit, the whole level", A, B)
         @test nwindows(windows(region(DD.lookup(B, Cells)))) == 1
@@ -102,7 +102,7 @@ end
         # the system's.
         hsys, hL = HEALPixSystem(), 3
         hgrid = levelgrid(hsys, hL)
-        hcells = [cellindex(hgrid, p) for p in [10:200; 400:600]]
+        hcells = [cell_id(hgrid, p) for p in [10:200; 400:600]]
         A, B = roundtrip(dir, "hpx.zarr", hsys, hL, hcells; encoding=:ranges)
         same_region("HEALPix, ranges", A, B)
     end

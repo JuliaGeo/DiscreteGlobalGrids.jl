@@ -5,20 +5,21 @@ CurrentModule = DiscreteGlobalGrids
 ```
 
 Use this interface to locate cells, read their geometry and navigate between
-levels. An [`AbstractGrid`](@ref) is a finite collection of cells; an
+levels. A grid is a finite collection of cells and a GridInterface grid; an
 [`AbstractHierarchicalGridSystem`](@ref) defines grids and their hierarchy.
 [`levelgrid`](@ref) returns one complete level of a system.
 
-A bare `Int` addresses a local position in `1:ncells(grid)`. An
-[`AbstractCellIndex`](@ref) identifies a cell and carries its level. Keep
-that distinction when working with subsets, where local positions change.
+A bare `Int` addresses a local index in `1:ncells(grid)`. An
+[`AbstractCellID`](@ref) identifies a cell and carries its level. Keep
+that distinction when working with subsets, where local indices change.
 [Grids and cell indices](../abstractions.md) introduces these concepts.
 The [architecture guide](../architecture.md) explains the design.
 
 ## What a grid answers
 
 Locate a cell with longitude and latitude in degrees. Geometry methods return
-unit-sphere points, and `cell_area` returns steradians. Convert a point to
+unit-sphere points. `cell_area` is in the square of the radius unit of the
+grid's manifold (see [The manifold is the unit of length](@ref)). Convert a point to
 geographic coordinates when the next consumer expects longitude and latitude:
 
 ```@example grid-basics
@@ -26,7 +27,8 @@ import DiscreteGlobalGrids as DGG
 import GeometryOps as GO
 sys = DGG.HEALPixSystem()
 grid = DGG.levelgrid(sys, 2)
-cell = DGG.cellat(grid, 8.5, 47.4)
+i = DGG.cellat(grid, 8.5, 47.4)        # an index into 1:ncells(grid)
+cell = DGG.cell_id(grid, i)            # the typed cell id
 togeographic = GO.GeographicFromUnitSphere()
 centroid_lonlat = togeographic(DGG.cell_centroid(grid, cell))
 boundary_lonlat = togeographic.(DGG.cell_boundary(grid, cell))
@@ -43,7 +45,7 @@ levelgrid
 cell_boundary
 cell_corners
 cell_centroid
-cell_polygon
+cell_geometry
 cell_area
 cell_extent
 cellat
@@ -53,9 +55,9 @@ level
 
 ## Cell size, and choosing a level
 
-`cellsize` measures a typical cell width in metres; `levelfor` finds the
-closest level for a requested width or another dataset's resolution. Both take
-an `over` area of interest, within which `levelfor` measures both sides.
+`cellsize` is a ballpark cell width, in the radius unit of the grid's
+manifold; `levelfor` finds the closest level for a requested width or another
+dataset's resolution. Use `cell_area` to measure a cell.
 
 ```@docs
 cellsize
@@ -71,15 +73,15 @@ Larger level numbers mean finer cells. Choose the output needed by your task:
 | `parent(sys, cell)` / `children(sys, cell)` | Immediate coarser / finer relatives |
 | `ancestor(sys, cell, l)` | One ancestor at `l <= level(cell)` |
 | `descendants(sys, cell, l)` | All descendants at `l >= level(cell)` |
-| `descendant_range(sys, cell, l)` | Their complete-level positions, only with sorted subtrees |
-| `subtree(sys, cell, l)` | A regional grid holding those descendants |
+| `descendant_range(sys, cell, l)` | Their complete-level indices, only with sorted subtrees |
+| `descendant_grid(sys, cell, l)` | A regional grid holding those descendants |
 
 ```@example grid-basics
 coarse = parent(sys, cell)
 leaves = DGG.descendants(sys, coarse, 3)
-positions = DGG.descendant_range(sys, coarse, 3)
-regional = DGG.subtree(sys, coarse, 3)
-@assert length(leaves) == length(positions) == DGG.ncells(regional)
+indices = DGG.descendant_range(sys, coarse, 3)
+regional = DGG.descendant_grid(sys, coarse, 3)
+@assert length(leaves) == length(indices) == DGG.ncells(regional)
 (; parent_level=DGG.level(coarse), fine_cells=length(leaves))
 ```
 
@@ -91,10 +93,9 @@ See [Region boundaries](boundaries.md) to compute on a subtree region.
 
 ```@docs
 levels
-maxlevel
 rootcells
 children
-Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellIndex)
+Base.parent(::AbstractHierarchicalGridSystem, ::AbstractCellID)
 ancestor
 descendants
 descendant_range
@@ -102,27 +103,27 @@ descendant_range
 
 ## Trees over a grid
 
-[`treeify`](@ref ConservativeRegridding.Trees.treeify) exposes a grid as a spatial tree for queries and regridding.
-Hierarchical grids can use their existing parent/child structure and compute
-node geometry as the traversal needs it.
+[`treeify`](@ref) exposes a grid as a spatial tree for queries and regridding.
+A hierarchical grid's tree is its system's own hierarchy, built in O(1), with
+node geometry computed as the traversal reaches it. `treeify(grid, n)` puts up
+to `n` cells in a leaf, and GridInterface's `subtree(grid, cells)` restricts
+that tree to a subset by index spans. [Trees](../architecture.md#Trees)
+describes the hooks behind both.
 
 ```@docs
 treeify
-getcell
 ```
 
 ## Identifiers
 
 ```@docs
-cellindex
+cell_id
 localindex
 globalindex
-LevelIndex
-cellid
+LevelCell
 rawid
-reindex
-cellindextype
-cellindextypes
+convertid
+cellidtypes
 ```
 
 ## Grids that stand for a system
@@ -142,15 +143,38 @@ AuthalicGrid
 ## The types the contract is stated in
 
 ```@docs
-AbstractGrid
 PartialGrid
-AbstractHierarchicalGridSystem
 AbstractQuadFaceGridSystem
-AbstractCellIndex
+AbstractCellID
 ```
 
 Implementation traits and traversal helpers are in the
 [Grid extension reference](../internals/grid-contracts.md).
+
+## The manifold is the unit of length
+
+Every system holds a manifold, and every grid of it — a level grid, a subset, a
+multi-level set, a dual — reports that manifold from `best_manifold`. Its
+radius is the unit every measure is in: `cell_area` in `radius²`, `cellsize`
+and the widths `levelfor` takes in `radius`. Each shipped system
+stores its manifold in a `manifold` field, whose constructor default is
+`Spherical()` as GeometryOpsCore constructs it (so its radius is GeometryOpsCore's
+default, the Earth's mean radius in metres); pass a different manifold to work
+in other units.
+
+`GeometryOpsCore.best_manifold(sys)` is a required method of a system. There is
+no fallback: a system that does not define it throws an `ArgumentError` that
+names the method to write.
+
+```@example grid-basics
+import GeometryOpsCore
+unit = DGG.HEALPixSystem(; manifold = GeometryOpsCore.Spherical(; radius = 1.0))
+DGG.cell_area(grid, cell), DGG.cell_area(DGG.levelgrid(unit, 2), cell)
+```
+
+Points, boundaries and extents do not carry the radius: they are unit-sphere
+points and angular caps on every manifold. Two grids regrid only when they lie
+on the same manifold.
 
 ## Index
 

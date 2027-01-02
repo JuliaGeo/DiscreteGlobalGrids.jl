@@ -23,12 +23,12 @@ import DiscreteGlobalGrids as DGG
 import ..DiscreteGlobalGridsZarrExt
 using ..DiscreteGlobalGridsZarrExt: storeidentifier,
     MANIFEST_MARKER, MANIFEST_WRITER, MANIFEST_FORMAT, MANIFEST_VALIDATED
-using DiscreteGlobalGrids: AbstractCellIndex, ArrayEntry,
+using DiscreteGlobalGrids: AbstractCellID, ArrayEntry,
     AbstractCellLookup, CellEncoding, CellLookup, DGGSFormatError,
     DEFAULT_WRITE_CONVENTIONS, DenseEncoding, ENCODING_REGISTRY, ImplicitEncoding,
     RangesEncoding, StoreDescription, StoreSnapshot,
     ancestor, cellaxis, chunkmanifest, encodingname, has_sorted_subtrees,
-    idcell, idranges, idtype, level, levelgrid, rawid, system, write_eligible
+    idcell, idranges, idtype, level, levelgrid, rawid, system, is_write_eligible
 import DimensionalData as DD
 import Zarr
 
@@ -294,7 +294,7 @@ end
 
 @noinline function _nocellaxis(src)
     for d in DD.dims(src)
-        eltype(DD.val(d)) <: AbstractCellIndex || continue
+        eltype(DD.val(d)) <: AbstractCellID || continue
         throw(DGGSFormatError(check=:noncanonical_cell_axis,
             declared=string(DD.name(d)), observed=nameof(typeof(DD.val(d))),
             detail="the $(DD.name(d)) dimension holds cell ids in a lookup this " *
@@ -322,7 +322,7 @@ it total. `:dense`, `:ranges` and `:implicit` are sugar over
 `ENCODING_REGISTRY`, and an encoding instance passes straight through.
 """
 function _encoding(spec::Symbol, grid, cells)
-    spec === :auto && return write_eligible(RangesEncoding(), grid, cells) ?
+    spec === :auto && return is_write_eligible(RangesEncoding(), grid, cells) ?
                              RangesEncoding() : DenseEncoding()
     vocab = get(ENCODING_KEYWORDS, spec, nothing)
     vocab === nothing && throw(ArgumentError(
@@ -330,7 +330,7 @@ function _encoding(spec::Symbol, grid, cells)
         join(sort!([repr(k) for k in keys(ENCODING_KEYWORDS)]), ", ") *
         ", or a CellEncoding instance."))
     enc = ENCODING_REGISTRY[vocab]
-    write_eligible(enc, grid, cells) || throw(DGGSFormatError(
+    is_write_eligible(enc, grid, cells) || throw(DGGSFormatError(
         check=:not_write_eligible, declared=encodingname(enc), observed=length(cells),
         detail="this axis cannot be written as $(encodingname(enc)): " *
                (enc isa ImplicitEncoding ?

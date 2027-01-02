@@ -2,16 +2,18 @@
 
 # Complete level grids use global ordinal order.
 const CopernicusDEMLevelGrid{N} = DGG.HierarchicalLevelGrid{CopernicusDEMSystem{N}}
+# A subset of one of them, such as the tiles an archive has.
+const CopernicusDEMHolding{N} = DGG.PartialGrid{CopernicusDEMLevelGrid{N}}
 
 # ===========================================================================
 # System interface
 # ===========================================================================
 
-DGG.cellindextype(::CopernicusDEMSystem) = DGG.LevelIndex
+DGG.cellidtypes(::CopernicusDEMSystem) = (DGG.LevelCell,)
 DGG.levels(::CopernicusDEMSystem) = 0:1
 DGG.has_sorted_subtrees(::CopernicusDEMSystem) = true
 # Location is a latitude-band lookup and two floors; see `cellat` below.
-DGG.has_direct_location(::CopernicusDEMSystem) = true
+GridInterface.has_analytic_location(::CopernicusDEMLevelGrid) = true
 
 """
     maxneighbors(CopernicusDEMSystem{N}(), connectivity) -> Int
@@ -23,7 +25,7 @@ DGG.maxneighbors(sys::CopernicusDEMSystem, ::DGG.Vertex) =
 DGG.maxneighbors(::CopernicusDEMSystem, ::DGG.Edge) = 6
 
 "Lazy 0-based ids at one level; `rootcells` and `children` are windows over it."
-struct IdRange <: AbstractVector{DGG.LevelIndex}
+struct IdRange <: AbstractVector{DGG.LevelCell}
     level::Int32
     first::Int64      # 0-based index of element 1
     n::Int
@@ -33,13 +35,13 @@ Base.size(v::IdRange) = (v.n,)
 Base.IndexStyle(::Type{IdRange}) = Base.IndexLinear()
 Base.@propagate_inbounds function Base.getindex(v::IdRange, i::Int)
     @boundscheck checkbounds(v, i)
-    return DGG.LevelIndex(v.level, v.first + i - 1)
+    return DGG.LevelCell(v.level, v.first + i - 1)
 end
 
 """
     rootcells(CopernicusDEMSystem(...))
 
-All 64 800 level-0 tiles, `LevelIndex(0, 0:64799)`, as an ascending lazy vector.
+All 64 800 level-0 tiles, `LevelCell(0, 0:64799)`, as an ascending lazy vector.
 """
 DGG.rootcells(::CopernicusDEMSystem) = IdRange(Int32(0), Int64(0), NTILES)
 
@@ -53,18 +55,18 @@ DGG.ncells(sys::CopernicusDEMSystem, l::Integer) =
     throw(ArgumentError("level $l is outside $(DGG.levels(sys))"))
 
 # The grid bounds-checks `i`, so this is the bijection and nothing else.
-DGG.cellindex(::CopernicusDEMSystem, l::Integer, i::Int) = DGG.LevelIndex(l, i - 1)
+DGG.cell_id(::CopernicusDEMSystem, l::Integer, i::Int) = DGG.LevelCell(l, i - 1)
 
 """
     globalindex(CopernicusDEMSystem(...), c) -> Union{Int,Nothing}
 
 Returns `index + 1` for an in-range id and `nothing` otherwise; it never throws.
 """
-function DGG.globalindex(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function DGG.globalindex(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     l = DGG.level(c)
     (l == 0 || l == 1) || return nothing
-    0 <= c.index < DGG.ncells(sys, l) || return nothing
-    return Int(c.index + 1)
+    0 <= c.cell_number < DGG.ncells(sys, l) || return nothing
+    return Int(c.cell_number + 1)
 end
 
 # ===========================================================================
@@ -72,18 +74,18 @@ end
 # ===========================================================================
 
 """
-    parent(CopernicusDEMSystem(...), pixel) -> LevelIndex
+    parent(CopernicusDEMSystem(...), pixel) -> LevelCell
 
 The tile the pixel belongs to. Throws an `ArgumentError` on a level-0 cell, which is
 a tile and is a root.
 """
-function Base.parent(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function Base.parent(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     l = DGG.level(c)
     l == 1 || throw(ArgumentError(l == 0 ?
         "level-0 Copernicus DEM cell $c is a tile and has no parent" :
         "level $l is outside $(DGG.levels(sys))"))
     r, q, _, _ = decode(sys, c)
-    return DGG.LevelIndex(0, tileordinal(r, q))
+    return DGG.LevelCell(0, tileordinal(r, q))
 end
 
 """
@@ -92,7 +94,7 @@ end
 The tile's `ncols * N` pixels as a lazy vector in north-to-south, west-to-east
 raster order.
 """
-function DGG.children(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex) where {N}
+function DGG.children(sys::CopernicusDEMSystem{N}, c::DGG.LevelCell) where {N}
     l = DGG.level(c)
     l == 0 || throw(ArgumentError(l == 1 ?
         "level-1 Copernicus DEM cell $c is a pixel, at maxlevel 1, and has no children" :
@@ -102,11 +104,11 @@ function DGG.children(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex) where {N}
 end
 
 """
-    ancestor(CopernicusDEMSystem(...), c, l) -> LevelIndex
+    ancestor(CopernicusDEMSystem(...), c, l) -> LevelCell
 
 Returns `c` at its own level or its level-0 [`parent`](@ref).
 """
-function DGG.ancestor(sys::CopernicusDEMSystem, c::DGG.LevelIndex, l::Integer)
+function DGG.ancestor(sys::CopernicusDEMSystem, c::DGG.LevelCell, l::Integer)
     target = Int(l)
     lc = DGG.level(c)
     target <= lc || throw(ArgumentError(
@@ -126,15 +128,15 @@ The tile's exact, contiguous level-1 index window:
 `l == level(c)` is the cell's own one-element index range; `l < level(c)` throws an
 `ArgumentError`.
 """
-function DGG.descendant_range(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex,
+function DGG.descendant_range(sys::CopernicusDEMSystem{N}, c::DGG.LevelCell,
         l::Integer) where {N}
     target = Int(l)
     lc = DGG.level(c)
     index = _checked_index(sys, c)          # also rejects a level outside 0:1
     target >= lc || throw(ArgumentError(
         "descendant level $target is above the cell's own level $lc"))
-    target <= DGG.maxlevel(sys) || throw(ArgumentError(
-        "descendant level $target is past maxlevel $(DGG.maxlevel(sys))"))
+    target <= last(DGG.levels(sys)) || throw(ArgumentError(
+        "descendant level $target is past maxlevel $(last(DGG.levels(sys)))"))
     if target == lc
         pos = Int(index + 1)
         return pos:pos
@@ -148,18 +150,18 @@ end
     descendants(CopernicusDEMSystem(...), c, l)
 
 Every level-`l` descendant of `c`, ascending, as a lazy vector over
-[`descendant_range`](@ref DiscreteGlobalGrids.descendant_range).
+[`descendant_range`](@ref DGG.descendant_range).
 
 This implementation returns a read-only `AbstractVector` without enumerating
 the descendants. Call `collect` before passing the result to a mutating API.
 """
-function DGG.descendants(sys::CopernicusDEMSystem, c::DGG.LevelIndex, l::Integer)
+function DGG.descendants(sys::CopernicusDEMSystem, c::DGG.LevelCell, l::Integer)
     r = DGG.descendant_range(sys, c, l)     # validates `l` both ways
     return IdRange(Int32(l), Int64(first(r) - 1), length(r))
 end
 
 # Also require the id to match the grid's level.
-@inline function _checked_index(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex)
+@inline function _checked_index(g::CopernicusDEMLevelGrid, c::DGG.LevelCell)
     DGG.level(c) == g.level || throw(ArgumentError(
         "cell $c is at level $(DGG.level(c)), not the grid's level $(g.level)"))
     return _checked_index(g.system, c)
@@ -179,9 +181,9 @@ the lattice, and tile boxes extend half a pixel west and north of the nominal ti
 
 The top row of the `lat_s = 89` tiles is clamped to +90 and the bottom row of the
 `lat_s = -90` tiles extended to -90; those cells are triangles, and
-[`cell_boundary`](@ref) emits three vertices.
+[`cell_boundary`](@ref DGG.cell_boundary) emits three vertices.
 """
-function cell_box(sys::CopernicusDEMSystem{N}, c::DGG.LevelIndex) where {N}
+function cell_box(sys::CopernicusDEMSystem{N}, c::DGG.LevelCell) where {N}
     r, q, j, i = decode(sys, c)
     lat_s = _lat_s(r)
     lon_w = _lon_w(q)
@@ -203,7 +205,7 @@ end
 
 # Coordinates are geodetic WGS84-G1150 (EPSG:4326) throughout, so the authalic
 # wrapper has nothing to convert and refuses this system.
-DGG.Fallbacks.publishes_geodetic_geometry(::CopernicusDEMSystem) = true
+DGG.Fallbacks.has_geodetic_geometry(::CopernicusDEMSystem) = true
 
 # Shared pole literals avoid longitude-dependent signed zeros.
 const NORTH_POLE = GO.UnitSphericalPoint(0.0, 0.0, 1.0)
@@ -222,10 +224,10 @@ corners bit-identically.
 
 A pole cell is a triangle with the duplicate corner dropped and an exact pole apex.
 
-Storage is inline, as IGeo7's rings are: the ring, its [`closed_ring`](@ref), and
+Storage is inline, as IGeo7's rings are: the ring, its [`closed_ring`](@ref DGG.Fallbacks.closed_ring), and
 the polygon built on it are `isbits`, so a boundary read never reaches the heap.
 """
-function DGG.cell_boundary(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function DGG.cell_boundary(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     west, east, south, north = cell_box(sys, c)
     # A quad's worth of slots; a pole triangle leaves the fourth unused.
     ring = Helpers.empty_small_list(Val(4), NORTH_POLE)
@@ -250,7 +252,7 @@ end
 The midpoint of the cell's box — the DEM post itself for a pixel — strictly inside
 the published quad.
 """
-function DGG.cell_centroid(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function DGG.cell_centroid(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     west, east, south, north = cell_box(sys, c)
     return TO_SPHERE(((west + east) / 2, (south + north) / 2))
 end
@@ -258,33 +260,30 @@ end
 """
     cell_area(grid, c) -> Float64
 
-The exact box solid angle, `Δλ · (sin φ_N − sin φ_S)` steradians. This is not the
+The exact box area: the solid angle `Δλ · (sin φ_N − sin φ_S)` times `radius²`
+of the grid's manifold. This is not the
 published ring's area. Materialise before `sum` when accurate pairwise reduction matters.
 """
-function DGG.cell_area(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex)
+function DGG.cell_area(g::CopernicusDEMLevelGrid, c::DGG.LevelCell)
     _checked_index(g, c)
     west, east, south, north = cell_box(g.system, c)
-    return deg2rad(east - west) * (sind(north) - sind(south))
+    return DGG.Fallbacks.area_scale(g) * deg2rad(east - west) * (sind(north) - sind(south))
 end
 
-"""
-    cell_extent(grid, c) -> Extents.Extent{(:X, :Y)}
-
-The cell's [`cell_box`](@ref), not the bowed ring's extent.
-"""
-function DGG.cell_extent(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex)
+# The lon/lat box is the cell's `cell_box`, not the bowed ring's extent.
+function DGG.Fallbacks._lonlat_extent(g::CopernicusDEMLevelGrid, c::DGG.LevelCell)
     _checked_index(g, c)
     west, east, south, north = cell_box(g.system, c)
     return DGG.Extents.Extent(X = (west, east), Y = (south, north))
 end
 
 """
-    node_extent(CopernicusDEMSystem(...), c) -> SphericalCap
+    descendant_extent(CopernicusDEMSystem(...), c) -> SphericalCap
 
 A cap covering the cell's boundary and every descendant's boundary, padded for
 edge bow and rounding. Descendant *caps* are not covered and need not be.
 """
-function DGG.node_extent(sys::CopernicusDEMSystem, c::DGG.LevelIndex)
+function DGG.descendant_extent(sys::CopernicusDEMSystem, c::DGG.LevelCell)
     centre = DGG.cell_centroid(sys, c)
     ring = DGG.cell_boundary(sys, c)
     rmax = maximum(US.spherical_distance(centre, p) for p in ring)
@@ -298,16 +297,19 @@ end
 # ===========================================================================
 
 """
-    cellat(grid, p::UnitSphericalPoint) -> LevelIndex
+    cellat(grid, p::UnitSphericalPoint) -> Int
 
-The cell containing `p`. Complete level grids cover the sphere, so this never
+The index of the cell containing `p`. Complete level grids cover the sphere, so this never
 returns `nothing`.
 
 Boundary ownership is `[west, east) x [south, north)`; an interior raster-row
 boundary belongs to the southern row. At a pole, signed zeros determine the
 longitude and therefore which pole-row tile is returned.
 """
-function DGG.cellat(g::CopernicusDEMLevelGrid{N}, p::GO.UnitSphericalPoint) where {N}
+DGG.cellat(g::CopernicusDEMLevelGrid, p::GO.UnitSphericalPoint) = DGG.localindex(g, _cellid_at(g, p))
+
+# The cell itself, from the latitude-band lookup and two floors.
+function _cellid_at(g::CopernicusDEMLevelGrid{N}, p::GO.UnitSphericalPoint) where {N}
     sys = g.system
     g.level == 0 || g.level == 1 || throw(ArgumentError(
         "level $(g.level) is outside $(DGG.levels(sys))"))
@@ -330,10 +332,10 @@ function DGG.cellat(g::CopernicusDEMLevelGrid{N}, p::GO.UnitSphericalPoint) wher
         s -= 360
     end
     q = _col(Int(lon_w))
-    g.level == 0 && return DGG.LevelIndex(0, tileordinal(r, q))
+    g.level == 0 && return DGG.LevelCell(0, tileordinal(r, q))
     i = clamp(floor(Int, (s - lon_w) * nc), 0, Int(nc) - 1)
     j = clamp(floor(Int, ((lat_s + 1 + half_dlat) - lat) * N), 0, N - 1)
-    return DGG.LevelIndex(1, tilebase(sys, r, q) + Int64(j) * nc + Int64(i))
+    return DGG.LevelCell(1, tilebase(sys, r, q) + Int64(j) * nc + Int64(i))
 end
 
 # ===========================================================================
@@ -370,14 +372,14 @@ end
 
 # Convert global row/column coordinates to ids at either level.
 function _gridcell(sys::CopernicusDEMSystem{N}, level::Int, J::Int64, K::Int64) where {N}
-    level == 0 && return DGG.LevelIndex(0, tileordinal(Int(J), Int(K)))
+    level == 0 && return DGG.LevelCell(0, tileordinal(Int(J), Int(K)))
     r = fld(J, Int64(N))
     nc = ncols(sys, r)
     q, i = divrem(K, nc)
-    return DGG.LevelIndex(1, tilebase(sys, Int(r), Int(q)) + (J - r * Int64(N)) * nc + i)
+    return DGG.LevelCell(1, tilebase(sys, Int(r), Int(q)) + (J - r * Int64(N)) * nc + i)
 end
 
-function _gridcoords(sys::CopernicusDEMSystem{N}, level::Int, c::DGG.LevelIndex) where {N}
+function _gridcoords(sys::CopernicusDEMSystem{N}, level::Int, c::DGG.LevelCell) where {N}
     r, q, j, i = decode(sys, c)
     level == 0 && return (Int64(r), Int64(q))
     nc = ncols(sys, r)
@@ -390,7 +392,7 @@ function _across(sys::CopernicusDEMSystem, level::Int, J2::Int64, a::Int64, K::I
     b = ncols(sys, _gridrow(sys, level, J2))
     m = _rowlen(b, level)
     lo, hi, touch_lo, touch_hi = _facing(a, b, level, K)
-    out = DGG.LevelIndex[]
+    out = DGG.LevelCell[]
     (touch_lo && !edge_only) && push!(out, _gridcell(sys, level, J2, mod(lo - 1, m)))
     for l in lo:hi
         push!(out, _gridcell(sys, level, J2, mod(l, m)))
@@ -400,15 +402,16 @@ function _across(sys::CopernicusDEMSystem, level::Int, J2::Int64, a::Int64, K::I
 end
 
 """
-    one_ring(grid, c, connectivity) -> Vector{LevelIndex}
+    one_ring(grid, c, connectivity) -> Vector{LevelCell}
 
 The immediate neighbours of `c`, counter-clockwise seen from outside: `NW, W,
 SW, S, SE, E, NE, N` for an interior `Vertex()` cell and `N, W, S, E` for
 `Edge()`. A pole ring runs from the eastern lateral over the pole to the
 western.
 """
-function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex,
+function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelCell,
         connectivity::DGG.Connectivity)
+    _checked_index(g, c)
     sys, level = g.system, g.level
     edge_only = connectivity isa DGG.Edge
     J, K = _gridcoords(sys, level, c)
@@ -419,8 +422,8 @@ function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex,
     # A pole apex carries its row only under `Vertex()`.
     apex_ring = !edge_only && (apex_n || apex_s)
 
-    north = DGG.LevelIndex[]                    # the north side, EAST to WEST
-    south = DGG.LevelIndex[]                    # the south side, WEST to EAST
+    north = DGG.LevelCell[]                    # the north side, EAST to WEST
+    south = DGG.LevelCell[]                    # the south side, WEST to EAST
     if apex_n
         # Counter-clockwise from the eastern to the western lateral.
         apex_ring && (north = [_gridcell(sys, level, J, mod(K + t, m)) for t in 1:(m - 1)])
@@ -434,7 +437,7 @@ function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex,
         south = _across(sys, level, J + 1, a, K, edge_only)
     end
 
-    out = DGG.LevelIndex[]
+    out = DGG.LevelCell[]
     sizehint!(out, length(north) + length(south) + 2)
     isempty(north) || push!(out, north[end])
     apex_ring || push!(out, _gridcell(sys, level, J, mod(K - 1, m)))
@@ -444,64 +447,26 @@ function DGG.one_ring(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex,
     return out
 end
 
-"""
-    neighbors(grid, c, k = 1; connectivity = Vertex()) -> Vector{LevelIndex}
-    ring(grid, c, k; connectivity = Vertex()) -> Vector{LevelIndex}
+# ===========================================================================
+# GridInterface shape traits
+# ===========================================================================
 
-Cells within, or exactly at, `k` adjacency steps of `c`, excluding `c`.
+# Cells are lon/lat rectangles whose parallels are small circles: one simple ring, not promised convex.
+GridInterface.cellshape(::CopernicusDEMLevelGrid) = GridInterface.SimpleCells()
+GridInterface.edgekind(::CopernicusDEMLevelGrid) = GridInterface.CurvedEdges()
 
-`Vertex()` requires any shared point between closed boxes; `Edge()` requires a
-shared segment of positive length. Adjacency uses exact integer arithmetic. A
-pole apex is shared by its whole row under `Vertex()`.
-
-The 1-ring is counter-clockwise from outside: `NW, W, SW, S, SE, E, NE, N` for
-an interior `Vertex()` cell and `N, W, S, E` for `Edge()`. Pole rings run from
-the eastern lateral over the pole to the western. Later rings are ordered by
-azimuth about the cell centre, from the spoke through the 1-ring's first entry;
-`ring(c, k)` is the final block of `neighbors(c, k)`.
-"""
-Base.@constprop :aggressive function DGG.neighbors(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex, k::Integer = 1;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    _checked_index(g, c)
-    steps == 0 && return DGG.LevelIndex[]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, steps, connectivity)
-end
-
-"""
-    ring(grid, c, k; connectivity = Vertex()) -> Vector{LevelIndex}
-
-The cells at adjacency distance exactly `k`, on the same closed-form adjacency and the
-same rotational order [`neighbors`](@ref) documents; `k == 0` is `[c]`.
-"""
-Base.@constprop :aggressive function DGG.ring(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex, k::Integer;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    _checked_index(g, c)
-    steps == 0 && return DGG.LevelIndex[c]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, steps, connectivity)
-end
-
-# The `Val` form of the two above: same short-circuits, same walk, but `K` is a
-# type parameter so the declared ring bound folds to a fixed buffer capacity and
-# the shell is built and returned on the stack. See the interface `Val` methods
-# for why this is opt-in rather than generic.
-function DGG.neighbors(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    _checked_index(g, c)
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelIndex[]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, Val(K), connectivity)
-end
-
-function DGG.ring(g::CopernicusDEMLevelGrid, c::DGG.LevelIndex, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    _checked_index(g, c)
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelIndex[c]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, Val(K), connectivity)
+# A tile has about a million pixels one level below it, so a walk of the hierarchy
+# prunes nothing near it. Only the pixels on the tile's rim have a neighbour
+# outside it, and the rim is read off the raster's shape.
+function DGG.halo_engine(sys::CopernicusDEMSystem, c::DGG.LevelCell, target::Int,
+        connectivity::DGG.Connectivity)
+    tile = DGG.descendant_range(sys, c, target)
+    nrows = length(tile) == 1 ? 1 : Int(lat_intervals(sys))
+    ncols = length(tile) ÷ nrows
+    rim = [i for row in 1:nrows
+             for i in first(tile) .+ (row - 1) * ncols .+
+                 (row in (1, nrows) ? (0:ncols-1) : (0:ncols-1:ncols-1))]
+    grid = DGG.levelgrid(sys, target)
+    return DGG.Engine.CollectedHaloEngine(grid,
+        filter!(!in(tile), DGG.halo(grid, rim; connectivity)))
 end

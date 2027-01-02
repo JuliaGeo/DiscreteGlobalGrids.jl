@@ -13,8 +13,8 @@ prepare(geometry) = (; prepared = DGG.Engine._query_target(geometry).prepared,
     polygon = GI.trait(geometry) isa Union{GI.PolygonTrait,GI.MultiPolygonTrait})
 
 function oracle_match(prep, grid, i, boundary)
-    c = DGG.cellindex(grid,i)
-    geom = prep.polygon && boundary === :center ? DGG.cell_centroid(grid,c) : DGG.cell_polygon(grid,c)
+    c = DGG.cell_id(grid,i)
+    geom = prep.polygon && boundary === :center ? DGG.cell_centroid(grid,c) : DGG.cell_geometry(grid,c)
     predicate = prep.polygon && boundary === :inside ? GO.pred_contains() : GO.pred_intersects()
     return GO.relate_predicate(prep.prepared, predicate, geom)
 end
@@ -44,20 +44,19 @@ box(x, y, r) = GI.Polygon([GI.LinearRing([(x-r,y-r),(x+r,y-r),
                 end
                 @test issubset(selections[:inside], selections[:center])
                 @test issubset(selections[:center], selections[:intersects])
-                # `:center` is the `CentroidCovered` rule.
-                @test selections[:center] == [DGG.localindex(grid, c)
-                    for c in DGG.query(grid, DGG.CentroidCovered(geometry))]
+                # `:center` is the `CentroidIn` rule.
+                @test selections[:center] == DGG.query(grid, DGG.CentroidIn(geometry))
                 @test DGG._raster_indices(grid, geometry; boundary=:touches) == selections[:intersects]
             end
-            partial = DGG.PartialGrid(sys, lev, [DGG.cellindex(grid,i) for i in 1:2:DGG.ncells(grid)])
+            partial = DGG.PartialGrid(sys, lev, [DGG.cell_id(grid,i) for i in 1:2:DGG.ncells(grid)])
             geom = box(12.,20.,24.)
             prep = prepare(geom)
             @test DGG._raster_indices(partial, geom) == [i for i in 1:DGG.ncells(partial)
                 if oracle_match(prep, partial, i, :center)]
             point = GI.Point((12.,20.))
-            c = DGG.cellat(grid, 12., 20.)
-            @test DGG._raster_indices(grid, point) == [DGG.localindex(grid, c)]
-            @test DGG._raster_indices(grid, GI.MultiPoint([point,point])) == [DGG.localindex(grid,c)]
+            i = DGG.cellat(grid, 12., 20.)
+            @test DGG._raster_indices(grid, point) == [i]
+            @test DGG._raster_indices(grid, GI.MultiPoint([point,point])) == [i]
             @test isempty(DGG._raster_indices(grid, missing))
             @test isempty(DGG._raster_indices(grid, EmptyRasterLine()))
             @test_throws ArgumentError DGG._raster_indices(grid, point; boundary=:invalid)
@@ -67,9 +66,9 @@ box(x, y, r) = GI.Polygon([GI.LinearRing([(x-r,y-r),(x+r,y-r),
                 if oracle_match(prep, grid, i, :intersects)]
             # A coincident boundary is covered, and tiny enclosed polygons
             # intersect their host even when they miss the host centroid.
-            cell = DGG.cell_polygon(grid,c)
-            @test DGG.localindex(grid,c) in DGG._raster_indices(grid, cell; boundary=:inside)
-            @test DGG.localindex(grid,c) in DGG._raster_indices(grid, box(12.,20.,0.001); boundary=:intersects)
+            cell = DGG.cell_geometry(grid,i)
+            @test i in DGG._raster_indices(grid, cell; boundary=:inside)
+            @test i in DGG._raster_indices(grid, box(12.,20.,0.001); boundary=:intersects)
         end
     end
     @testset "Regional CopDEM tiled cursor" begin

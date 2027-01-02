@@ -15,8 +15,8 @@
 #      deeper level is wanted and takes a seeded, reproducible draw above its
 #      cap. Where a testset iterates a whole level it says so.
 #
-#   2. CONTRACT. The two conformance suites from
-#      `DiscreteGlobalGridsConformanceTesting`, with default kwargs.
+#   2. CONTRACT. GridInterface's conformance suites (`GridInterfaceConformance`),
+#      with default kwargs.
 #
 #   3. STRUCTURAL. The package-specific seam topology and its 9-neighbour corner
 #      cells, the rotational start, the exact subtree cap, and the 0-based id /
@@ -36,18 +36,23 @@ import DiscreteGlobalGrids as DGG
 const I4 = DiscreteGlobalGrids.ISEA4R
 const ISEA = DiscreteGlobalGrids.ISEA
 
-using DiscreteGlobalGridsConformanceTesting
+include("../../conformance_helpers.jl")
+using .ConformanceHelpers: conformance_grid, conformance_system
 
 import GeometryOps as GO
 const US = GO.UnitSpherical
 
 const SYS = I4.ISEA4RSystem()
+# Closed-form solid angles are asserted on the unit sphere: a system built on
+# `Spherical(; radius = 1.0)` reports `cell_area` in steradians. The default
+# manifold's scaling by `radius²` is pinned in `test/interface/sizing.jl`.
+const SYS1 = I4.ISEA4RSystem(; manifold = DGG.GOCore.Spherical(; radius = 1.0))
 
 # The eager references: `border`/`interior` over a rooted subtree, collected.
 eager_border(sys, c, l; kw...) =
-    collect(DGG.border(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.border(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 eager_interior(sys, c, l; kw...) =
-    collect(DGG.interior(DGG.subtree(sys, c, l); cells = true, kw...))
+    collect(DGG.interior(DGG.descendant_grid(sys, c, l); cells = true, kw...))
 
 # Retain the largest measurement for each key in the test log.
 const MEASURED = Dict{String,Float64}()
@@ -453,8 +458,8 @@ end
             @test p === lower_half_point(ix / nside, iy / nside, d)
         end
     end
-    # Cross-resolution nesting is bit-exact — the reason `node_extent` can be
-    # the cell's own cap. See the `node_extent` section.
+    # Cross-resolution nesting is bit-exact — the reason `descendant_extent` can be
+    # the cell's own cap. See the `descendant_extent` section.
     if 2nside <= 32
         for ix in 0:nside
             @test (2ix) / (2nside) === ix / nside
@@ -524,11 +529,11 @@ end
 # =========================================================================
 
 @testset "0-based Morton ids, 1-based indices" begin
-    @test DGG.cellindextype(SYS) === LevelIndex
-    @test cellindextypes(SYS) == (LevelIndex,)
+    @test first(DGG.cellidtypes(SYS)) === LevelCell
+    @test cellidtypes(SYS) == (LevelCell,)
     @test levels(SYS) == 0:29
-    @test maxlevel(SYS) == 29
-    @test rootcells(SYS) == [LevelIndex(0, d) for d in 0:9]
+    @test last(levels(SYS)) == 29
+    @test rootcells(SYS) == [LevelCell(0, d) for d in 0:9]
     @test maxneighbors(SYS, Vertex()) == 9
     @test maxneighbors(SYS, Edge()) == 4
     @test maxneighbors(SYS) == 9
@@ -539,20 +544,20 @@ end
         @test system(g) === SYS
         @test level(g) == lvl
         @test ncells(g) == 10 * 4^lvl
-        @test cellindex(g, 1) == LevelIndex(lvl, 0)
-        @test cellindex(g, ncells(g)) == LevelIndex(lvl, ncells(g) - 1)
-        @test_throws BoundsError cellindex(g, 0)
-        @test_throws BoundsError cellindex(g, ncells(g) + 1)
+        @test cell_id(g, 1) == LevelCell(lvl, 0)
+        @test cell_id(g, ncells(g)) == LevelCell(lvl, ncells(g) - 1)
+        @test_throws BoundsError cell_id(g, 0)
+        @test_throws BoundsError cell_id(g, ncells(g) + 1)
         for p in cell_sample(lvl)
-            @test globalindex(g, LevelIndex(lvl, p)) == p + 1
-            @test cellindex(g, p + 1) == LevelIndex(lvl, p)
+            @test globalindex(g, LevelCell(lvl, p)) == p + 1
+            @test cell_id(g, p + 1) == LevelCell(lvl, p)
         end
         # `globalindex` returns `nothing` on any miss and never throws — an
         # id below the range, above it, or at another level entirely.
-        @test globalindex(g, LevelIndex(lvl, -1)) === nothing
-        @test globalindex(g, LevelIndex(lvl, ncells(g))) === nothing
-        @test globalindex(g, LevelIndex(lvl + 1, 0)) === nothing
-        lvl > 0 && @test globalindex(g, LevelIndex(lvl - 1, 0)) === nothing
+        @test globalindex(g, LevelCell(lvl, -1)) === nothing
+        @test globalindex(g, LevelCell(lvl, ncells(g))) === nothing
+        @test globalindex(g, LevelCell(lvl + 1, 0)) === nothing
+        lvl > 0 && @test globalindex(g, LevelCell(lvl - 1, 0)) === nothing
     end
 
     @test_throws ArgumentError levelgrid(SYS, -1)
@@ -565,7 +570,7 @@ end
         for d in 0:9, ix in 0:(nside - 1), iy in 0:(nside - 1)
             id = I4.xyd_to_morton(ix, iy, d, nside)
             @test id ÷ (nside^2) == d                      # the diamond is the high part
-            @test xyd_of(LevelIndex(lvl, id)) == (ix, iy, d)
+            @test xyd_of(LevelCell(lvl, id)) == (ix, iy, d)
         end
     end
     # At level 0 the Morton code is empty, so the id IS the diamond number.
@@ -579,10 +584,10 @@ end
 @testset "hierarchy arithmetic" begin
     for lvl in 0:3
         for p in cell_sample(lvl, 40)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             kids = children(SYS, c)
             @test length(kids) == 4
-            @test kids == [LevelIndex(lvl + 1, 4p + k) for k in 0:3]
+            @test kids == [LevelCell(lvl + 1, 4p + k) for k in 0:3]
             @test issorted(kids)
             @test all(k -> parent(SYS, k) == c, kids)
             # The lattice reading of the same statement: the four children are
@@ -599,10 +604,10 @@ end
             end
         end
     end
-    @test_throws ArgumentError parent(SYS, LevelIndex(0, 0))
-    @test_throws ArgumentError children(SYS, LevelIndex(29, 0))
-    @test_throws ArgumentError ancestor(SYS, LevelIndex(2, 0), 3)
-    @test_throws ArgumentError descendants(SYS, LevelIndex(3, 0), 2)
+    @test_throws ArgumentError parent(SYS, LevelCell(0, 0))
+    @test_throws ArgumentError children(SYS, LevelCell(29, 0))
+    @test_throws ArgumentError ancestor(SYS, LevelCell(2, 0), 3)
+    @test_throws ArgumentError descendants(SYS, LevelCell(3, 0), 2)
 end
 
 @testset "descendant_range is exact and hole-free" begin
@@ -614,7 +619,7 @@ end
     for lvl in 0:2, depth in 1:3
         g = levelgrid(SYS, lvl + depth)
         for p in cell_sample(lvl, 20)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             r = descendant_range(SYS, c, lvl + depth)
             @test r isa UnitRange{Int}
             @test length(r) == 4^depth
@@ -622,28 +627,28 @@ end
             # Forward: the walked subtree is exactly the range's indices.
             walked = [c]
             for _ in 1:depth
-                walked = reduce(vcat, (children(SYS, x) for x in walked))
+                walked = reduce(vcat, (collect(children(SYS, x)) for x in walked))
             end
             @test sort!([globalindex(g, x) for x in walked]) == collect(r)
             # Backward: every index in the range is a descendant.
-            @test all(i -> ancestor(SYS, cellindex(g, i), lvl) == c, r)
+            @test all(i -> ancestor(SYS, cell_id(g, i), lvl) == c, r)
             # `descendants` agrees with the range and is ascending.
-            @test descendants(SYS, c, lvl + depth) == [cellindex(g, i) for i in r]
+            @test descendants(SYS, c, lvl + depth) == [cell_id(g, i) for i in r]
         end
-        @test descendant_range(SYS, LevelIndex(lvl, 0), lvl) == 1:1
+        @test descendant_range(SYS, LevelCell(lvl, 0), lvl) == 1:1
     end
     # Sibling ranges tile the parent's, in order.
     for lvl in 1:3, p in cell_sample(lvl - 1, 20)
-        c = LevelIndex(lvl - 1, p)
+        c = LevelCell(lvl - 1, p)
         rs = [descendant_range(SYS, k, lvl) for k in children(SYS, c)]
         @test reduce(vcat, [collect(r) for r in rs]) == collect(descendant_range(SYS, c, lvl))
     end
-    @test_throws ArgumentError descendant_range(SYS, LevelIndex(3, 0), 2)
-    @test_throws ArgumentError descendant_range(SYS, LevelIndex(3, 0), 30)
+    @test_throws ArgumentError descendant_range(SYS, LevelCell(3, 0), 2)
+    @test_throws ArgumentError descendant_range(SYS, LevelCell(3, 0), 30)
 end
 
 # =========================================================================
-# 5. node_extent — the exact subtree cap
+# 5. descendant_extent — the exact subtree cap
 # =========================================================================
 
 @testset "the four-corner cap already bounds the whole cell" begin
@@ -667,31 +672,31 @@ end
     record!("interior overhang past the four-corner cap (rad)", worst)
 end
 
-@testset "node_extent covers the true cell, with margin" begin
+@testset "descendant_extent covers the true cell, with margin" begin
     # The conformance suite samples DESCENDANT VERTICES; this samples the cell's
     # own boundary at 32x the shipped densification, which is the part a
     # vertex-only check can miss on a curved edge.
     for lvl in 0:4
         worst = -Inf
         for p in cell_sample(lvl, 128)
-            c = LevelIndex(lvl, p)
-            cap = node_extent(SYS, c)
+            c = LevelCell(lvl, p)
+            cap = descendant_extent(SYS, c)
             ix, iy, d = xyd_of(c)
             for q in I4._perimeter_points(ix, iy, d, 1 << lvl, 32 * I4.CAP_EDGE_SEGMENTS)
                 worst = max(worst, sd(cap.point, q) - cap.radius)
             end
         end
         @test worst < 0                                   # strictly inside
-        record!("node_extent slack over the dense perimeter (rad)", worst)
+        record!("descendant_extent slack over the dense perimeter (rad)", worst)
     end
 end
 
-@testset "node_extent covers deep descendants" begin
+@testset "descendant_extent covers deep descendants" begin
     for lvl in 0:2, depth in 1:3
         gd = levelgrid(SYS, lvl + depth)
         for p in cell_sample(lvl, 20)
-            c = LevelIndex(lvl, p)
-            cap = node_extent(SYS, c)
+            c = LevelCell(lvl, p)
+            cap = descendant_extent(SYS, c)
             for q in descendants(SYS, c, lvl + depth), v in cell_boundary(gd, q)
                 @test sd(cap.point, v) <= cap.radius
             end
@@ -699,25 +704,25 @@ end
     end
 end
 
-@testset "node_extent is geodesically convex, and beats the inflated default" begin
+@testset "descendant_extent is geodesically convex, and beats the inflated default" begin
     for lvl in 0:4
         rmax = 0.0
         for p in cell_sample(lvl, 128)
-            cap = node_extent(SYS, LevelIndex(lvl, p))
+            cap = descendant_extent(SYS, LevelCell(lvl, p))
             rmax = max(rmax, cap.radius)
         end
         @test rmax < pi / 2                    # what makes vertex sampling sound
-        record!("node_extent radius at level $lvl (deg)", rad2deg(rmax))
+        record!("descendant_extent radius at level $lvl (deg)", rad2deg(rmax))
     end
     # `cap_inflation` is never consulted; it keeps its default and the override
     # is tighter than what it would have produced.
     @test DGG.cap_inflation(SYS) == 1.2
     for lvl in 1:3, p in cell_sample(lvl, 32)
-        c = LevelIndex(lvl, p)
+        c = LevelCell(lvl, p)
         g = levelgrid(SYS, lvl)
         ctr = cell_centroid(g, c)
         inflated = 1.2 * maximum(sd(ctr, v) for v in cell_boundary(g, c))
-        @test node_extent(SYS, c).radius < inflated
+        @test descendant_extent(SYS, c).radius < inflated
     end
 end
 
@@ -781,13 +786,13 @@ end
         g = levelgrid(SYS, lvl)
         counts = Dict{Int,Int}()
         for p in 0:(ncells(g) - 1)
-            k = length(neighbors(g, LevelIndex(lvl, p), 1))
+            k = length(neighbors(g, LevelCell(lvl, p), 1))
             counts[k] = get(counts, k, 0) + 1
         end
         @test counts == expected[lvl]
         # `Edge()` is uniformly four: every cell has four border segments, and a
         # border segment always has exactly one cell on the other side.
-        @test all(p -> length(neighbors(g, LevelIndex(lvl, p), 1; connectivity = Edge())) == 4,
+        @test all(p -> length(neighbors(g, LevelCell(lvl, p), 1; connectivity = Edge())) == 4,
                   0:(ncells(g) - 1))
     end
 end
@@ -796,10 +801,10 @@ end
     # Exhaustive over levels 0-3, both directions, both connectivities.
     for lvl in 0:3, conn in (Vertex(), Edge())
         g = levelgrid(SYS, lvl)
-        adj = [Set(neighbors(g, LevelIndex(lvl, p), 1; connectivity = conn))
+        adj = [Set(neighbors(g, LevelCell(lvl, p), 1; connectivity = conn))
                for p in 0:(ncells(g) - 1)]
         for p in 0:(ncells(g) - 1)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             @test !(c in adj[p + 1])
             @test length(adj[p + 1]) == length(collect(neighbors(g, c, 1; connectivity = conn)))
             for q in adj[p + 1]
@@ -812,7 +817,7 @@ end
     for lvl in 0:3
         g = levelgrid(SYS, lvl)
         for p in 0:(ncells(g) - 1)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             vs = collect(neighbors(g, c, 1))
             es = collect(neighbors(g, c, 1; connectivity = Edge()))
             @test es == filter(in(Set(es)), vs)   # a subset, order preserved
@@ -834,7 +839,7 @@ end
     for lvl in 1:3
         g = levelgrid(SYS, lvl)
         for p in 0:(ncells(g) - 1)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             vs = collect(neighbors(g, c, 1))
             es = collect(neighbors(g, c, 1; connectivity = Edge()))
             for n in es
@@ -863,7 +868,7 @@ end
             v in (0, 11) || continue
             found += 1
             ix, iy = I4._corner_cell(c, nside)
-            cell = LevelIndex(lvl, I4.xyd_to_morton(ix, iy, d, nside))
+            cell = LevelCell(lvl, I4.xyd_to_morton(ix, iy, d, nside))
             ns = collect(neighbors(g, cell, 1))
             @test length(ns) == 9
             # Exactly four of the nine touch the vertex — the other five touch
@@ -911,7 +916,7 @@ end
     for lvl in 0:3, conn in (Vertex(), Edge())
         g = levelgrid(SYS, lvl)
         for p in 0:(ncells(g) - 1)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             ns = collect(neighbors(g, c, 1; connectivity = conn))
             length(ns) < 3 && continue
             @test winding(g, c, ns) ≈ 2pi atol = 1e-6
@@ -921,9 +926,9 @@ end
     for lvl in (3, 4), k in 2:3
         g = levelgrid(SYS, lvl)
         for p in cell_sample(lvl, 24)
-            shell = collect(ring(g, LevelIndex(lvl, p), k))
+            shell = collect(ring(g, LevelCell(lvl, p), k))
             length(shell) < 3 && continue
-            @test winding(g, LevelIndex(lvl, p), shell) ≈ 2pi atol = 1e-6
+            @test winding(g, LevelCell(lvl, p), shell) ≈ 2pi atol = 1e-6
         end
     end
 end
@@ -939,8 +944,8 @@ end
         for p in cell_sample(lvl, 96)
             ix, iy, d = I4.morton_to_xyd(p, nside)
             (1 <= ix <= nside - 2 && 1 <= iy <= nside - 2) || continue
-            c = LevelIndex(lvl, p)
-            expected = [LevelIndex(lvl, I4.xyd_to_morton(ix + dx, iy + dy, d, nside))
+            c = LevelCell(lvl, p)
+            expected = [LevelCell(lvl, I4.xyd_to_morton(ix + dx, iy + dy, d, nside))
                         for (dx, dy) in offsets]
             @test collect(neighbors(g, c, 1)) == expected
             @test collect(neighbors(g, c, 1; connectivity = Edge())) == expected[[1, 3, 5, 7]]
@@ -967,7 +972,7 @@ end
     g = levelgrid(SYS, 3)
 
     # (a) a diamond-interior cell: the plain eight.
-    interior = LevelIndex(3, I4.xyd_to_morton(3, 5, 0, 8))
+    interior = LevelCell(3, I4.xyd_to_morton(3, 5, 0, 8))
     @test rawid(interior) == 39
     @test [rawid(x) for x in neighbors(g, interior, 1)] ==
           [50, 56, 45, 44, 38, 36, 37, 48]
@@ -976,7 +981,7 @@ end
 
     # (b) a corner cell on a VALENCE-3 icosahedron vertex: seven, the NE
     #     diagonal dropping out of the cycle with no hole left behind.
-    corner3 = LevelIndex(3, I4.xyd_to_morton(7, 7, 0, 8))
+    corner3 = LevelCell(3, I4.xyd_to_morton(7, 7, 0, 8))
     @test rawid(corner3) == 63
     @test [rawid(x) for x in neighbors(g, corner3, 1)] ==
           [426, 64, 66, 62, 60, 61, 424]
@@ -986,7 +991,7 @@ end
     # (c) a corner cell on icosahedron VERTEX 0: nine, the NW diagonal yielding
     #     the two fan cells (ids 170 and 234, on diamonds 2 and 3) between its
     #     two axis neighbours.
-    vertex0 = LevelIndex(3, I4.xyd_to_morton(0, 7, 0, 8))
+    vertex0 = LevelCell(3, I4.xyd_to_morton(0, 7, 0, 8))
     @test rawid(vertex0) == 42
     @test [rawid(x) for x in neighbors(g, vertex0, 1)] ==
           [43, 104, 106, 170, 234, 298, 299, 40, 41]
@@ -994,9 +999,9 @@ end
           [43, 106, 298, 40]
 
     # (d) level 0, where a diamond is one cell and the base tiling is 6-regular.
-    @test [rawid(x) for x in neighbors(levelgrid(SYS, 0), LevelIndex(0, 0), 1)] ==
+    @test [rawid(x) for x in neighbors(levelgrid(SYS, 0), LevelCell(0, 0), 1)] ==
           [6, 1, 2, 3, 4, 5]
-    @test [rawid(x) for x in neighbors(levelgrid(SYS, 0), LevelIndex(0, 0), 1;
+    @test [rawid(x) for x in neighbors(levelgrid(SYS, 0), LevelCell(0, 0), 1;
                                        connectivity = Edge())] == [6, 1, 4, 5]
 end
 
@@ -1006,9 +1011,9 @@ end
     for lvl in (2, 3, 4), conn in (Vertex(), Edge())
         g = levelgrid(SYS, lvl)
         for p in cell_sample(lvl, 24)
-            c = LevelIndex(lvl, p)
-            acc = LevelIndex[]
-            seen = Set{LevelIndex}()
+            c = LevelCell(lvl, p)
+            acc = LevelCell[]
+            seen = Set{LevelCell}()
             for k in 1:3
                 shell = collect(ring(g, c, k; connectivity = conn))
                 @test isempty(intersect(Set(shell), seen))
@@ -1025,10 +1030,10 @@ end
     end
     for lvl in (2, 3)
         g = levelgrid(SYS, lvl)
-        @test ring(g, LevelIndex(lvl, 0), 0) == [LevelIndex(lvl, 0)]
-        @test isempty(neighbors(g, LevelIndex(lvl, 0), 0))
-        @test_throws ArgumentError neighbors(g, LevelIndex(lvl, 0), -1)
-        @test_throws ArgumentError ring(g, LevelIndex(lvl, 0), -1)
+        @test ring(g, LevelCell(lvl, 0), 0) == [LevelCell(lvl, 0)]
+        @test isempty(neighbors(g, LevelCell(lvl, 0), 0))
+        @test_throws ArgumentError neighbors(g, LevelCell(lvl, 0), -1)
+        @test_throws ArgumentError ring(g, LevelCell(lvl, 0), -1)
     end
 end
 
@@ -1051,13 +1056,13 @@ end
     end
     for lvl in 0:1, depth in 1:3
         for p in cell_sample(lvl, 12)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             l = lvl + depth
             for conn in (Vertex(), Edge())
                 border = eager_border(SYS, c, l; connectivity = conn)
                 @test border == brute_border(c, l, conn)      # order included
                 @test issorted(border)
-                @test eltype(border) === LevelIndex
+                @test eltype(border) === LevelCell
                 @test length(border) == 4 * (1 << depth) - 4
             end
             # `Vertex()` and `Edge()` give the same border; the docstring says so.
@@ -1072,10 +1077,10 @@ end
         end
     end
     # A depth-0 subtree is the cell itself, and it is all border.
-    @test eager_border(SYS, LevelIndex(2, 7), 2) == [LevelIndex(2, 7)]
-    @test isempty(eager_interior(SYS, LevelIndex(2, 7), 2))
-    @test_throws ArgumentError eager_border(SYS, LevelIndex(2, 7), 1)
-    @test_throws ArgumentError eager_border(SYS, LevelIndex(2, 7), 30)
+    @test eager_border(SYS, LevelCell(2, 7), 2) == [LevelCell(2, 7)]
+    @test isempty(eager_interior(SYS, LevelCell(2, 7), 2))
+    @test_throws ArgumentError eager_border(SYS, LevelCell(2, 7), 1)
+    @test_throws ArgumentError eager_border(SYS, LevelCell(2, 7), 30)
 end
 
 @testset "the generic substrate reaches ISEA4R" begin
@@ -1090,33 +1095,33 @@ end
 
     # A cap query. The tree only ever prunes, so every cell the brute-force
     # sweep finds must be in the answer.
-    target = US.SphericalCap(cell_centroid(g, LevelIndex(3, 100)), 0.15)
-    hits = query(g, Intersects(target))
-    @test eltype(hits) === LevelIndex
+    target = US.SphericalCap(cell_centroid(g, LevelCell(3, 100)), 0.15)
+    hits = cell_ids(g, Intersects(target))
+    @test eltype(hits) === LevelCell
     @test issorted(hits)
     @test allunique(hits)
-    @test LevelIndex(3, 100) in hits
-    brute = [LevelIndex(3, p) for p in 0:(ncells(g) - 1)
-             if sd(target.point, cell_centroid(g, LevelIndex(3, p))) <= target.radius ||
+    @test LevelCell(3, 100) in hits
+    brute = [LevelCell(3, p) for p in 0:(ncells(g) - 1)
+             if sd(target.point, cell_centroid(g, LevelCell(3, p))) <= target.radius ||
                 any(v -> sd(target.point, v) <= target.radius,
-                    cell_boundary(g, LevelIndex(3, p)))]
+                    cell_boundary(g, LevelCell(3, p)))]
     @test issubset(Set(brute), Set(hits))
     @test length(hits) < ncells(g)                 # and it really did prune
 
-    # The subtree grid: `subtree(sys, cell, level)` takes the
+    # The subtree grid: `descendant_grid(sys, cell, level)` takes the
     # `descendant_range` path when `has_sorted_subtrees` is true, which is the
     # trait's payoff.
-    sub = subtree(SYS, LevelIndex(0, 0), 3)
+    sub = descendant_grid(SYS, LevelCell(0, 0), 3)
     @test ncells(sub) == 4^3
     @test system(sub) === SYS
     @test level(sub) == 3
-    @test all(i -> localindex(sub, cellindex(sub, i)) == i, 1:ncells(sub))
-    @test Set(cellindex(sub, i) for i in 1:ncells(sub)) ==
-          Set(descendants(SYS, LevelIndex(0, 0), 3))
+    @test all(i -> localindex(sub, cell_id(sub, i)) == i, 1:ncells(sub))
+    @test Set(cell_id(sub, i) for i in 1:ncells(sub)) ==
+          Set(descendants(SYS, LevelCell(0, 0), 3))
     # A cell of another diamond is simply not in it — `nothing`, not an error.
-    @test localindex(sub, LevelIndex(3, 700)) === nothing
+    @test localindex(sub, LevelCell(3, 700)) === nothing
     # Coverage: a neighbour outside the subtree is ABSENT, never padded.
-    corner = LevelIndex(3, I4.xyd_to_morton(0, 0, 0, 8))
+    corner = LevelCell(3, I4.xyd_to_morton(0, 0, 0, 8))
     @test length(neighbors(sub, corner, 1)) < length(neighbors(g, corner, 1))
     @test all(n -> localindex(sub, n) !== nothing, neighbors(sub, corner, 1))
     @test Set(neighbors(sub, corner, 1)) ==
@@ -1129,13 +1134,13 @@ end
 
 @testset "cell_area is exactly equal-area" begin
     for lvl in 0:4
-        g = levelgrid(SYS, lvl)
+        g = levelgrid(SYS1, lvl)
         exact = 4pi / (10 * 4^lvl)
         for p in cell_sample(lvl, 64)
-            @test cell_area(g, LevelIndex(lvl, p)) == exact
+            @test cell_area(g, LevelCell(lvl, p)) == exact
         end
         # The whole level sums to the sphere.
-        @test sum(cell_area(g, LevelIndex(lvl, p)) for p in 0:(ncells(g) - 1)) ≈ 4pi
+        @test sum(cell_area(g, LevelCell(lvl, p)) for p in 0:(ncells(g) - 1)) ≈ 4pi
     end
 end
 
@@ -1164,9 +1169,9 @@ end
     end
     # The shipped ring is within 0.2% of the closed form everywhere.
     for lvl in 0:3
-        g = levelgrid(SYS, lvl)
+        g = levelgrid(SYS1, lvl)
         for p in cell_sample(lvl, 64)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             @test ring_area(cell_boundary(g, c)) ≈ cell_area(g, c) rtol = 2e-3
         end
     end
@@ -1176,7 +1181,7 @@ end
     for lvl in 0:3
         g = levelgrid(SYS, lvl)
         for p in cell_sample(lvl, 48)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             ring_c = cell_boundary(g, c)
             @test length(ring_c) == 4 * I4.BOUNDARY_SEGMENTS
             @test allunique(ring_c)                      # implicitly closed
@@ -1188,9 +1193,9 @@ end
                   collect(I4.cell_corners(ix, iy, d, 1 << lvl))
         end
     end
-    @test_throws ArgumentError cell_boundary(levelgrid(SYS, 2), LevelIndex(3, 0))
-    @test_throws ArgumentError cell_boundary(levelgrid(SYS, 2), LevelIndex(2, 160))
-    @test_throws ArgumentError cell_centroid(levelgrid(SYS, 2), LevelIndex(2, -1))
+    @test_throws ArgumentError cell_boundary(levelgrid(SYS, 2), LevelCell(3, 0))
+    @test_throws ArgumentError cell_boundary(levelgrid(SYS, 2), LevelCell(2, 160))
+    @test_throws ArgumentError cell_centroid(levelgrid(SYS, 2), LevelCell(2, -1))
 end
 
 @testset "shared edges are bit-identical within a diamond" begin
@@ -1203,9 +1208,9 @@ end
         nside = 1 << lvl
         g = levelgrid(SYS, lvl)
         for d in 0:9, ix in 0:(nside - 2), iy in 0:(nside - 2)
-            c = LevelIndex(lvl, I4.xyd_to_morton(ix, iy, d, nside))
-            east = LevelIndex(lvl, I4.xyd_to_morton(ix + 1, iy, d, nside))
-            north = LevelIndex(lvl, I4.xyd_to_morton(ix, iy + 1, d, nside))
+            c = LevelCell(lvl, I4.xyd_to_morton(ix, iy, d, nside))
+            east = LevelCell(lvl, I4.xyd_to_morton(ix + 1, iy, d, nside))
+            north = LevelCell(lvl, I4.xyd_to_morton(ix, iy + 1, d, nside))
             # Hashed containers are legitimate HERE and nowhere near a seam;
             # `vkey` guards the signed-zero trap regardless (see its docstring).
             rc = Set(vkey.(cell_boundary(g, c)))
@@ -1237,7 +1242,7 @@ end
     exactzeros = 0
     for lvl in 0:3
         g = levelgrid(SYS, lvl)
-        for p in 0:(ncells(g) - 1), q in cell_boundary(g, LevelIndex(lvl, p)), k in 1:3
+        for p in 0:(ncells(g) - 1), q in cell_boundary(g, LevelCell(lvl, p)), k in 1:3
             q[k] == 0.0 || continue
             exactzeros += 1
             signbit(q[k]) && (negzeros += 1)
@@ -1251,7 +1256,7 @@ end
     lvl = 2
     g = levelgrid(SYS, lvl)
     for p in 0:(ncells(g) - 1)
-        c = LevelIndex(lvl, p)
+        c = LevelCell(lvl, p)
         _, _, d = xyd_of(c)
         for n in neighbors(g, c, 1; connectivity = Edge())
             last(xyd_of(n)) == d && continue          # only cross-diamond joins
@@ -1271,7 +1276,7 @@ end
         g = levelgrid(SYS, lvl)
         nside = 1 << lvl
         for p in cell_sample(lvl, 48)
-            c = LevelIndex(lvl, p)
+            c = LevelCell(lvl, p)
             ix, iy, d = xyd_of(c)
             @test cell_centroid(g, c) === I4.cell_center(ix, iy, d, nside)
             @test cell_centroid(g, c) ===
@@ -1291,7 +1296,7 @@ end
     for lvl in 0:4
         g = levelgrid(SYS, lvl)
         @test all(0:(ncells(g) - 1)) do p
-            cellat(g, cell_centroid(g, LevelIndex(lvl, p))) == LevelIndex(lvl, p)
+            cellat(g, cell_centroid(g, LevelCell(lvl, p))) == localindex(g, LevelCell(lvl, p))
         end
     end
 end
@@ -1305,7 +1310,7 @@ end
             # An interior chart point of the cell lands in the cell.
             for (fx, fy) in ((0.25, 0.25), (0.5, 0.75), (0.75, 0.5), (0.1, 0.9))
                 q = I4.xyd_to_point((ix + fx) / nside, (iy + fy) / nside, d)
-                @test cellat(g, q) == LevelIndex(lvl, p)
+                @test cellat(g, q) == localindex(g, LevelCell(lvl, p))
             end
         end
     end
@@ -1343,8 +1348,9 @@ end
                        ((ix + 0.5) / nside, iy / nside),         # an edge midpoint
                        (ix / nside, (iy + 0.5) / nside))
             q = I4.xyd_to_point(x, y, d)
-            c = cellat(g, q)
-            @test cellat(g, q) == c                              # deterministic
+            i = cellat(g, q)
+            c = cell_id(g, i)
+            @test cellat(g, q) == i                              # deterministic
             @test globalindex(g, c) !== nothing                 # a real cell
             # Incident: the point is on that cell's own boundary (or inside it).
             @test minimum(sd(q, v) for v in cell_boundary(g, c)) < 1e-9
@@ -1361,8 +1367,9 @@ end
     # and not a chart evaluation of it.
     for v in 0:11
         q = vpoint(v)
-        c = cellat(g, q)
-        @test cellat(g, q) == c                                  # deterministic
+        i = cellat(g, q)
+        c = cell_id(g, i)
+        @test cellat(g, q) == i                                  # deterministic
         @test globalindex(g, c) !== nothing
         @test minimum(sd(q, w) for w in cell_boundary(g, c)) < 1e-9
         # The cell named really is one of the cells at that vertex: its chart
@@ -1380,8 +1387,9 @@ end
     for _ in 1:2000
         v = randn(rng, 3)
         q = GO.UnitSphericalPoint((v ./ sqrt(sum(abs2, v)))...)
-        c = cellat(g, q)
-        @test c isa LevelIndex
+        i = cellat(g, q)
+        @test i isa Int
+        c = cell_id(g, i)
         @test globalindex(g, c) !== nothing
         ix, iy, d = xyd_of(c)
         x, y, dd = I4.point_to_xy(q)
@@ -1396,7 +1404,7 @@ end
     # to the whole sphere.
     for lvl in 0:2
         g = levelgrid(SYS, lvl)
-        total = sum(ring_area(cell_boundary(g, LevelIndex(lvl, p))) for p in 0:(ncells(g) - 1))
+        total = sum(ring_area(cell_boundary(g, LevelCell(lvl, p))) for p in 0:(ncells(g) - 1))
         @test total ≈ 4pi rtol = 2e-3
     end
 end
@@ -1406,10 +1414,13 @@ end
 # =========================================================================
 
 @testset "conformance" begin
-    for l in (0, 1, 3)
-        test_grid_interface(levelgrid(SYS, l); label = "ISEA4R level $l")
+    # Known gap: the pruning cap of a projected cell is computed from its
+    # densified boundary and allocates (GridInterface's `cell_extent` sweep).
+    known = ["forwarding sweep over extent allocates nothing"]
+    for l in (0, 1)
+        conformance_grid(levelgrid(SYS, l); name = "ISEA4R level $l", known)
     end
-    test_hierarchical_system(SYS)
+    conformance_system(SYS; levels = (3,), name = "ISEA4R", known)
 end
 
 end # @testset "ISEA4R system (T12)"

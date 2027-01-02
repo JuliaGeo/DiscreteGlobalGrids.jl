@@ -34,7 +34,7 @@ if HAS_ZARR
 
 import DimensionalData as DD
 using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, levelgrid, ncells,
-    cellindex, CellVector, CellLookup, Cells, DGGSFormatError, dggread, dggwrite,
+    cell_id, CellVector, CellLookup, Cells, DGGSFormatError, dggread, dggwrite,
     chunkmanifest
 using DiscreteGlobalGrids.Encodings: idselect, idranges
 
@@ -76,7 +76,7 @@ const CHUNK = 50
 const HSYS = HEALPixSystem()
 const HGRID = levelgrid(HSYS, 2)
 const HN = ncells(HGRID)
-const HCELLS = [cellindex(HGRID, i) for i in 1:HN]
+const HCELLS = [cell_id(HGRID, i) for i in 1:HN]
 const TAS = Float32.(1:HN)
 
 const CORPUS = Ref{Any}(nothing)

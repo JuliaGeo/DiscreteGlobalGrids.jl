@@ -94,11 +94,11 @@ end
                      sourceids=nothing, order=nothing)
 
 A bipartite chunk-partitioning problem. Each row of `reads` contains source
-resource positions used by one indivisible work item.
+resource indices used by one indivisible work item.
 
 The fields `reads`, `weights`, `sourceweights`, `ids`, `sourceids`, and `order`
 are owned canonical vectors. Treat them as read-only. `order` contains work row
-positions, while `ids` and `sourceids` carry stable external identities.
+indices, while `ids` and `sourceids` carry stable external identities.
 """
 struct PartitionProblem
     reads::Vector{Vector{Int}}
@@ -118,7 +118,7 @@ function PartitionProblem(reads; weights=nothing, sourceweights=nothing,
         values = try
             collect(row)
         catch
-            throw(ArgumentError("reads row $i must be a collection of resource positions"))
+            throw(ArgumentError("reads row $i must be a collection of resource indices"))
         end
         parsed = Vector{Int}(undef, length(values))
         for (j, value) in pairs(values)
@@ -202,13 +202,13 @@ end
 function _partition_order(values, n::Int)
     raw = collect(values)
     length(raw) == n || throw(ArgumentError(
-        "order must contain $n row positions, got $(length(raw))"))
+        "order must contain $n row indices, got $(length(raw))"))
     out = Vector{Int}(undef, n)
     seen = falses(n)
     for i in eachindex(raw)
         row = _partition_integer(raw[i], "order[$i]")
         1 <= row <= n || throw(ArgumentError(
-            "order[$i] must be a row position in 1:$n, got $row"))
+            "order[$i] must be a row index in 1:$n, got $row"))
         seen[row] && throw(ArgumentError("order must be a permutation; row $row is repeated"))
         out[i] = row
         seen[row] = true
@@ -235,11 +235,11 @@ function partitionproblem(plan::MapChunkPlan; weights=nothing, sourceweights=not
         throw(ArgumentError("MapChunkPlan owns no chunks of its $ncells-cell lookup"))
     end
 
-    positions = sortperm(1:nwork; by=i -> first(plan.chunks[i].range))
+    bystart = sortperm(1:nwork; by=i -> first(plan.chunks[i].range))
     starts = Int[]
     expected = 1
-    for position in positions
-        chunk = plan.chunks[position]
+    for k in bystart
+        chunk = plan.chunks[k]
         isempty(chunk.range) && throw(ArgumentError(
             "MapChunk $(chunk.index) has an empty owned range"))
         first(chunk.range) == expected || throw(ArgumentError(
@@ -268,10 +268,10 @@ function partitionproblem(plan::MapChunkPlan; weights=nothing, sourceweights=not
                 "MapChunk $(chunk.index) halo index $cell is outside 1:$ncells"))
             cell in chunk.range && throw(ArgumentError(
                 "MapChunk $(chunk.index) halo contains owned index $cell"))
-            sortedposition = searchsortedlast(starts, cell)
-            sortedposition >= 1 || throw(ArgumentError(
+            startindex = searchsortedlast(starts, cell)
+            startindex >= 1 || throw(ArgumentError(
                 "MapChunk $(chunk.index) halo index $cell belongs to no owned range"))
-            resource = positions[sortedposition]
+            resource = bystart[startindex]
             cell in plan.chunks[resource].range || throw(ArgumentError(
                 "MapChunk $(chunk.index) halo index $cell belongs to no owned range"))
             push!(resources, resource)
@@ -303,6 +303,13 @@ function partitionproblem(graph::GR.ChunkDependencyGraph;
         order)
 end
 
+# The cells chunk `k` of `grid` holds; a grid declaring no chunks is one chunk.
+function _chunkcells(grid, k::Integer)
+    ch = chunks(grid)
+    ch === nothing && return ncells(grid)
+    return length(GridInterface.parentindices(ch[Int(k)]))
+end
+
 function partitionproblem(plan::GR.ChunkedPlan;
         weights=nothing, sourceweights=nothing, ids=nothing, sourceids=nothing,
         order=nothing)
@@ -311,9 +318,8 @@ function partitionproblem(plan::GR.ChunkedPlan;
         "ChunkedPlan has no dependency relation; construct it with dependencies enabled"))
     nwork = GR.ndestinationchunks(graph)
     nresources = GR.nsourcechunks(graph)
-    defaultweights = [Float64(length(GR.ownedindices(plan.dst_space, row)))
-                      for row in 1:nwork]
-    defaultsources = [Float64(length(GR.ownedindices(plan.src_space, source)))
+    defaultweights = [Float64(_chunkcells(plan.dst_space, row)) for row in 1:nwork]
+    defaultsources = [Float64(_chunkcells(plan.src_space, source))
                       for source in 1:nresources]
     return partitionproblem(graph;
         weights=weights === nothing ? defaultweights : weights,
@@ -353,13 +359,13 @@ function partitionlabels(::WeightedContiguous, problem::PartitionProblem,
         previous = cut
     end
     labels = Vector{Int}(undef, nwork)
-    firstposition = 1
+    lo = 1
     for part in 1:nparts
-        lastposition = part == nparts ? nwork : cuts[part]
-        for position in firstposition:lastposition
-            labels[problem.order[position]] = part
+        hi = part == nparts ? nwork : cuts[part]
+        for k in lo:hi
+            labels[problem.order[k]] = part
         end
-        firstposition = lastposition + 1
+        lo = hi + 1
     end
     return labels
 end
@@ -444,20 +450,20 @@ function partition(problem::PartitionProblem, nparts::Integer;
 
     rows = [Int[] for _ in 1:count]
     chunks = [Int[] for _ in 1:count]
-    sourcepositions = [BitSet() for _ in 1:count]
+    sourceindices = [BitSet() for _ in 1:count]
     loads = zeros(count)
     for row in problem.order
         part = labels[row]
         push!(rows[part], row)
         push!(chunks[part], problem.ids[row])
-        union!(sourcepositions[part], problem.reads[row])
+        union!(sourceindices[part], problem.reads[row])
         load = loads[part] + problem.weights[row]
         isfinite(load) || throw(ArgumentError(
             "work weights in partition $part have a sum outside Float64 range"))
         loads[part] = load
     end
-    sources = [[problem.sourceids[position] for position in positions]
-               for positions in sourcepositions]
+    sources = [[problem.sourceids[r] for r in resources]
+               for resources in sourceindices]
     return ChunkPartition(copy(problem.ids), labels, rows, chunks, sources, loads)
 end
 
@@ -476,7 +482,7 @@ function _partition_number(result::ChunkPartition, part::Integer)
     return p
 end
 
-"""Return input row positions in traversal order. Treat the vector as read-only."""
+"""Return input row indices in traversal order. Treat the vector as read-only."""
 partindices(result::ChunkPartition, part::Integer) =
     result.parts[_partition_number(result, part)]
 
@@ -494,9 +500,9 @@ partweights(result::ChunkPartition) = result.weights
 function Base.getindex(plan::MapChunkPlan, rows::AbstractVector{<:Integer})
     selected = Vector{MapChunk}(undef, length(rows))
     for (i, row) in pairs(rows)
-        position = _partition_integer(row, "MapChunkPlan row")
-        1 <= position <= length(plan) || throw(BoundsError(plan, row))
-        selected[i] = plan.chunks[position]
+        k = _partition_integer(row, "MapChunkPlan row")
+        1 <= k <= length(plan) || throw(BoundsError(plan, row))
+        selected[i] = plan.chunks[k]
     end
     return MapChunkPlan(plan.lookup, selected, plan.width, plan.connectivity)
 end

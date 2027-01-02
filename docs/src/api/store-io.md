@@ -191,12 +191,12 @@ operations for encodings that support output. An incomplete registration raises
 
 ```@docs
 DiscreteGlobalGrids.cellaxis
-DiscreteGlobalGrids.write_eligible
+DiscreteGlobalGrids.is_write_eligible
 DiscreteGlobalGrids.encodingname
 DiscreteGlobalGrids.idrank
 DiscreteGlobalGrids.idselect
 DiscreteGlobalGrids.idcount_between
-DiscreteGlobalGrids.idvalid
+DiscreteGlobalGrids.isvalidid
 DiscreteGlobalGrids.idcell
 ```
 

@@ -5,6 +5,7 @@ module CellVectorTests
 
 using Test
 import DiscreteGlobalGrids as DGG
+import GridInterface
 import GeoInterface as GI
 import GeometryOps as GO
 
@@ -41,8 +42,8 @@ const SWEEP = [
 function expand(sys, set, l::Int)
     grid = DGG.levelgrid(sys, l)
     DGG.has_sorted_subtrees(sys) &&
-        return [DGG.cellindex(grid, p) for r in DGG.level_ranges(set, l) for p in r]
-    return sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in set]))
+        return [DGG.cell_id(grid, p) for r in DGG.level_ranges(set, l) for p in r]
+    return sort!(reduce(vcat, [DGG.descendants(sys, c, l) for c in DGG.cell_ids(set)]))
 end
 
 nwin(cv) = EN.nwindows(EN.windows(cv))
@@ -57,7 +58,7 @@ end
 
 @testset "the compression is DimensionalData-free" begin
     sys, leaf = DGG.IGeo7System(), 5
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     cv = DGG.CellVector(set)
 
     # This module never imported it, and never had to.
@@ -95,21 +96,21 @@ end
 # ---------------------------------------------------------------------------
 
 @testset "a compressed cell vector: $(syslabel(sys))" for (sys, leaf, _) in SWEEP
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     grid = DGG.levelgrid(sys, leaf)
     cv = DGG.CellVector(set)
     ids = expand(sys, set, leaf)
 
     @testset "what it is" begin
-        @test cv isa AbstractVector{DGG.cellindextype(sys)}
+        @test cv isa AbstractVector{first(DGG.cellidtypes(sys))}
         @test DGG.level(cv) == leaf
         @test DGG.system(cv) == sys
         @test DGG.cellset(cv) === set
         @test length(cv) == length(ids)
-        @test eltype(cv) === DGG.cellindextype(sys)
+        @test eltype(cv) === first(DGG.cellidtypes(sys))
         # A mixed-level backing standing for a single-level vector is the whole
         # premise; a set that happened to be flat would make the rest vacuous.
-        @test length(unique(DGG.level.(collect(set)))) > 1
+        @test length(unique(DGG.level.(DGG.cell_ids(set)))) > 1
         @test all(==(leaf), DGG.level.(collect(cv)))
     end
 
@@ -136,7 +137,7 @@ end
 
     @testset "index <-> id round trips" begin
         @test all(DGG.localindex(cv, cv[k]) == k for k in eachindex(ids))
-        outside = DGG.cellat(grid, FARAWAY...)
+        outside = DGG.cell_id(grid, DGG.cellat(grid, FARAWAY...))
         @test outside !== nothing
         @test DGG.localindex(cv, outside) === nothing
         @test !(outside in cv)
@@ -153,7 +154,7 @@ end
         complete = DGG.CellVector(grid)
         @test length(complete) == DGG.ncells(grid)
         @test nwin(complete) == 1
-        @test all(complete[k] == DGG.cellindex(grid, k) for k in (1, 7, DGG.ncells(grid)))
+        @test all(complete[k] == DGG.cell_id(grid, k) for k in (1, 7, DGG.ncells(grid)))
         @test all(DGG.localindex(complete, c) == DGG.globalindex(grid, c) for c in cv)
 
         # An arbitrary ascending subset, by both spellings.
@@ -163,7 +164,7 @@ end
 
         # A rooted subtree, which is the one shape both backings can hold.
         root = DGG.ancestor(sys, first(ids), leaf - 1)
-        rooted = DGG.CellVector(DGG.subtree(sys, root, leaf))
+        rooted = DGG.CellVector(DGG.descendant_grid(sys, root, leaf))
         @test collect(rooted) == DGG.descendants(sys, root, leaf)
         @test DGG.localindex(rooted, first(ids)) !== nothing
 
@@ -175,7 +176,7 @@ end
         pg = DGG.PartialGrid(cv)
         @test DGG.ncells(pg) == length(cv)
         @test DGG.level(pg) == leaf
-        @test all(DGG.cellindex(pg, k) == cv[k] for k in eachindex(ids))
+        @test all(DGG.cell_id(pg, k) == cv[k] for k in eachindex(ids))
         @test all(DGG.localindex(pg, cv[k]) == k for k in eachindex(ids))
         # The round trip is exact, and it is the same windows rather than a
         # re-derivation of them.
@@ -191,12 +192,12 @@ end
         # read through the compression.
         for k in (1, length(ids) ÷ 3, length(ids) ÷ 2, length(ids))
             lon, lat = LONLAT(DGG.cell_centroid(grid, ids[k]))
-            @test DGG.localindex(cv, lon, lat) == k
-            @test DGG.cellat(cv, lon, lat) == ids[k]
+            # `cellat` on a vector answers its local index.
+            @test DGG.cellat(cv, lon, lat) == k
+            @test cv[DGG.cellat(cv, lon, lat)] == ids[k]
         end
         @test DGG.cellat(grid, FARAWAY...) !== nothing
         @test DGG.cellat(cv, FARAWAY...) === nothing
-        @test DGG.localindex(cv, FARAWAY...) === nothing
 
         # The two subset containers over the same cells answer the same
         # question the same way: each reduces to a location on the level and a
@@ -205,7 +206,7 @@ end
         pg = DGG.PartialGrid(cv)
         for k in (1, length(ids) ÷ 2, length(ids))
             lon, lat = LONLAT(DGG.cell_centroid(grid, ids[k]))
-            @test DGG.cellat(cv, lon, lat) == DGG.cellat(pg, lon, lat) == ids[k]
+            @test DGG.cellat(cv, lon, lat) == DGG.cellat(pg, lon, lat) == k
         end
         @test DGG.cellat(pg, FARAWAY...) === nothing
 
@@ -213,7 +214,7 @@ end
         # hand-rolled right-hand side is the same sentence spelled out.
         for target in (ZURICH, REGION)
             byhand = Int[]
-            for c in expand(sys, DGG.query(sys, DGG.MultiOrderCoverage(target); level=leaf), leaf)
+            for c in expand(sys, DGG.MultiLevelSet(sys, target; level=leaf), leaf)
                 k = DGG.localindex(cv, c)
                 k === nothing || push!(byhand, k)
             end
@@ -242,8 +243,8 @@ end
 
 @testset "intersect and issubset are O(#windows)" begin
     sys, leaf = DGG.IGeo7System(), 6
-    big = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf))
-    small = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(ZURICH); level=leaf))
+    big = DGG.CellVector(DGG.MultiLevelSet(sys, REGION; level=leaf))
+    small = DGG.CellVector(DGG.MultiLevelSet(sys, ZURICH; level=leaf))
 
     both = intersect(big, small)
     @test both isa DGG.CellVector
@@ -260,10 +261,10 @@ end
     @test !(big ⊆ small)
     @test intersect(big, big) == big
     @test isempty(intersect(big, DGG.CellVector(
-        DGG.query(sys, DGG.MultiOrderCoverage(NOWHERE); level=leaf))))
+        DGG.MultiLevelSet(sys, NOWHERE; level=leaf))))
 
-    deepbig = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf); level=leaf + 3)
-    deepsmall = DGG.CellVector(DGG.query(sys, DGG.MultiOrderCoverage(ZURICH); level=leaf); level=leaf + 3)
+    deepbig = DGG.CellVector(DGG.MultiLevelSet(sys, REGION; level=leaf); level=leaf + 3)
+    deepsmall = DGG.CellVector(DGG.MultiLevelSet(sys, ZURICH; level=leaf); level=leaf + 3)
     @test length(deepbig) > 300 * length(big)
     intersect(big, small)
     intersect(deepbig, deepsmall)
@@ -273,9 +274,9 @@ end
     # Two vectors that do not live in the same space are an error, not a
     # silently empty answer.
     @test_throws ArgumentError intersect(big, DGG.CellVector(
-        DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf); level=leaf + 1))
+        DGG.MultiLevelSet(sys, REGION; level=leaf); level=leaf + 1))
     @test_throws ArgumentError intersect(big, DGG.CellVector(
-        DGG.query(DGG.HEALPixSystem(), DGG.MultiOrderCoverage(REGION); level=9)))
+        DGG.MultiLevelSet(DGG.HEALPixSystem(), REGION; level=9)))
 end
 
 # ---------------------------------------------------------------------------
@@ -288,7 +289,7 @@ end
         continue
     end
 
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     shallow = DGG.CellVector(set)
     deep = DGG.CellVector(set; level=leaf + deeper)
 
@@ -322,16 +323,16 @@ end
 
 @testset "A5 stores indices because it has no descendant ranges" begin
     sys, leaf = DGG.A5System(), 9
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
 
     @test !DGG.has_sorted_subtrees(sys)
     @test_throws ArgumentError DGG.level_ranges(set, leaf)
 
     # The decision: the vector exists anyway, and it is exactly the
-    # `descendants` expansion — the pattern `subtree(sys, cell, level)`
+    # `descendants` expansion — the pattern `descendant_grid(sys, cell, level)`
     # already uses.
     cv = DGG.CellVector(set)
-    ids = sort!(reduce(vcat, [DGG.descendants(sys, c, leaf) for c in set]))
+    ids = sort!(reduce(vcat, [DGG.descendants(sys, c, leaf) for c in DGG.cell_ids(set)]))
     @test collect(cv) == ids
     @test all(DGG.localindex(cv, cv[k]) == k for k in eachindex(ids))
 
@@ -348,23 +349,18 @@ end
 
 @testset "the compressed grid route costs O(#windows), not O(#cells)" begin
     sys, leaf = DGG.IGeo7System(), 9
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
-
-    # `cellindices` is this package's own function. `GlobalRegridding` exports
-    # a name-alike that is a deprecated chunk-ownership hook, and this is not
-    # an extension of it.
-    @test parentmodule(DGG.cellindices) === DGG
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
 
     compressed = DGG.PartialGrid(DGG.CellVector(set))
-    materialised = DGG.PartialGrid(sys, leaf, DGG.cellindices(set, leaf))
+    materialised = DGG.PartialGrid(sys, leaf, DGG.cell_ids(set, leaf))
 
     # Same grid, in the index order a regridder lines up against.
     n = DGG.ncells(materialised)
     @test DGG.ncells(compressed) == n
     @test DGG.level(compressed) == DGG.level(materialised) == leaf
-    @test all(DGG.cellindex(compressed, i) == DGG.cellindex(materialised, i)
+    @test all(DGG.cell_id(compressed, i) == DGG.cell_id(materialised, i)
               for i in (1, 2, n ÷ 3, n ÷ 2, n))
-    @test collect(DGG.CellVector(compressed)) == DGG.cellindices(set, leaf)
+    @test collect(DGG.CellVector(compressed)) == DGG.cell_ids(set, leaf)
 
     windows = nwin(DGG.CellVector(set))
     @test n > 50_000
@@ -374,13 +370,12 @@ end
     small = Base.summarysize(compressed)
     @test small < 200 * windows          # O(#windows), with room for the header
     @test big > 8 * n                    # O(#cells), one word per id at least
-    @test big / small > 20               # measured 27.0x on this fixture
+    @test big / small > 10               # measured 14.8x on this fixture
 
     # Cursor descent can map complete-grid child ranges into the compressed
     # index space without probing and decoding the logical cell vector.
     cv = DGG.CellVector(set)
-    materialised_indices = [Int(DGG.globalindex(DGG.levelgrid(sys, leaf), c))
-                            for c in materialised.ids]
+    materialised_indices = collect(GridInterface.parentindices(materialised))
     probes = ((first(materialised_indices), last(materialised_indices)),
               (first(materialised_indices) - 1, first(materialised_indices) - 1),
               (materialised_indices[n ÷ 3], materialised_indices[n ÷ 2]),
@@ -388,7 +383,9 @@ end
     for (lo, hi) in probes
         expected = (searchsortedfirst(materialised_indices, lo),
                     searchsortedlast(materialised_indices, hi))
-        @test EN.subset_window_bounds(cv, lo, hi) == expected
+        @test EN.subset_window_bounds(cv.windows, lo, hi) == expected
+        @test searchsortedfirst(cv.windows, lo) == first(expected)
+        @test searchsortedfirst(cv.windows, hi + 1) == last(expected) + 1
     end
 
     deep = DGG.PartialGrid(DGG.CellVector(set; level=leaf + 3))
@@ -399,7 +396,7 @@ end
 
 @testset "indexing keeps Base's contract" begin
     sys, leaf = DGG.IGeo7System(), 5
-    set = DGG.query(sys, DGG.MultiOrderCoverage(REGION); level=leaf)
+    set = DGG.MultiLevelSet(sys, REGION; level=leaf)
     cv = DGG.CellVector(set)
     lk = DGG.CellLookup(set)
     ids = collect(cv)

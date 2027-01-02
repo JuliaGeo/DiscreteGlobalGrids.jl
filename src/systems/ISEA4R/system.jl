@@ -8,17 +8,27 @@
 # ===========================================================================
 
 """
-    ISEA4RSystem() <: AbstractQuadFaceGridSystem
+    ISEA4RSystem(; manifold = Spherical()) <: AbstractQuadFaceGridSystem
+
+`manifold` is the sphere the system's grids lie on, and so their unit of length:
+areas are in the square of its radius and cell sizes in its radius. The default
+is `GeometryOpsCore.Spherical()`; see `best_manifold`.
 
 Ten equal-area ISEA rhombus charts refined by aperture-4 subdivision. Level
 `l in 0:29` contains `10*4^l` cells of solid angle `4π/(10*4^l)`.
 
-Canonical [`LevelIndex`](@ref) values store
+Canonical [`LevelCell`](@ref) values store
 `diamond*4^level + morton(ix,iy)`. Morton order gives contiguous subtrees.
 Vertex connectivity has at most 9 neighbors and edge connectivity at most 4.
-Chart edges are curved and [`cell_boundary`](@ref) densifies them.
+Chart edges are curved and [`cell_boundary`](@ref DGG.cell_boundary) densifies them.
 """
-struct ISEA4RSystem <: DGG.AbstractQuadFaceGridSystem end
+struct ISEA4RSystem <: DGG.AbstractQuadFaceGridSystem
+    manifold::DGG.Sphere
+    ISEA4RSystem(; manifold::DGG.GOCore.Spherical=DGG.GOCore.Spherical()) = new(DGG.sphere(manifold))
+end
+
+DGG.GOCore.best_manifold(sys::ISEA4RSystem) = sys.manifold
+Base.show(io::IO, sys::ISEA4RSystem) = DGG.show_system(io, "ISEA4RSystem", sys.manifold)
 
 # Grid descriptor for all `10 * 4^l` cells in Morton order.
 const ISEA4RLevelGrid = DGG.HierarchicalLevelGrid{ISEA4RSystem}
@@ -61,7 +71,7 @@ DGG.maxneighbors(::ISEA4RSystem, ::DGG.Edge) = 4
 DGG.winding(::ISEA4RSystem, ::DGG.Connectivity) = DGG.CustomOrder()
 
 # Row-major codecs remain internal; only the canonical Morton index is exposed.
-DGG.cellindextypes(::ISEA4RSystem) = (DGG.LevelIndex,)
+DGG.cellidtypes(::ISEA4RSystem) = (DGG.LevelCell,)
 
 # ===========================================================================
 # Geometry
@@ -93,9 +103,9 @@ _perimeter_points(ix::Integer, iy::Integer, diamond::Integer,
 Return the implicitly closed boundary counterclockwise from `(x+,y+)`, seen from
 outside the sphere. Each curved chart edge uses `BOUNDARY_SEGMENTS`
 great-circle segments. Use
-[`cell_area`](@ref) for the exact equal-area value.
+[`cell_area`](@ref DGG.cell_area) for the exact equal-area value.
 """
-function DGG.cell_boundary(sys::ISEA4RSystem, c::DGG.LevelIndex)
+function DGG.cell_boundary(sys::ISEA4RSystem, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
     ix, iy, d = morton_to_xyd(DGG.checked_id(sys, c), nside)
     return _perimeter_points(ix, iy, d, nside, BOUNDARY_SEGMENTS)
@@ -105,9 +115,9 @@ end
     cell_corners(grid, c) -> SmallVector{4,UnitSphericalPoint}
 
 The four chart corners of cell `c`, counterclockwise from `(x+,y+)` as
-[`cell_boundary`](@ref) visits them.
+[`cell_boundary`](@ref DGG.cell_boundary) visits them.
 """
-function DGG.cell_corners(sys::ISEA4RSystem, c::DGG.LevelIndex)
+function DGG.cell_corners(sys::ISEA4RSystem, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
     ix, iy, d = morton_to_xyd(DGG.checked_id(sys, c), nside)
     return SmallVector{4,GO.UnitSphericalPoint{Float64}}(cell_corners(ix, iy, d, nside))
@@ -116,11 +126,12 @@ end
 """
     cell_area(grid, c) -> Float64
 
-Exact cell area in steradians: `4π/(10*4^level)`. This `O(1)` value is
+Exact cell area: the solid angle `4π/(10*4^level)` times `radius²` of the
+grid's manifold. This `O(1)` value is
 independent of the approximate boundary polygon.
 """
-DGG.cell_area(g::ISEA4RLevelGrid, c::DGG.LevelIndex) =
-    (DGG.checked_id(g, c); 4 * Float64(π) / DGG.ncells(g))
+DGG.cell_area(g::ISEA4RLevelGrid, c::DGG.LevelCell) =
+    (DGG.checked_id(g, c); DGG.Fallbacks.area_scale(g) * 4 * Float64(π) / DGG.ncells(g))
 
 """
     cell_centroid(grid, c) -> UnitSphericalPoint
@@ -130,17 +141,17 @@ The cell centre: the chart evaluated at the lattice cell's midpoint
 
 This is the centre *by definition* — the chart is exactly equal-area, so the
 midpoint of the chart rectangle is the canonical centre — and it is strictly
-interior, as [`cell_centroid`](@ref) requires. It is not the spherical centroid
+interior, as [`cell_centroid`](@ref DGG.cell_centroid) requires. It is not the spherical centroid
 of the published 4-gon; no equal-area DGGS claims that of its cell centres.
 """
-function DGG.cell_centroid(sys::ISEA4RSystem, c::DGG.LevelIndex)
+function DGG.cell_centroid(sys::ISEA4RSystem, c::DGG.LevelCell)
     nside = DGG.nside(DGG.level(c))
     ix, iy, d = morton_to_xyd(DGG.checked_id(sys, c), nside)
     return cell_center(ix, iy, d, nside)
 end
 
 # ===========================================================================
-# node_extent — the subtree cap
+# descendant_extent — the subtree cap
 # ===========================================================================
 
 # How many chart samples per edge the subtree cap is built from. See
@@ -160,7 +171,7 @@ _subtree_cap(ix::Integer, iy::Integer, diamond::Integer, nside::Integer) =
         ix, iy, diamond, nside, CAP_EDGE_SEGMENTS)
 
 """
-    node_extent(ISEA4RSystem(), c) -> SphericalCap
+    descendant_extent(ISEA4RSystem(), c) -> SphericalCap
 
 Return the uninflated subtree cap. Exact chart nesting makes the cell rectangle
 a bound for every descendant's geometry; [`_subtree_cap`](@ref) supplies a
@@ -169,10 +180,10 @@ recentred and may reach outside its parent's extent without violating the
 covering law. All returned caps are geodesically convex: the widest in the
 system is a level-0 diamond's, 62.3°, against the 90° bound.
 """
-function DGG.node_extent(::ISEA4RSystem, c::DGG.LevelIndex)
+function DGG.descendant_extent(::ISEA4RSystem, c::DGG.LevelCell)
     l = DGG.level(c)
     nside = DGG.nside(l)
-    ix, iy, d = morton_to_xyd(c.index, nside)
+    ix, iy, d = morton_to_xyd(c.cell_number, nside)
     return _subtree_cap(ix, iy, d, nside)
 end
 
@@ -181,21 +192,21 @@ end
 # ===========================================================================
 
 """
-    cellat(grid, p::UnitSphericalPoint) -> LevelIndex
+    cellat(grid, p::UnitSphericalPoint) -> Int
 
-Return the cell containing `p` via the analytic chart inverse. Complete grids
+Return the index of the cell containing `p` via the analytic chart inverse. Complete grids
 never return `nothing`. Boundary ties use Snyder's face choice and the
 higher-side lattice cell, deterministically per floating-point platform.
 """
 DGG.cellat(g::ISEA4RLevelGrid, p::GO.UnitSphericalPoint) =
-    DGG.LevelIndex(g.level, point_to_morton(p, DGG.nside(g.level)))
+    DGG.localindex(g, DGG.LevelCell(g.level, point_to_morton(p, DGG.nside(g.level))))
 
 # ===========================================================================
 # Topology
 # ===========================================================================
 
 """
-    one_ring(grid, c, connectivity) -> SmallVector{9,LevelIndex}
+    one_ring(grid, c, connectivity) -> SmallVector{9,LevelCell}
 
 The immediate neighbours of `c` in **counter-clockwise rotational order seen
 from outside the sphere, starting at the `(+1, 0)` chart direction**, from
@@ -208,72 +219,21 @@ lookup and they cannot be off the lattice. Re-deriving `ispow2(nside)` and two
 range tests per neighbour is the whole cost of this function otherwise, and this
 is the inner loop of every breadth-first shell walk.
 """
-function DGG.one_ring(g::ISEA4RLevelGrid, c::DGG.LevelIndex, connectivity::DGG.Connectivity)
+function DGG.one_ring(g::ISEA4RLevelGrid, c::DGG.LevelCell, connectivity::DGG.Connectivity)
     nside = DGG.nside(g.level)
     ix, iy, d = morton_to_xyd(DGG.checked_id(g, c), nside)
-    out = SmallVector{9,DGG.LevelIndex}()
+    out = SmallVector{9,DGG.LevelCell}()
     for (jx, jy, jd) in lattice_neighbors(ix, iy, d, nside, connectivity)
         out = SmallCollections.push(out,
-            DGG.LevelIndex(g.level, xyd_to_morton_unchecked(jx, jy, jd, nside)))
+            DGG.LevelCell(g.level, xyd_to_morton_unchecked(jx, jy, jd, nside)))
     end
     return out
 end
 
-"""
-    neighbors(grid, c, k = 1; connectivity = Vertex())
+# ===========================================================================
+# GridInterface shape traits
+# ===========================================================================
 
-Cells within `k` lattice steps, excluding `c`, with rings concatenated outward.
-Each ring is counterclockwise seen from outside the sphere, starting at chart
-direction `(+1,0)` — a chart direction, not a compass one, so the same slot
-points a different way on each diamond. Vertex connectivity has degree 7–9 at
-corner cells and 8 in the interior; edge connectivity uses
-the four axis offsets. Missing corner slots are omitted and multi-cell vertex
-slots follow fan order. Outer rings use the same starting azimuth.
-
-At level zero each diamond has six vertex-neighbors; the 7–9 counts apply to
-corner cells at finer levels.
-
-`k == 0` returns an empty container; `k == 1` returns a
-`SmallCollections.SmallVector` sized by [`maxneighbors`](@ref).
-"""
-Base.@constprop :aggressive function DGG.neighbors(g::ISEA4RLevelGrid, c::DGG.LevelIndex, k::Integer = 1;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    steps == 0 && return SmallVector{9,DGG.LevelIndex}()
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, steps, connectivity)
-end
-
-"""
-    ring(grid, c, k; connectivity = Vertex())
-
-Cells at lattice distance exactly `k`, counterclockwise from the first ring-1
-direction. `k == 0` returns `[c]`; outer-ring azimuth ties use canonical order.
-"""
-Base.@constprop :aggressive function DGG.ring(g::ISEA4RLevelGrid, c::DGG.LevelIndex, k::Integer;
-        connectivity::DGG.Connectivity = DGG.Vertex())
-    steps = DGG.checked_steps(k)
-    steps == 0 && return DGG.LevelIndex[c]
-    steps == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, steps, connectivity)
-end
-
-# The `Val` form of the two above: same short-circuits, same walk, but `K` is a
-# type parameter so the declared ring bound folds to a fixed buffer capacity and
-# the shell is built and returned on the stack. See the interface `Val` methods
-# for why this is opt-in rather than generic.
-function DGG.neighbors(g::ISEA4RLevelGrid, c::DGG.LevelIndex, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    DGG.checked_steps(K)
-    K == 0 && return SmallVector{9,DGG.LevelIndex}()
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_disc(g, c, Val(K), connectivity)
-end
-
-function DGG.ring(g::ISEA4RLevelGrid, c::DGG.LevelIndex, ::Val{K};
-        connectivity::DGG.Connectivity = DGG.Vertex()) where {K}
-    DGG.checked_steps(K)
-    K == 0 && return DGG.LevelIndex[c]
-    K == 1 && return DGG.one_ring(g, c, connectivity)
-    return DGG.shell_ring(g, c, Val(K), connectivity)
-end
+# Cells are rhombi whose edges are curves of the ISEA projection: one simple ring, not promised convex.
+GridInterface.cellshape(::ISEA4RLevelGrid) = GridInterface.SimpleCells()
+GridInterface.edgekind(::ISEA4RLevelGrid) = GridInterface.CurvedEdges()

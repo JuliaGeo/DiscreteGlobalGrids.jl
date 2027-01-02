@@ -18,7 +18,7 @@ end
     indexmap(inds) -> map
 
 Return a map from a space's local indices to their one-based chunk-local
-index within `inds`. Query it with [`localindex`](@ref); `length` is
+index within `inds`. Query it with [`blocklocalindex`](@ref); `length` is
 `length(inds)`.
 """
 indexmap(inds::AbstractUnitRange{<:Integer}) =
@@ -27,14 +27,14 @@ indexmap(inds) =
     LookupIndexMap(Dict{Int,Int}(Int(p) => k for (k, p) in enumerate(inds)), length(inds))
 
 """
-    localindex(map, i::Integer) -> Int
+    blocklocalindex(map, i::Integer) -> Int
 
-Return the chunk-local index of the cell the space calls `i`, or `0` when `i`
-is not in the mapped index set.
+Return the slot of grid index `i` in the mapped index set (a block's row or
+column), or `0` when `i` is not in it.
 """
-@inline localindex(m::OffsetIndexMap, i::Integer) =
+@inline blocklocalindex(m::OffsetIndexMap, i::Integer) =
     (k = Int(i) - m.offset; 1 <= k <= m.n ? k : 0)
-@inline localindex(m::LookupIndexMap, i::Integer) = get(m.lookup, Int(i), 0)
+@inline blocklocalindex(m::LookupIndexMap, i::Integer) = get(m.lookup, Int(i), 0)
 
 Base.length(m::OffsetIndexMap) = m.n
 Base.length(m::LookupIndexMap) = m.n
@@ -98,8 +98,6 @@ end
 
 # The angle between two caps' centres.
 _capdistance(a, b) = Float64(US.spherical_distance(a.point, b.point))
-
-# Maximum cells per tree leaf.
 
 # Threading policy
 

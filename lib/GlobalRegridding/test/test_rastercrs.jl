@@ -114,7 +114,7 @@ const GRRastersProjExt = Base.get_extension(GlobalRegridding, :GlobalRegriddingR
             end
             @test all(cellat(space, cellcentroid(space, i)) == i for i in 1:ncells(space))
             @test space.xperiod ≈ 360 / scale
-            @test all(isapprox.(GR._spherical_step_bounds_radians(space.native_to_unit_sphere, 1.0, 1.0),
+            @test all(isapprox.(GR.spherical_step_bounds(space.native_to_unit_sphere, 1.0, 1.0),
                 (deg2rad(scale), deg2rad(scale))))
             world = RasterGrid(Rasters.Raster(ones(36, 18),
                 (X((-175.0:10.0:175.0) ./ scale), Y((-85.0:10.0:85.0) ./ scale)); crs))

@@ -7,18 +7,18 @@ module StencilTests
 
 using Test
 import DiscreteGlobalGrids as DGG
+import GridInterface
 import GeoInterface as GI
 import GeometryOps as GO
 
-const FB = DGG.Fallbacks
 const EN = DGG.Engine
 
-using DiscreteGlobalGrids: systems, levelgrid, ncells, cellindex, localindex,
-    globalindex, neighbors, ring, level, levels, maxlevel, descendants,
+using DiscreteGlobalGrids: CellID, systems, levelgrid, ncells, cell_id, localindex,
+    globalindex, neighbors, ring, level, levels, descendants,
     descendant_range, has_sorted_subtrees, PartialGrid, CellVector, CellLookup,
-    MultiOrderCoverage, member_neighbors, Vertex, Edge,
-    Connectivity, cellindextype, query, system,
-    subtree, halo, adjacency, AdjacencyTable, haloindices, halocells
+    member_neighbors, Vertex, Edge,
+    Connectivity, cellidtypes, query, MultiLevelSet, system,
+    descendant_grid, halo, adjacency, AdjacencyTable, haloindices, halocells
 
 include(joinpath(@__DIR__, "..", "..", "helpers.jl"))
 using .DGGTestHelpers: syslabel, isquadface, sweepcovers
@@ -52,22 +52,22 @@ end
 
 held(sub, c) = localindex(sub, c) !== nothing
 
-# A rooted subtree, the shape `subtree(sys, cell, level)` builds.
+# A rooted subtree, the shape `descendant_grid(sys, cell, level)` builds.
 rooted(sys, base, leaf) =
-    subtree(sys, cellindex(levelgrid(sys, base), 3), leaf)
+    descendant_grid(sys, cell_id(levelgrid(sys, base), 3), leaf)
 
 # A scattered set with no root at all: every fifth cell of the whole level.
 # Most neighbours are absent, which is the case the clip has to get right.
 function scattered(sys, leaf)
     grid = levelgrid(sys, leaf)
-    ids = [cellindex(grid, i) for i in 1:5:ncells(grid)]
+    ids = [cell_id(grid, i) for i in 1:5:ncells(grid)]
     return PartialGrid(sys, leaf, ids)
 end
 
 # The same subtree with its middle third removed — a hole, and the shape the
 # two readings of "distance" part company over.
 function holed(sys, base, leaf)
-    root = cellindex(levelgrid(sys, base), 3)
+    root = cell_id(levelgrid(sys, base), 3)
     ids = descendants(sys, root, leaf)
     n = length(ids)
     keep = vcat(ids[1:(n÷3)], ids[(2n÷3+1):end])
@@ -82,7 +82,7 @@ shapes(sys, base, leaf) = ("rooted subtree" => rooted(sys, base, leaf),
 function probes(sub, n::Int)
     total = ncells(sub)
     step = max(1, total ÷ n)
-    return [cellindex(sub, i) for i in 1:step:total]
+    return [cell_id(sub, i) for i in 1:step:total]
 end
 
 function induced_ring(sub, complete, c, k::Int; connectivity = Vertex())
@@ -135,7 +135,7 @@ end
         for c in probes(sub, 4), conn in (Vertex(), Edge()), k in 0:3
             rings = [ring(sub, c, j; connectivity = conn) for j in 1:k]
             @test neighbors(sub, c, k; connectivity = conn) ==
-                  reduce(vcat, rings; init = cellindextype(sys)[])
+                  reduce(vcat, rings; init = first(cellidtypes(sys))[])
         end
         cv = CellVector(sub)
         for c in probes(sub, 3), k in 0:2
@@ -149,7 +149,7 @@ end
     @testset "$label: the index face is the id face" for (label, sub) in
                                                             shapes(sys, base, leaf)
         for p in 1:max(1, ncells(sub) ÷ 6):ncells(sub), conn in (Vertex(), Edge()), k in 0:2
-            c = cellindex(sub, p)
+            c = cell_id(sub, p)
             # Element for element, not as sets: the index form IS the id
             # form read through `localindex`, and it carries the same
             # counter-clockwise order.
@@ -208,15 +208,15 @@ end
             @test adjacency(sub; connectivity = conn) ==
                   [neighbors(sub, p, 1; connectivity = conn) for p in 1:ncells(sub)]
         end
-        @test (EN._whole_subtree_range(sub) !== nothing) == has_sorted_subtrees(sys)
-        @test EN._whole_subtree_range(scattered(sys, leaf)) === nothing
+        @test (EN._subtree_root(sub) !== nothing) == has_sorted_subtrees(sys)
+        @test EN._subtree_root(scattered(sys, leaf)) === nothing
         # Rooted but not WHOLE: the root is there, one descendant is not, and
         # "interior" stops meaning "every neighbour is present". The generic
         # route is the only correct one, and the gate has to say so.
-        root = cellindex(levelgrid(sys, base), 3)
+        root = cell_id(levelgrid(sys, base), 3)
         ids = descendants(sys, root, leaf)
         part = PartialGrid(sys, leaf, ids[1:(end-1)]; root)
-        @test EN._whole_subtree_range(part) === nothing
+        @test EN._subtree_root(part) === nothing
         @test adjacency(part) == [neighbors(part, p, 1) for p in 1:ncells(part)]
     end
 
@@ -225,7 +225,7 @@ end
         cv = CellVector(sub)
         outside = nothing
         for i in 1:ncells(complete)
-            c = cellindex(complete, i)
+            c = cell_id(complete, i)
             held(sub, c) || (outside = c; break)
         end
         @test outside !== nothing
@@ -236,12 +236,12 @@ end
         @test_throws ArgumentError neighbors(CellLookup(cv), outside)
         # And the index face keeps Base's contract instead.
         @test_throws BoundsError neighbors(sub, ncells(sub) + 1)
-        # Directly on `cellindex`, because that is where it is enforced: a
+        # Directly on `cell_id`, because that is where it is enforced: a
         # subtree's ids are a WINDOW into the level, so an unchecked index
         # past the end reads a real cell of the next subtree and the index
         # form would answer confidently about a cell the subset does not hold.
-        @test_throws BoundsError cellindex(sub, 0)
-        @test_throws BoundsError cellindex(sub, ncells(sub) + 1)
+        @test_throws BoundsError cell_id(sub, 0)
+        @test_throws BoundsError cell_id(sub, ncells(sub) + 1)
     end
 end
 
@@ -258,7 +258,7 @@ end
         for l in base:leaf
             grid = levelgrid(sys, l)
             for i in 1:ncells(grid)
-                c = cellindex(grid, i)
+                c = cell_id(grid, i)
                 for conn in (Vertex(), Edge())
                     DGG.neighborcount(grid, c; connectivity = conn) ==
                         length(neighbors(grid, c, 1; connectivity = conn)) ||
@@ -274,12 +274,12 @@ end
     sys, base, leaf = SWEEP[1]
     sub = rooted(sys, base, leaf)
     cv = CellVector(sub)
-    onborder = first(c for c in (cellindex(sub, i) for i in 1:ncells(sub))
+    onborder = first(c for c in (cell_id(sub, i) for i in 1:ncells(sub))
                   if length(neighbors(sub, c)) < DGG.neighborcount(levelgrid(sys, leaf), c))
     @test DGG.neighborcount(sub, onborder) == length(neighbors(sub, onborder))
     @test DGG.neighborcount(cv, onborder) == length(neighbors(cv, onborder))
     @test DGG.neighborcount(CellLookup(cv), onborder) == length(neighbors(cv, onborder))
-    outside = cellindex(levelgrid(sys, leaf), ncells(levelgrid(sys, leaf)))
+    outside = cell_id(levelgrid(sys, leaf), ncells(levelgrid(sys, leaf)))
     @test_throws ArgumentError DGG.neighborcount(cv, outside)
 end
 
@@ -358,11 +358,11 @@ end
             # a fixed spread deeper, where the roots are only more of the same.
             step = rootlevel == top ? 1 : max(1, n ÷ 24)
             for i in 1:step:n, conn in (Vertex(), Edge())
-                root = cellindex(roots, i)
-                pg = subtree(sys, root, l)
+                root = cell_id(roots, i)
+                pg = descendant_grid(sys, root, l)
                 halo_ids = collect(halo(pg; connectivity = conn, cells = true))
                 t = adjacency(pg; halo = 1, connectivity = conn)
-                ids = [cellindex(pg, p) for p in 1:ncells(pg)]
+                ids = [cell_id(pg, p) for p in 1:ncells(pg)]
                 want = buffer_rows(sys, l, ids, halo_ids, conn)
                 tables += 1
                 cells += ncells(pg)
@@ -380,11 +380,11 @@ end
                 # The link between "row i" and "buffer slot i" that nothing else
                 # states: the chunk half is read as `descendant_range`, so row i
                 # must be that range's i-th cell. Both the table and the oracle
-                # above go through `cellindex(pg, ·)`, so they would agree with
+                # above go through `cell_id(pg, ·)`, so they would agree with
                 # each other even if the range disagreed with both — and the
                 # caller's buffer would then be shifted under a correct table.
                 if has_sorted_subtrees(sys)
-                    ids == [cellindex(grid, q) for q in descendant_range(sys, root, l)] ||
+                    ids == [cell_id(grid, q) for q in descendant_range(sys, root, l)] ||
                         push!(layout, (syslabel(sys), root, l))
                 end
             end
@@ -403,7 +403,7 @@ end
     hole_in_halo = 0
     for (sys, base, leaf) in SWEEP
         grid = levelgrid(sys, leaf)
-        root = cellindex(levelgrid(sys, base), 3)
+        root = cell_id(levelgrid(sys, base), 3)
         ids = descendants(sys, root, leaf)
         n = length(ids)
         punched = Set(ids[(n÷3+1):(2n÷3)])
@@ -411,7 +411,7 @@ end
         for conn in (Vertex(), Edge())
             halo_ids = collect(halo(sub; connectivity = conn, cells = true))
             t = adjacency(sub; halo = 1, connectivity = conn)
-            want = buffer_rows(sys, leaf, [cellindex(sub, p) for p in 1:ncells(sub)],
+            want = buffer_rows(sys, leaf, [cell_id(sub, p) for p in 1:ncells(sub)],
                 halo_ids, conn)
             all(p -> collect(t[p]) == want[p], 1:ncells(sub)) ||
                 push!(holes, (syslabel(sys), conn))
@@ -429,11 +429,11 @@ end
     for (sys, base, leaf) in SWEEP
         has_sorted_subtrees(sys) || continue
         grid = levelgrid(sys, leaf)
-        root = cellindex(levelgrid(sys, base), 3)
-        blocked = subtree(sys, root, leaf)
+        root = cell_id(levelgrid(sys, base), 3)
+        blocked = descendant_grid(sys, root, leaf)
         member = PartialGrid(sys, leaf, descendants(sys, root, leaf))
-        (EN._whole_subtree_range(blocked) !== nothing &&
-         EN._whole_subtree_range(member) === nothing) || push!(paths, (syslabel(sys), :gate))
+        (EN._subtree_root(blocked) !== nothing &&
+         EN._subtree_root(member) === nothing) || push!(paths, (syslabel(sys), :gate))
         for conn in (Vertex(), Edge())
             halo_pos = collect(halo(blocked; connectivity = conn))
             adjacency(blocked, halo_pos; connectivity = conn) ==
@@ -460,7 +460,7 @@ end
 @testset "adjacency refuses what would come back short" begin
     sys = DGG.HEALPixSystem()
     leaf = 3
-    pg = subtree(sys, cellindex(levelgrid(sys, 1), 3), leaf)
+    pg = descendant_grid(sys, cell_id(levelgrid(sys, 1), 3), leaf)
     vertex_halo = collect(halo(pg))
     edge_halo = collect(halo(pg; connectivity = Edge()))
     @test length(vertex_halo) == 19 && length(edge_halo) == 16
@@ -517,14 +517,14 @@ end
         clipped = adjacency(sub; connectivity = conn)
         marked = adjacency(sub; halo = :mark, connectivity = conn)
         buffered = adjacency(sub; halo = 1, connectivity = conn)
-        hpos = haloindices(buffered)
+        halo_global_indices = haloindices(buffered)
         bad = Int[]
         for p in 1:n
-            c = cellindex(sub, p)
+            c = cell_id(sub, p)
             canonical = collect(neighbors(complete, c, 1; connectivity = conn))
             slots = [something(localindex(sub, nb), 0) for nb in canonical]
             buf = [q == 0 ?
-                   n + searchsortedfirst(hpos, globalindex(complete, canonical[j])) : q
+                   n + searchsortedfirst(halo_global_indices, globalindex(complete, canonical[j])) : q
                    for (j, q) in enumerate(slots)]
             (collect(marked[p]) == slots &&
              collect(buffered[p]) == buf &&
@@ -549,7 +549,7 @@ end
         # Row width is the complete level's degree, border cells included.
         complete = levelgrid(sys, leaf)
         @test all(p -> length(t[p]) ==
-                       length(neighbors(complete, cellindex(sub, p), 1)), 1:length(t))
+                       length(neighbors(complete, cell_id(sub, p), 1)), 1:length(t))
         # A complete level is all interior, so nothing is marked and the marked
         # table is the clipped one.
         shallow = levelgrid(sys, first(levels(sys)))
@@ -576,9 +576,9 @@ end
         complete = levelgrid(sys, leaf)
         cells = halocells(t)
         @test all(1:n) do p
-            row = collect(neighbors(complete, cellindex(sub, p), 1; connectivity = conn))
+            row = collect(neighbors(complete, cell_id(sub, p), 1; connectivity = conn))
             all(zip(t[p], row)) do (q, nb)
-                q <= n ? cellindex(sub, q) == nb : cells[q-n] == nb
+                q <= n ? cell_id(sub, q) == nb : cells[q-n] == nb
             end
         end
     end
@@ -588,8 +588,8 @@ end
     sys = DGG.HEALPixSystem()
     leaf = 5
     grid = levelgrid(sys, leaf)
-    root = cellindex(levelgrid(sys, 1), 3)
-    pg = subtree(sys, root, leaf)
+    root = cell_id(levelgrid(sys, 1), 3)
+    pg = descendant_grid(sys, root, leaf)
     block = descendant_range(sys, root, leaf)
     tight = collect(halo(pg))
     wide = [q for q in 1:ncells(grid) if !(first(block) <= q <= last(block))]
@@ -673,18 +673,22 @@ function azimuth_wraps(sys, c, members)
     return count(i -> az[mod1(i + 1, length(az))] < az[i] - 1e-9, eachindex(az))
 end
 
+# Adjacency read off the boundary rings alone, by GridInterface's fallback.
+geometric_neighbors(grid, d, connectivity) = (cell_id(grid, j) for j in
+    GridInterface.fallback_neighbors(GridInterface.best_manifold(grid), grid,
+        DGG.localindex(grid, d), connectivity))
+
 function oracle(set, c; connectivity = Vertex(), geometric = false)
     sys = system(set)
     L = set.reference_level
     grid = levelgrid(sys, L)
-    tree = geometric ? DGG.treeify(grid) : nothing
-    owner = Dict{cellindextype(sys),cellindextype(sys)}()
-    for m in set, d in descendants(sys, m, L)
+    owner = Dict{first(cellidtypes(sys)),first(cellidtypes(sys))}()
+    for m in DGG.cell_ids(set), d in descendants(sys, m, L)
         owner[d] = m
     end
-    adjacent(d) = geometric ? FB.adjacent_cells(grid, d, connectivity, tree) :
+    adjacent(d) = geometric ? geometric_neighbors(grid, d, connectivity) :
                   neighbors(grid, d, 1; connectivity)
-    out = Set{cellindextype(sys)}()
+    out = Set{first(cellidtypes(sys))}()
     for d in descendants(sys, c, L), nb in adjacent(d)
         m = get(owner, nb, nothing)
         (m === nothing || m == c) && continue
@@ -696,10 +700,10 @@ end
 # The members to ask about: the coarsest few, which are the ones with a subtree
 # and therefore with a border, plus a spread over the rest.
 function member_probes(set, n::Int)
-    shallowest = minimum(level, set)
-    coarse = [i for i in eachindex(set) if level(set[i]) == shallowest]
-    step = max(1, length(set) ÷ n)
-    return unique(vcat(first(coarse, 3), collect(1:step:length(set))))
+    shallowest = minimum(level, DGG.cell_ids(set))
+    coarse = [i for i in 1:DGG.ncells(set) if level(DGG.cell_id(set, i)) == shallowest]
+    step = max(1, DGG.ncells(set) ÷ n)
+    return unique(vcat(first(coarse, 3), collect(1:step:DGG.ncells(set))))
 end
 
 # The quad-face family is the family whose four children tile their parent
@@ -724,19 +728,19 @@ const MOC_SWEEP = [
 ]
 
 @testset "member_neighbors: $(syslabel(sys))" for (sys, lvl, target, splits) in MOC_SWEEP
-    set = query(sys, MultiOrderCoverage(target); level = lvl)
+    set = MultiLevelSet(sys, target; level = lvl)
 
     @testset "the set is genuinely mixed-level" begin
-        @test length(set) > 20
-        @test minimum(level, set) < maximum(level, set)
+        @test DGG.ncells(set) > 20
+        @test minimum(level, DGG.cell_ids(set)) < maximum(level, DGG.cell_ids(set))
     end
 
     @testset "exact against the expanding oracle" begin
         for i in member_probes(set, 6), conn in (Vertex(), Edge())
-            got = member_neighbors(set, set[i]; connectivity = conn)
-            @test Set(got) == oracle(set, set[i]; connectivity = conn)
+            got = member_neighbors(set, DGG.cell_id(set, i); connectivity = conn)
+            @test Set(got) == oracle(set, DGG.cell_id(set, i); connectivity = conn)
             @test length(got) == length(unique(got))
-            @test !(set[i] in got)
+            @test !(DGG.cell_id(set, i) in got)
         end
     end
 
@@ -746,7 +750,7 @@ const MOC_SWEEP = [
     # is exactly the ascending order the contract now refuses.
     @testset "one counter-clockwise turn about the member" begin
         for i in member_probes(set, 6), conn in (Vertex(), Edge())
-            c = set[i]
+            c = DGG.cell_id(set, i)
             got = member_neighbors(set, c; connectivity = conn)
             @test got == member_neighbors(set, c; connectivity = conn)
             length(got) < 3 && continue
@@ -759,8 +763,8 @@ const MOC_SWEEP = [
     @testset "Edge is Vertex restricted" begin
         strictly_smaller = 0
         for i in member_probes(set, 6)
-            v = member_neighbors(set, set[i])
-            e = member_neighbors(set, set[i]; connectivity = Edge())
+            v = member_neighbors(set, DGG.cell_id(set, i))
+            e = member_neighbors(set, DGG.cell_id(set, i); connectivity = Edge())
             @test Set(e) ⊆ Set(v)
             length(e) < length(v) && (strictly_smaller += 1)
         end
@@ -771,20 +775,20 @@ const MOC_SWEEP = [
     end
 
     @testset "a non-member has no neighbours here" begin
-        outside = cellindex(levelgrid(sys, set.reference_level), 1)
+        outside = cell_id(levelgrid(sys, set.reference_level), 1)
         @test_throws ArgumentError member_neighbors(set, outside)
     end
 
     if isquadface(sys)
         # The geometric law, and the reason the exclusions above are stated
-        # rather than silently taken: `adjacent_cells` reads the boundary RINGS
-        # and counts shared vertices, so this is "share a boundary" and "share
+        # rather than silently taken: `geometric_neighbors` reads the boundary
+        # RINGS and counts shared points, so this is "share a boundary" and "share
         # an edge" in the plain sense, on the systems where a member's footprint
         # is its descendants' union.
         @testset "geometric boundary sharing" begin
             for i in member_probes(set, 4), conn in (Vertex(), Edge())
-                @test Set(member_neighbors(set, set[i]; connectivity = conn)) ==
-                      oracle(set, set[i]; connectivity = conn, geometric = true)
+                @test Set(member_neighbors(set, DGG.cell_id(set, i); connectivity = conn)) ==
+                      oracle(set, DGG.cell_id(set, i); connectivity = conn, geometric = true)
             end
         end
     end
@@ -794,7 +798,7 @@ end
 const CAP = GO.UnitSpherical.SphericalCap(
     GO.UnitSpherical.UnitSphereFromGeographic()((10.0, 46.0)), deg2rad(1.0))
 
-coarsest(set) = set[argmin(i -> level(set[i]), eachindex(set))]
+coarsest(set) = DGG.cell_id(set, argmin(i -> level(DGG.cell_id(set, i)), 1:DGG.ncells(set)))
 
 function walk_bytes(set)
     c = coarsest(set)
@@ -805,8 +809,8 @@ end
 @testset "the walk is the border, not the subtree" begin
     for (sys, shallow) in ((DGG.HEALPixSystem(), 9), (DGG.S2System(), 9),
         (DGG.ISEA4RSystem(), 9), (DGG.IGeo7System(), 7))
-        near = query(sys, MultiOrderCoverage(CAP); level = shallow)
-        far = query(sys, MultiOrderCoverage(CAP); level = shallow + 2)
+        near = MultiLevelSet(sys, CAP; level = shallow)
+        far = MultiLevelSet(sys, CAP; level = shallow + 2)
         grow = length(descendant_range(sys, coarsest(far), far.reference_level)) ÷
                length(descendant_range(sys, coarsest(near), near.reference_level))
         @test grow >= 16                        # or the measurement is not one
@@ -819,15 +823,48 @@ end
 # level's canonical ring: a clipped ring is that ring with non-members dropped
 # in place, rotation pinned.
 @testset "clipped rings are pinned-rotation subsequences: $(syslabel(sys))" for (sys, base, leaf) in SWEEP
-    pg = subtree(sys, cellindex(levelgrid(sys, base), 3), leaf)
+    pg = descendant_grid(sys, cell_id(levelgrid(sys, base), 3), leaf)
     complete = levelgrid(sys, leaf)
-    c = first(c for c in (cellindex(pg, i) for i in 1:ncells(pg))
+    c = first(c for c in (cell_id(pg, i) for i in 1:ncells(pg))
               if length(neighbors(pg, c, 1)) < length(neighbors(complete, c, 1)))
     for k in 1:2
         @test neighbors(pg, c, k) == filter(in(pg), neighbors(complete, c, k))
     end
     @test adjacency(pg)[localindex(pg, c)] ==
           [localindex(pg, x) for x in filter(in(pg), neighbors(complete, c, 1))]
+end
+
+# An index is the primary spelling, so on a complete level it must not cost a
+# second vector on top of the id answer it is read from: the index form is the
+# id form mapped through `localindex`, element for element, and allocates no
+# more than it. Measured over a sweep that names `k`, the way a stencil loop
+# is written, with the collection passed in so no call is a dynamic dispatch.
+ringsweep(grid, xs) = (n = 0;
+    for x in xs
+        n += length(ring(grid, x, 2)) + length(neighbors(grid, x, 2))
+    end;
+    n)
+ringsweepbytes(grid, xs) = (ringsweep(grid, xs); @allocated ringsweep(grid, xs))
+
+@testset "index forms on a complete level: $(syslabel(sys))" for (sys, base, leaf) in SWEEP
+    complete = levelgrid(sys, leaf)
+    T = first(cellidtypes(complete))
+    for p in unique(round.(Int, range(1, ncells(complete); length = 25)))
+        c = cell_id(complete, p)
+        for k in 0:3
+            @test neighbors(complete, p, k) ==
+                  [localindex(complete, x) for x in neighbors(complete, c, k)]
+            @test ring(complete, p, k) ==
+                  [localindex(complete, x) for x in ring(complete, c, k)]
+        end
+        @test neighbors(complete, p, CellID{T}()) == neighbors(complete, c)
+        @test eltype(neighbors(complete, p, CellID{T}())) == T
+        @test_throws "write `CellID{" neighbors(complete, p, T)
+    end
+    ps = collect(1:min(ncells(complete), 64))
+    @test ringsweepbytes(complete, ps) <=
+          ringsweepbytes(complete, [cell_id(complete, p) for p in ps]) skip =
+        Base.JLOptions().check_bounds == 1
 end
 
 end # module StencilTests

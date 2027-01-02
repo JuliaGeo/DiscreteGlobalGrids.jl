@@ -70,7 +70,7 @@ Each cell contributes its own ring of vertices, so the cells meet at their real
 boundaries and a value belongs to the whole cell rather than fading into its
 neighbours.  Per-cell attributes are handed to every vertex of the cell.
 
-This is the form for a set with no adjacency to read — a `MultiOrderCellSet`
+This is the form for a set with no adjacency to read — a `MultiLevelSet`
 spanning several levels, or a bare list of ids — and the one that keeps cell
 edges.  It carries no heights: every vertex of a cell would sit at the same
 height, so neighbouring cells would meet at a step rather than a slope.

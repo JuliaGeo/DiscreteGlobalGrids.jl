@@ -28,8 +28,9 @@ corners = [
 
 sys = DGG.IGeo7System()
 center = to_sphere(((west + east) / 2, (south + north) / 2))
-root = DGG.cellat(DGG.levelgrid(sys, 5), center)
-grid = DGG.subtree(sys, root, 8)
+rootgrid = DGG.levelgrid(sys, 5)
+root = DGG.cell_id(rootgrid, DGG.cellat(rootgrid, center))
+grid = DGG.descendant_grid(sys, root, 8)
 
 regridder = CR.Regridder(GO.Spherical(; radius=1.0), grid, corners)
 source = vec(Float64.(reverse(parent(dem); dims=2)))
@@ -53,9 +54,9 @@ igeo7_dem = Raster(
     @test indices isa DGG.CellVector
     @test first(indices) in indices
     complete = DGG.levelgrid(sys, DGG.level(first(indices)))
-    candidate = DGG.cellindex(complete, 1)
+    candidate = DGG.cell_id(complete, 1)
     candidate in indices &&
-        (candidate = DGG.cellindex(complete, DGG.ncells(complete)))
+        (candidate = DGG.cell_id(complete, DGG.ncells(complete)))
     @test candidate ∉ indices
 
     tpi = GM.topographic_position_index(igeo7_dem)

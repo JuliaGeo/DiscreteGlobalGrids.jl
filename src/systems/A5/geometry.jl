@@ -6,7 +6,7 @@
 # back. That conversion is already inside every method here, so the geometry
 # below is geodetic and `AuthalicSystem` must refuse it rather than convert a
 # second time.
-DGG.Fallbacks.publishes_geodetic_geometry(::A5System) = true
+DGG.Fallbacks.has_geodetic_geometry(::A5System) = true
 
 # Convert geographic longitude and latitude in degrees to a unit vector.
 function _unit_point(lon::Real, lat::Real)
@@ -71,10 +71,11 @@ end
 # ===========================================================================
 
 """
-    cellat(grid::A5LevelGrid, p::UnitSphericalPoint) -> A5Cell
-    cellat(grid::A5LevelGrid, lon::Real, lat::Real) -> A5Cell
+    cellat(grid::A5LevelGrid, p::UnitSphericalPoint) -> Int
+    cellat(grid::A5LevelGrid, lon::Real, lat::Real) -> Int
 
-The cell containing a point, computed by A5's O(1) `lonlat_to_cell` inverse.
+The index of the cell containing a point, computed by A5's O(1)
+`lonlat_to_cell` inverse.
 
 Never `nothing`: A5 tessellates the whole sphere, so every point is in a cell.
 
@@ -83,7 +84,7 @@ Shared-boundary ties follow A5's deterministic inverse-projection rule.
 The `(lon, lat)` overload takes degrees.
 """
 function cellat(grid::A5LevelGrid, lon::Real, lat::Real)
-    return A5Cell(A5Native.lonlat_to_cell(lon, lat, grid.level))
+    return DGG.localindex(grid, A5Cell(A5Native.lonlat_to_cell(lon, lat, grid.level)))
 end
 
 function cellat(grid::A5LevelGrid, p::GO.UnitSphericalPoint)

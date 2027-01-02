@@ -8,8 +8,8 @@
 
 using Test
 import DiscreteGlobalGrids as DGG
-using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelIndex,
-    levelgrid, ncells, cellindex, rawid, level, ancestor,
+using DiscreteGlobalGrids: IGeo7System, HEALPixSystem, Z7Cell, LevelCell,
+    levelgrid, ncells, cell_id, rawid, level, ancestor,
     cell_extent, CellVector, CellLookup, Cells, Covering
 import DimensionalData as DD
 using DimensionalData: Lookups
@@ -41,7 +41,7 @@ axis_phantom = (UInt64(2) << 48) | ((UInt64(1) << 48) - 1)
 @testset "a range may span an id that names no cell" begin
     ids = [Encodings.idselect(axis_grid, r) for r in 0:5]
     @test ids[2] < axis_phantom < ids[3]
-    @test !Encodings.idvalid(axis_grid, axis_phantom)
+    @test !Encodings.isvalidid(axis_grid, axis_phantom)
 
     ranges = Encodings.idranges(axis_grid, ids)
     @test size(ranges, 1) == 1
@@ -130,7 +130,7 @@ end
     grid = levelgrid(HEALPixSystem(), 2)
     axis = Encodings.cellaxis(Encodings.ImplicitEncoding(), grid, ncells(grid))
     @test length(axis) == ncells(grid)
-    @test collect(axis) == [cellindex(grid, i) for i in 1:ncells(grid)]
+    @test collect(axis) == [cell_id(grid, i) for i in 1:ncells(grid)]
     manifest = ChunkedLookups.ChunkManifest(axis, 50)
     @test manifest.lengths == [50, 50, 50, 42]
     @test manifest.firstids == [0, 50, 100, 150]
@@ -183,7 +183,7 @@ end
     mislevelled = copy(axis_ids)
     mislevelled[axis_chunk] = axis_ids[axis_chunk] & ~(UInt64(1) << 47)
     @test issorted(mislevelled) && allunique(mislevelled)
-    @test !Encodings.idvalid(axis_grid, mislevelled[axis_chunk])
+    @test !Encodings.isvalidid(axis_grid, mislevelled[axis_chunk])
     err = try
         Encodings.cellaxis(Encodings.DenseEncoding(), axis_grid, mislevelled;
             chunklength=axis_chunk)
@@ -287,7 +287,7 @@ end
     end
     # A query predicate resolves the same way on a stored axis as on a computed
     # one: the query's answer, intersected with the axis.
-    for pred in (DGG.Intersects(target), DGG.Within(target), DGG.CentroidCovered(target))
+    for pred in (DGG.Intersects(target), DGG.Within(target), DGG.CentroidIn(target))
         want = Lookups.selectindices(naive, pred)
         @test !isempty(want)
         for lookup in (ranged, dense)

@@ -69,14 +69,15 @@ DGGS](../tutorials/between_grids.md) compares both methods at two resolutions.
 ## Missing data
 
 `missingpolicy` decides what a destination cell holds when some of the source
-under it is missing. `Weighted(t)` divides by the valid weight and blanks a cell
-whose valid weight falls below `t` of the total.
+under it is missing. `Weighted(t)` divides by the weight of the source
+cells that have data, and blanks a cell when that weight falls below `t` of the
+total.
 
 For example, `Weighted(0.5)` marks a coastal cell missing when only 30% of
-its total weight comes from valid source values. For point interpolation,
-`Weighted(1)` requires the full interpolation weight to be valid. Use it when
+its total weight comes from source cells that have data. For point interpolation,
+`Weighted(1)` requires every sample in the stencil to have data. Use it when
 you want missing samples to leave gaps; lower thresholds allow normalization
-over the valid samples.
+over the samples that have data.
 
 The policy and conservative-method reference:
 
@@ -90,11 +91,12 @@ Conservative
 
 `locator` chooses how a build finds the source cells a destination cell may
 touch. The weights are the same whichever is used; only the discovery differs.
-`TreeLocator()` descends spatial trees and works for every space.
+`TreeLocator()` descends spatial trees and works for every grid.
 `AnalyticLocator()` locates points in closed form and walks cell
-neighbourhoods, and needs a side that answers `hasanalyticlocation`: every
-`DGGSpace`, and every `RasterGrid` with an inverse chart. When both sides do,
-the coarser side is walked and the finer side supplies the seeds.
+neighbourhoods, and needs a side whose `GridInterface.has_analytic_location` is
+`true`: every DGGS grid whose system locates points directly, and every
+`RasterGrid` with an inverse chart. When both sides do, the coarser side is
+walked and the finer side supplies the seeds.
 
 ```@docs
 TreeLocator
@@ -114,8 +116,8 @@ otherwise. A raster in is a raster out, declaring what it was handed:
 | a `Raster` declaring no `missingval` | a `Raster` declaring `NaN` | `NaN` |
 | a `DimArray`, or a bare array | the same wrapper it came in as, with no nodata to declare | `missing` when the element type holds it, `NaN` otherwise |
 
-The `missingval` keyword names the nodata of the whole regrid: invalid on the
-way in, written on the way out. Give it a value the destination element type
+The `missingval` keyword names the nodata of the whole regrid: read as
+no data on the way in, written on the way out. Give it a value the destination element type
 holds and the result stays concrete, which is what makes
 
 ```julia
@@ -187,28 +189,41 @@ This comparison tests agreement with point samples of `peak`. Testing area
 averages would require averaging `peak` over each destination footprint.
 Use the test that matches the meaning of your data.
 
-## Implementing point interpolation for a source space
+## Implementing point interpolation for a source grid
 
-To add point interpolation to a `GlobalRegridding.RegridSpace`, describe the
-polygon of source sample sites surrounding a destination point. Implement
-these three hooks:
+`BarycentricPoint()` needs the polygon of source sample sites surrounding a
+destination point. A source grid supplies it in one of three ways:
 
-  - `GlobalRegridding.hasdualcells(space)` returns `true`. A space declaring
-    neither this nor `hascellchart` is refused rather than silently answering
-    every point with nothing.
-  - `GlobalRegridding.samplerstate(space)` returns whatever the lookup needs
-    prepared once — axis locators, topology tables. It is read concurrently
-    during a sweep and must not be written.
-  - `GlobalRegridding.dualcellat(sampler, p)` returns a
-    `GlobalRegridding.DualCell(indices, nodes, kind)`: the source *local*
-    indices of the sites in cyclic order, their coordinates in one plane, and a
-    `GlobalRegridding.BasisKind` — `Bilinear` for isoparametric Q1 on a
-    quadrilateral, `MeanValue` for a convex polygon, which on a triangle is that
-    triangle's barycentric coordinates. Return a cell with no nodes where none
-    contains `p`.
+  - A one-face `GridInterface.Structured` grid with face axes
+    (`Structured.has_faceaxes`, `faceaxes`, `facecoords`, `faceperiod`) has a
+    cell chart. Its dual cells are the rectangles between neighbouring sample
+    sites, and it needs nothing more. A `RasterGrid` is one.
+  - A conforming grid (`GridInterface.conformity(grid) isa Conforming`) has
+    dual cells: the sites of the cells meeting at each vertex of the host cell
+    `cellat` finds, read off its `neighbors` rings and `cell_centroid`s. A
+    HEALPix or IGeo7 level grid is one.
+  - Any other grid, or a grid that wants its own algorithm, prepares a state of
+    its own through these execution hooks:
+      - `GlobalRegridding.samplerstate(method, grid)` returns whatever the
+        lookup needs prepared once — axis locators, topology tables. It is read
+        concurrently during a sweep and must not be written.
+      - `GlobalRegridding.dualcellat(sampler, p)` returns a
+        `GlobalRegridding.DualCell(indices, nodes, kind)`: the source grid's
+        indices of the sites in cyclic order, their coordinates in one plane,
+        and a `GlobalRegridding.BasisKind` — `Bilinear` for isoparametric Q1 on
+        a quadrilateral, `MeanValue` for a convex polygon, which on a triangle
+        is that triangle's barycentric coordinates. Return a cell with no nodes
+        where none contains `p`. `GlobalRegridding.chartat(sampler, p)` says
+        which plane the nodes are in. A state with a fused algorithm defines
+        `GlobalRegridding.weightsat!(row, sampler, p)` instead.
+      - `GlobalRegridding.supportradius(method, grid)` bounds how far past a
+        destination its stencil reaches, so chunk discovery searches that far.
 
-`sampler` is `GlobalRegridding.Sampler`, which those two dispatch on; it carries
-the space, its sample sites and that state. A space with a cell chart writes its
-nodes in that chart and needs nothing more; a space without one also defines
-`GlobalRegridding.chartat(sampler, p)` to say which plane the nodes are in.
+    Copernicus DEM's point grids answer `samplerstate`, `weightsat!` and
+    `supportradius` this way.
+
+`sampler` is `GlobalRegridding.Sampler`, which those hooks dispatch on; it
+carries the grid, its sample sites and that state. A grid with neither a cell
+chart, dual cells, nor a state of its own is refused rather than silently
+answering every point with nothing.
 Chunking is never an input: a stencil is built whole and partitioned afterwards.

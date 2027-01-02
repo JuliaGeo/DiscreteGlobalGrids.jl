@@ -3,7 +3,7 @@
 # Whether `data` declares a chunking of its own: what makes a regrid lazy by
 # default, what `SourceChunking` reads, and what `flatsource` materializes before
 # reshaping. It says nothing about residence; `_isdisksource` tests that.
-declareschunks(data) = DiskArrays.haschunks(data) isa DiskArrays.Chunked
+has_chunks(data) = DiskArrays.haschunks(data) isa DiskArrays.Chunked
 
 # Nodata metadata keys, in precedence order.
 const MISSINGVAL_KEYS = ("missingval", "_FillValue", "missing_value")
@@ -31,8 +31,8 @@ end
 """
     regrid(data; to, from = nothing, method = Conservative(),
            missingpolicy = Weighted(0.5), missingval = sourcemissingval(data),
-           lazy = declareschunks(data), chunks = nothing, budget = nothing,
-           storage = nothing, sampling = nothing, locator = TreeLocator())
+           lazy = has_chunks(data), chunks = nothing, budget = nothing,
+           storage = nothing, sampling = nothing, locator = nothing)
     regrid(data, plan::AbstractRegriddingPlan; missingval = outputmissingval(data))
 
 Regrid `data` onto `to`. Spatial dimensions must come first and flatten in the
@@ -53,20 +53,20 @@ it and `NaN` otherwise.
 
 # Keyword arguments
 
-  - `to`: destination `RegridSpace`, a dimensional raster or tuple of
-    dimensions naming a `RasterGrid`, or a package-specific target.
-  - `from`: source space, spelled any of those ways; `nothing` derives a
+  - `to`: destination grid (`GridInterface.isgrid`), an object with a
+    `GridInterface.gridify` method, a dimensional raster or tuple of dimensions
+    naming a `RasterGrid`, or a package-specific target.
+  - `from`: source grid, spelled any of those ways; `nothing` derives a
     `RasterGrid` from `data`.
   - `method`: weight-building method; defaults to [`Conservative`](@ref).
-  - `locator`: how candidate cells are found while weights are built, a
-    `CandidateLocator`; defaults to [`TreeLocator`](@ref). The weights
-    do not depend on it.
+  - `locator`: a `CandidateLocator` to force on the weight build; `nothing`
+    picks one from the two grids. The weights do not depend on it.
   - `missingpolicy`: [`Weighted`](@ref) means or [`Extensive`](@ref) sums.
-  - `missingval`: the nodata sentinel of the regrid — invalid in the source, and
-    written into blanked destination cells. Left out, the source's comes from
-    `sourcemissingval(data)` and the destination's from
+  - `missingval`: the nodata sentinel of the regrid: a source cell holding it has
+    no data, and it is written into blanked destination cells. Left out, the
+    source's comes from `sourcemissingval(data)` and the destination's from
     `outputmissingval(data)`, a raster's own `missingval`. `missing`
-    and `NaN` are always invalid whatever it is. Give it a value the destination
+    and `NaN` never count as data, whatever it is. Give it a value the destination
     element type holds and the result stays concrete: `missingval = NaN` regrids
     a `Union{Missing,Float64}` raster into a `Float64` one.
   - `lazy`: compute on demand (`LazyRegridArray`); defaults to chunked sources.
@@ -107,8 +107,8 @@ end
 regrid(data, plan::AbstractRegriddingPlan; missingval = outputmissingval(data)) =
     error("$(typeof(plan).name.name) defines no `regrid` application")
 
-# The source half of a `missingval`. `missing` is invalid wherever it appears, so
-# declaring it as a sentinel would only cost `anyinvalid` a scan it can skip.
+# The source half of a `missingval`. `missing` is never data, so declaring it as a
+# sentinel would only cost `has_data_everywhere` a scan it can skip.
 _sourcesentinel(missingval) = missingval
 _sourcesentinel(::Missing) = nothing
 
@@ -129,7 +129,7 @@ destinationdims(plan::ChunkedPlan) =
 """
     regrid!(dest, data; to, from = nothing, method = Conservative(),
             missingpolicy = Weighted(0.5), missingval = destinationmissingval(dest),
-            lazy = declareschunks(data), chunks = nothing, budget = nothing,
+            lazy = has_chunks(data), chunks = nothing, budget = nothing,
             storage = nothing, sampling = nothing)
     regrid!(dest, data, plan::AbstractRegriddingPlan;
             missingval = destinationmissingval(dest))
@@ -179,7 +179,7 @@ regrid!(dest, data, plan::AbstractRegriddingPlan;
 """
     plan_regrid(data; to, from = nothing, method = Conservative(),
                 missingpolicy = Weighted(0.5), missingval = sourcemissingval(data),
-                lazy = declareschunks(data), chunks = nothing, budget = nothing,
+                lazy = has_chunks(data), chunks = nothing, budget = nothing,
                 storage = nothing, sampling = nothing, dependencies = nothing,
                 refine = nothing, narrow = nothing) -> AbstractRegriddingPlan
 
@@ -217,18 +217,22 @@ function plan_regrid(data; to, from = nothing,
     method::AbstractRegriddingMethod = Conservative(),
     missingpolicy::AbstractMissingPolicy = Weighted(0.5),
     missingval = sourcemissingval(data),
-    lazy::Bool = declareschunks(data), chunks = nothing,
+    lazy::Bool = has_chunks(data), chunks = nothing,
     budget::Union{Nothing,Integer} = nothing,
     storage::Union{Nothing,AbstractBlockStorage} = nothing,
     sampling::Union{Nothing,DD.Lookups.Sampling} = nothing,
     dependencies = nothing, refine = nothing,
     narrow::Union{Nothing,Symbol} = nothing,
-    locator::CandidateLocator = TreeLocator())
-    src_space = from === nothing ? _sourcespace(data) : _asspace(from, "from")
-    dst_space = _asspace(to, "to", src_space)
-    manifold(dst_space) == manifold(src_space) || throw(ArgumentError(
+    locator::Union{Nothing,CandidateLocator} = nothing)
+    src_space = from === nothing ? _sourcespace(data) :
+                _resolvekeyword(() -> _gridify(from), "from")
+    dst_space = _resolvekeyword(() -> targetgrid(to, src_space), "to")
+    src_space, dst_space = _onemanifold(from === nothing ? data : from, src_space,
+        to, dst_space)
+    GOCore.best_manifold(dst_space) == GOCore.best_manifold(src_space) || throw(ArgumentError(
         "the two sides of a regrid must live on one manifold, but the source " *
-        "is on $(manifold(src_space)) and the destination on $(manifold(dst_space))"))
+        "is on $(GOCore.best_manifold(src_space)) and the destination on " *
+        "$(GOCore.best_manifold(dst_space))"))
     if !lazy
         _rejectlazykeywords(chunks, budget, storage, dependencies, refine, narrow)
         return eagerplan(method, missingpolicy, dst_space, src_space,
@@ -276,71 +280,80 @@ function _rejectplankeywords(kwargs, name::AbstractString)
 end
 
 """
-    wholeblock(method, dst_space, src_space, locator = TreeLocator()) -> WeightBlock
+    wholeblock(method, dst_space, src_space, locator = nothing) -> WeightBlock
 
 Build one [`WeightBlock`](@ref) over all source and destination cells. The build
 path is [`weightblock`](@ref)'s, so the eager domain and a chunk pair are built
 the same way.
 
 The whole domain is one block, so it prepares no destination geometry
-([`preparedestination`](@ref)): with no second block to share it, a task-local
-memo is cheaper than a slot per destination cell.
+([`preparedestination`](@ref)): with no second block to share it, a few recent
+cells are cheaper than a slot per destination cell.
 """
-wholeblock(method::AbstractRegriddingMethod, dst_space::RegridSpace,
-    src_space::RegridSpace, locator::CandidateLocator = TreeLocator()) =
+wholeblock(method::AbstractRegriddingMethod, dst_space, src_space,
+    locator::Union{Nothing,CandidateLocator} = nothing) =
     weightblock(method, dst_space, 1:Int(ncells(dst_space)),
         src_space, 1:Int(ncells(src_space)), locator)
 
-# Only dimensional arrays carry enough geometry to infer a source space.
-function _sourcespace(data::DD.AbstractDimArray)
-    _checkrasterdims(DD.dims(data), "from",
-        "no `from` was given, so the source space was derived from the data")
-    return RasterGrid(data)
-end
+# Only dimensional arrays carry enough geometry to infer a source grid.
+_sourcespace(data::DD.AbstractDimArray) = _resolvekeyword(() -> _gridify(data), "from")
 
 _sourcespace(data) = throw(ArgumentError(
-    "a $(typeof(data)) carries no coordinates, so no source space can be " *
-    "derived from it; pass `from = ` a RegridSpace."))
+    "a $(typeof(data)) carries no coordinates, so no source grid can be " *
+    "derived from it; pass `from = ` a grid."))
 
 # A dimension that already names cells ([`dimsource`](@ref)) is not a raster
-# axis, so name the source it holds rather than ask for the raster axis it does
-# not have. Every route that reads a lattice off dimensions comes through here:
-# `context` says which route it was, and `name` is the keyword whose spelling
-# the caller has to change.
-function _checkrasterdims(ds, name::AbstractString, context::AbstractString)
+# axis, so name the grid it holds rather than ask for the raster axis it does
+# not have.
+function _checkrasterdims(ds)
     for d in ds
         named = dimsource(DD.lookup(d))
         named === nothing && continue
-        throw(ArgumentError("""
-        $context, but its $(DD.name(d)) dimension names cells rather than a \
-        raster lattice. Pass `$name = $(named)`.
-        """))
+        throw(ArgumentError(
+            "the $(DD.name(d)) dimension names cells rather than a raster lattice. " *
+            "Pass the grid it names, $(named)."))
     end
     return nothing
 end
 
-# A dimensional raster, or the bare dimensions of one, stands for the lattice it
-# carries. Either side of a regrid may be spelled that way, so putting a result
-# back on the axes it came from needs no `RasterGrid` written out by hand.
-function _asspace(A::DD.AbstractDimArray, name::AbstractString)
-    _checkrasterdims(DD.dims(A), name, "`$name` was given a dimensional raster")
+# The grid a `to` or `from` names. A dimensional raster, or the bare dimensions
+# of one, stands for the `RasterGrid` it carries.
+_gridify(x) = GridInterface.gridify(x)
+function _gridify(A::DD.AbstractDimArray)
+    _checkrasterdims(DD.dims(A))
     return RasterGrid(A)
 end
 
-function _asspace(ds::Tuple{Vararg{DD.Dimension}}, name::AbstractString)
-    _checkrasterdims(ds, name, "`$name` was given a dimension tuple")
+function _gridify(ds::Tuple{DD.Dimension,Vararg{DD.Dimension}})
+    _checkrasterdims(ds)
     return RasterGrid(ds)
 end
 
-function _asspace(space, name)
-    space isa RegridSpace || throw(ArgumentError(
-        "`$name` must be a RegridSpace, a dimensional raster or a tuple of " *
-        "dimensions, got $(typeof(space)). A package that supplies spaces " *
-        "resolves its own target spellings into one."))
-    return space
+# Run `resolve()`, naming the keyword `name` in what it refuses.
+function _resolvekeyword(resolve, name)
+    try
+        return resolve()
+    catch err
+        err isa ArgumentError || rethrow()
+        throw(ArgumentError("`$name` does not resolve to a grid: " * err.msg))
+    end
 end
 
-_asspace(space, name, src_space) = _asspace(space, name)
+# A raster spelled as data or as bare dimensions carries no unit of length of
+# its own, so it lies on the manifold of the grid it is regridded against. A
+# `RasterGrid` written out by hand keeps the manifold it was given, and two
+# bare rasters both take the default.
+_bareraster(x) = x isa DD.AbstractDimArray || x isa Tuple{Vararg{DD.Dimension}}
+
+function _onemanifold(srcspec, src_space, dstspec, dst_space)
+    _bareraster(srcspec) == _bareraster(dstspec) && return src_space, dst_space
+    _bareraster(srcspec) &&
+        return _onmanifold(src_space, GOCore.best_manifold(dst_space)), dst_space
+    return src_space, _onmanifold(dst_space, GOCore.best_manifold(src_space))
+end
+
+_onmanifold(space, m) = space
+_onmanifold(space::RasterGrid, m::GOCore.Spherical) = _withmanifold(space, m)
 
 _checkchunks(::Nothing) = nothing
 _checkchunks(chunks::Tuple{Vararg{Integer}}) =

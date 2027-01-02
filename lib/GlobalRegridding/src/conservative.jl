@@ -1,380 +1,147 @@
 # Conservative weights from spherical intersection areas.
 
-# Chunk-restricted cell trees
+# Candidate discovery descends the grids' trees: the whole grid's sweep tree,
+# or the grid's `subtree` over a chunk or any other index set (`_subtree`,
+# spaces.jl): its own tree restricted, or a typed chunk's own tree. Leaves
+# emit the grids' indices; the block operator maps them to its rows and
+# columns through the index maps.
 
-function subtree(space::RegridSpace, inds)
-    _iswholespace(space, inds) && return celltree(space)
-    return CellSpaceRTree(space, inds)
-end
+# Held cell polygons
 
-_iswholespace(space::RegridSpace, inds::AbstractUnitRange{<:Integer}) =
-    first(inds) == 1 && length(inds) == ncells(space)
-_iswholespace(::RegridSpace, inds) = false
+# How each side's cells are read, as the policy of a `GridInterface.GridAndCache`.
+# Candidate pairs leave a leaf pairing in index runs: the destination repeats within a
+# pairing and the source's few leaf cells cycle across consecutive ones, so a handful of
+# recent cells serves most reads. Each assembly task holds its own.
+const RECENT_CELLS = GridInterface.Recent(64)
 
-"""
-    CellSpaceRTree(space, inds; nodecapacity = 16)
-
-The unstructured cell fallback: a thin cell-space adapter over GeometryOps'
-packed `FlexibleRTrees.RTree`. The R-tree owns outward-rounded Cartesian
-extents, while the adapter retains `space` for geometry access and maps every
-packed leaf back to its requested local index in `space`.
-
-Structured spaces should return a native restricted cursor before reaching
-this fallback. `nodecapacity` is exposed for packing-invariance checks.
-"""
-struct CellSpaceRTree{S,N,V<:AbstractVector{Int},C<:AbstractVector{<:Cap}}
-    space::S
-    node::N
-    indices::V
-    caps::C
-    leafcount::Int
-    height::Int
-    nodecapacity::Int
-end
-
-function CellSpaceRTree(space::S, inds; nodecapacity::Int = 16) where {S<:RegridSpace}
-    indices = collect(Int, inds)
-    isempty(indices) && throw(ArgumentError(
-        "cannot build a cell tree from an empty index set"))
-    caps = [_packedcellcap(space, i) for i in indices]
-    boxes = map(cap -> convert(Extents.Extent, cap), caps)
-    packed = FlexibleRTrees.RTree(FlexibleRTrees.HPR(), indices;
-        nodecapacity, extents = boxes)
-    return CellSpaceRTree(space, packed, indices, caps, length(indices),
-        length(packed.levels), nodecapacity)
-end
-
-# A cap of at most one hemisphere is geodesically convex, so it covers the cell
-# edges as well as the vertices. Wider vertex caps conservatively become the
-# whole sphere. Construction and merging use GeometryOps' public cap protocol;
-# the small fractional growth preserves the previous fallback's headroom.
-function _packedcellcap(space::RegridSpace, i::Int)
-    points = GI.getpoint(getcell(space, i))
-    isempty(points) && return _WHOLE_SPHERE
-    firstpoint = first(points)
-    cap = SphericalCap(USPoint(
-        GI.x(firstpoint), GI.y(firstpoint), GI.z(firstpoint)), 0.0)
-    for point in Iterators.drop(points, 1)
-        cap = Extents.union(cap, SphericalCap(
-            USPoint(GI.x(point), GI.y(point), GI.z(point)), 0.0))
-        cap.radius > Float64(pi) / 2 && return _WHOLE_SPHERE
-    end
-    return Extents.grow(cap, 5e-5)
-end
-
-Base.show(io::IO, tree::CellSpaceRTree) =
-    print(io, "CellSpaceRTree(", tree.leafcount, " cells, ", tree.node, ")")
-
-STI.isspatialtree(::Type{<:CellSpaceRTree}) = true
-STI.node_extent_is_expensive(::Type{<:CellSpaceRTree}) = false
-STI.isleaf(tree::CellSpaceRTree) = STI.isleaf(tree.node)
-STI.nchild(tree::CellSpaceRTree) = STI.nchild(tree.node)
-STI.node_extent(tree::CellSpaceRTree) = STI.node_extent(tree.node)
-
-function STI.getchild(tree::CellSpaceRTree, i::Int)
-    childheight = tree.height - 1
-    childcapacity = tree.nodecapacity^childheight
-    childcount = clamp(tree.leafcount - (i - 1) * childcapacity, 0, childcapacity)
-    return CellSpaceRTree(tree.space, STI.getchild(tree.node, i), tree.indices,
-        tree.caps, childcount, childheight, tree.nodecapacity)
-end
-
-STI.getchild(tree::CellSpaceRTree) =
-    (STI.getchild(tree, i) for i in 1:STI.nchild(tree))
-
-# FlexibleRTrees reports slots in its payload vector. Translate those back to
-# the space's stable local indices, and expose their exact cap rather than the
-# cap's broad-phase XYZ box.
-STI.child_indices_extents(tree::CellSpaceRTree) =
-    ((@inbounds(tree.indices[i]), @inbounds(tree.caps[i]))
-     for (i, _) in STI.child_indices_extents(tree.node))
-
-# `ncells` and `split_weight` describe this node's restricted population;
-# matrix assembly separately needs the owning space's complete cell count.
-ncells(tree::CellSpaceRTree) = tree.leafcount
-Trees.cell_index_count(tree::CellSpaceRTree) = ncells(tree.space)
-Trees.split_weight(tree::CellSpaceRTree) = tree.leafcount
-getcell(tree::CellSpaceRTree, i::Int) = getcell(tree.space, i)
-
-function _packedcellindices!(out::Vector{Int}, tree::CellSpaceRTree)
-    if STI.isleaf(tree)
-        append!(out, first(entry) for entry in STI.child_indices_extents(tree))
-    else
-        for child in STI.getchild(tree)
-            _packedcellindices!(out, child)
-        end
-    end
-    return out
-end
-
-getcell(tree::CellSpaceRTree) =
-    (getcell(tree.space, i) for i in _packedcellindices!(Int[], tree))
-GOCore.best_manifold(tree::CellSpaceRTree) = manifold(tree.space)
-
-# Prepared destination geometry
+_sourcecells(space) = GridInterface.GridAndCache(space, GridInterface.cell_geometry => RECENT_CELLS)
+# The cells `inds` as a grid of their own, whose index is the block row.
+_destinationcells(space, inds, policy = RECENT_CELLS) =
+    GridInterface.GridAndCache(GridInterface.subset(space, inds), GridInterface.cell_geometry => policy)
 
 """
-    DestinationCache(space, inds) -> DestinationCache or `nothing`
+    DestinationCache(space, inds, policy = GridInterface.OnRead()) -> DestinationCache or `nothing`
 
-Prepared destination geometry for one tile: its index set, its chunk-local
-index map, its restricted tree, and one polygon slot per tile row.
+What every block of one destination tile shares: the tile's index set, its
+chunk-local index map, its restricted tree, and its cells as a grid whose polygons
+are held under `policy`.
 
-  - Every block the tile takes from a source chunk shares one cache: the
-    restricted tree is built once, and each destination polygon synthesized at
-    most once, for the whole tile.
-  - Slots fill from the candidate pairs a block is about to measure, so a
-    destination cell no source overlaps is never synthesized. A fill holds the
-    lock; the clipping loop only reads the slot named by its own block row.
-  - Not a `RegridSpace`: the destination space still answers every question
-    about the destination.
-  - `nothing` when one probe cannot name a concrete polygon type, dynamic
-    dispatch in the clipping loop costing more than prepared geometry saves.
-  - The polygon type is a parameter and the tree is not, so a cache has one type
-    per destination space whatever [`subtree`](@ref) returned.
+  - Under `OnRead()` a polygon is synthesized when a block first measures it, so a
+    cell no source overlaps never is. Two tasks that read an empty row at once both
+    synthesize it, and one result is kept. Under `Recent(n)` each assembly task holds `n`
+    of its own, and the tile shares its tree alone.
+  - `nothing` for an empty tile.
 """
-struct DestinationCache{I,M,P}
+struct DestinationCache{I,M,C}
     inds::I
     map::M
     # Untyped on purpose: a compile barrier. `subtree` returns one of several
-    # tree types for a space, and the whole-tile assemblies that read this field
+    # tree types for a grid, and the whole-tile assemblies that read this field
     # would otherwise compile once per type. The clipping loop never reads it.
     tree::Any
-    polygons::Vector{P}
-    # A flag per row rather than `isassigned`, which cannot answer for an
-    # isbits polygon: those are stored inline and leave no empty slot.
-    filled::Vector{Bool}
-    lock::ReentrantLock
+    cells::C
 end
 
-DestinationCache(space::RegridSpace, inds) =
+DestinationCache(space, inds, policy = GridInterface.OnRead()) =
     isempty(inds) ? nothing :
-    DestinationCache(space, inds, indexmap(inds), subtree(space, inds))
+    DestinationCache(inds, indexmap(inds),
+        _subtree(space, inds; leaf_capacity = GridInterface.ForSweeps()),
+        _destinationcells(space, inds, policy))
 
-# The map and the tree are the tile's, built once by `preparedestination` and
-# handed to whichever preparation it settles on.
-function DestinationCache(space::RegridSpace, inds, imap, tree)
-    isempty(inds) && return nothing
-    P = typeof(getcell(space, Int(first(inds))))
-    isconcretetype(P) || return nothing
-    n = length(inds)
-    return DestinationCache{typeof(inds),typeof(imap),P}(inds, imap,
-        tree, Vector{P}(undef, n), fill(false, n), ReentrantLock())
-end
-
-Base.show(io::IO, c::DestinationCache) = print(io, "DestinationCache(",
-    length(c.inds), " cells, ", count(c.filled), " prepared)")
+Base.show(io::IO, c::DestinationCache) = print(io, "DestinationCache(", length(c.inds), " cells)")
 
 """
-    DestinationTree(inds, map, tree)
+    preparesdestination(method, dst_grid) -> Bool
 
-One tile's restricted tree and index map, with no polygon slots: the
-preparation a tile gets when its cells' geometry does not fit
-[`destcellbudget`](@ref), or when the method reads no cell polygon at all.
-
-Building the tree is the part of preparing that every tile repays. A tile's
-tree is a function of its index set alone, so one build serves every block the
-tile takes from a source chunk, and on a whole-space DGGS destination that
-build is a cap per cell — 823,543 of them for one production chunk, which is
-most of the block's cost when each block repeats it. The polygons are the part
-the budget may refuse; refusing them is not a reason to rebuild the tree.
-
-Blocks addressed this way synthesize destination geometry through their own
-task-local [`CellMemo`](@ref), exactly as an index set does.
-"""
-struct DestinationTree{I,M}
-    inds::I
-    map::M
-    # Untyped for the same reason `DestinationCache.tree` is.
-    tree::Any
-end
-
-Base.show(io::IO, d::DestinationTree) =
-    print(io, "DestinationTree(", length(d.inds), " cells)")
-
-"""
-    preparesdestination(method, dst_space::RegridSpace) -> Bool
-
-Whether a build of `method` over `dst_space` keeps the tile's destination cell
+Whether a build of `method` over `dst_grid` keeps the tile's destination cell
 polygons, given room for them.
 
 An area method reads a destination cell's polygon once per overlapping source
 leaf, so it keeps them where synthesizing one is expensive
-([`expensivecellgeometry`](@ref)). A point method evaluates at a destination's
-sample site and reads no cell polygon, so it keeps none.
+(`GridInterface.has_expensive_cell_geometry`). A point method evaluates at a
+destination's sample site and reads no cell polygon, so it keeps none.
 """
-preparesdestination(::AbstractRegriddingMethod, ::RegridSpace) = false
-preparesdestination(::Conservative, dst_space::RegridSpace) =
-    expensivecellgeometry(dst_space)
+preparesdestination(::AbstractRegriddingMethod, ::Any) = false
+preparesdestination(::Conservative, dst_space) =
+    GridInterface.has_expensive_cell_geometry(dst_space)
 
 """
-    preparedestination(method, dst_space, dst_inds, budget) -> DestinationCache, DestinationTree or dst_inds
+    preparedestination(method, dst_space, dst_inds, budget) -> DestinationCache or dst_inds
 
-The destination a tile's builds address: the tile's tree with prepared polygons
-where `method` keeps them ([`preparesdestination`](@ref)) and `budget` holds
-them ([`destcellsfit`](@ref)), the tile's tree alone otherwise, and `dst_inds`
-itself for an empty tile.
+The destination a tile's builds address: a [`DestinationCache`](@ref), or
+`dst_inds` itself for an empty tile.
 
-  - All three answers reach the same weights, value for value and entry for entry.
+  - Every polygon a block reads is kept where `method` reads them
+    ([`preparesdestination`](@ref)) and `budget` holds them
+    ([`destcellsfit`](@ref)), and a few recent ones otherwise. The weights are the
+    same, entry for entry.
   - Only a tile with more than one block repays a preparation, so a single-block
-    build — the eager whole domain included — takes the index set and its
-    task-local [`CellMemo`](@ref) instead.
-  - The tree is hoisted whether or not the polygons are. It is built from the
-    index set alone and every block of the tile clips against the same one, so
-    the budget's refusal applies to the polygon slots and to nothing else. A
-    [`DestinationTree`](@ref) carries the tree without them.
+    build — the eager whole domain included — takes the index set.
 """
 function preparedestination(method::AbstractRegriddingMethod,
-    dst_space::RegridSpace, dst_inds, budget::Integer)
+    dst_space, dst_inds, budget::Integer)
     isempty(dst_inds) && return dst_inds
-    imap = indexmap(dst_inds)
-    tree = subtree(dst_space, dst_inds)
-    if preparesdestination(method, dst_space) &&
-       destcellsfit(method, dst_space, length(dst_inds), budget)
-        cache = DestinationCache(dst_space, dst_inds, imap, tree)
-        cache === nothing || return cache
-    end
-    return DestinationTree(dst_inds, imap, tree)
+    keep = preparesdestination(method, dst_space) &&
+           destcellsfit(method, dst_space, length(dst_inds), budget)
+    return DestinationCache(dst_space, dst_inds, keep ? GridInterface.OnRead() : RECENT_CELLS)
 end
 
-# Fill every row the pairs name and no other, once per row for the whole tile.
-# Concurrent blocks of one tile fill under the lock, and a block's own reads
-# happen after it releases the lock, so a slot another block filled is visible.
-function _preparepolygons!(cache::DestinationCache, pairs)
-    lock(cache.lock)
-    try
-        _fillpolygons!(cache.polygons, cache.filled, cache.map, cache.tree, pairs)
-    finally
-        unlock(cache.lock)
-    end
-    return cache
-end
-
-function _fillpolygons!(polygons::Vector{P}, filled::Vector{Bool}, map, tree,
-    pairs) where {P}
-    @inbounds for (_, i2) in pairs
-        row = localindex(map, i2)
-        (row == 0 || filled[row]) && continue
-        polygons[row] = Trees.getcell(tree, i2)
-        filled[row] = true
-    end
-    return polygons
-end
-
-"""
-    _destinationtree(dst_space, dst_inds)
-    _destinationtree(prepared::Union{DestinationCache,DestinationTree})
-
-The tree a block clips its destination against, held opaque to inference.
-
-[`subtree`](@ref) answers one of several tree types for a space. Crossing an
-inference barrier compiles a block's assembly for the one type the run reaches
-rather than for all of them, behind a single dynamic dispatch per block; the
-clipping loop runs inside that specialization and pays nothing.
-"""
-_destinationtree(dst_space::RegridSpace, dst_inds) =
-    Base.inferencebarrier(subtree(dst_space, dst_inds))
-# A preparation holds its tree opaque already.
-_destinationtree(cache::DestinationCache) = cache.tree
-_destinationtree(prepared::DestinationTree) = prepared.tree
-_destinationtree(::RegridSpace, prepared::Union{DestinationCache,DestinationTree}) =
-    _destinationtree(prepared)
-
-# The index set a block's destination stands for, however it was named.
+# What a block's destination was named by, an index set or a tile's cache, answers:
+# its indices, their index map, the tree, and the cells the clipping loop reads. The
+# tree is opaque to inference, so a block's assembly compiles for the one tree type the
+# run reaches, behind one dynamic dispatch per block.
 _destinationinds(dst_inds) = dst_inds
-_destinationinds(prepared::Union{DestinationCache,DestinationTree}) = prepared.inds
+_destinationinds(cache::DestinationCache) = cache.inds
+_destinationmap(dst_inds) = indexmap(dst_inds)
+_destinationmap(cache::DestinationCache) = cache.map
+_destinationtree(dst_space, dst_inds) =
+    Base.inferencebarrier(_subtree(dst_space, dst_inds; leaf_capacity = GridInterface.ForSweeps()))
+_destinationtree(::Any, cache::DestinationCache) = cache.tree
+_destinationcells(::Any, cache::DestinationCache) = cache.cells
 
 # Intersection operator
 
-"""
-    CellMemo(::Type{P}; slots)
-
-A task-local direct-mapped memo of cell polygons by tree index. Candidate
-pairs leave a leaf pairing in index runs — the destination repeats within a
-pairing and the source's few leaf cells cycle across consecutive pairings — so
-a handful of slots serves most `getcell` calls with the value already built.
-"""
-struct CellMemo{P}
-    keys::Vector{Int}
-    vals::Vector{P}
-end
-
-CellMemo(::Type{P}; slots::Int = 64) where {P} =
-    CellMemo{P}(zeros(Int, slots), Vector{P}(undef, slots))
-
-# A fresh, empty memo of the same shape, for one assembly task.
-_fresh(memo::CellMemo{P}) where {P} = CellMemo(P; slots = length(memo.keys))
-_fresh(::Nothing) = nothing
-
-@inline function _memocell(memo::CellMemo, tree, i::Int)
-    slot = (i & (length(memo.keys) - 1)) + 1
-    @inbounds memo.keys[slot] == i && return @inbounds memo.vals[slot]
-    cell = Trees.getcell(tree, i)
-    @inbounds memo.keys[slot] = i
-    @inbounds memo.vals[slot] = cell
-    return cell
-end
-
-@inline _memocell(::Nothing, tree, i::Int) = Trees.getcell(tree, i)
-
-# A concretely typed memo where one probe names the polygon type; otherwise none.
-function _cellmemo(space::RegridSpace, inds)
-    P = typeof(getcell(space, Int(first(inds))))
-    return isconcretetype(P) ? CellMemo(P) : nothing
-end
+# The pair-area operator of a block between two grids.
+_intersectionoperator(manifold, src_space, dst_space) =
+    ConservativeRegridding.DefaultIntersectionOperator(
+        ConservativeRegridding.intersection_algorithm(manifold, src_space, dst_space))
 
 """
-    BlockAreaOperator(inner, dstmap, srcmap, srcmemo, dstcells)
+    BlockAreaOperator(inner, dstmap, srcmap, src, dst)
 
-Measure intersections with `inner` and map the trees' local indices to
-chunk-local block rows and columns. Each assembly task receives its own mutable
-clipping cache and its own source cell memo.
+Measure intersections with `inner` and map the grids' indices to chunk-local
+block rows and columns (the engine's trees only drive the candidate search).
 
-`dstcells` is where the destination's geometry comes from: a
-[`DestinationCache`](@ref) the whole tile shares, a task-local
-[`CellMemo`](@ref), or `nothing` for a memo-free build. A cache answers by the
-block row the operator has already computed; the other two synthesize.
+`src` is the source grid, read by its own indices, and `dst` the destination's
+cells, read by block row. Each assembly task takes its own recent cells of both
+(`GridInterface.task_local_grid`) and its own clipping cache.
 """
-struct BlockAreaOperator{O,DM,SM,MS,MD}
+struct BlockAreaOperator{O,DM,SM,S,D}
     inner::O
     dstmap::DM
     srcmap::SM
-    srcmemo::MS
-    dstcells::MD
+    src::S
+    dst::D
 end
-
-# Memo-free form: every `getcell` synthesizes. The production path passes memos.
-BlockAreaOperator(inner, dstmap, srcmap) =
-    BlockAreaOperator(inner, dstmap, srcmap, nothing, nothing)
 
 ConservativeRegridding.IntersectionReturnStyle(::BlockAreaOperator) =
     ConservativeRegridding.InPlace()
 
-ConservativeRegridding.output_matrix_size(op::BlockAreaOperator, src_tree, dst_tree) =
+ConservativeRegridding.output_matrix_size(op::BlockAreaOperator, src, dst) =
     (length(op.dstmap), length(op.srcmap))
 
 ConservativeRegridding.task_local_operator(op::BlockAreaOperator) =
-    BlockAreaOperator(ConservativeRegridding.task_local_operator(op.inner),
-        op.dstmap, op.srcmap, _fresh(op.srcmemo), _fresh(op.dstcells))
-
-# One tile's cache is read-only for the length of an assembly and is shared by
-# every task, rather than copied per task as a memo is.
-_fresh(cache::DestinationCache) = cache
-
-# The candidate pairs are complete and ordered before any assembly task starts,
-# so this is where the block learns exactly which destination rows it measures.
-ConservativeRegridding.work_items(
-    op::BlockAreaOperator{O,DM,SM,MS,<:DestinationCache}, pairs) where {O,DM,SM,MS} =
-    (_preparepolygons!(op.dstcells, pairs); pairs)
+    BlockAreaOperator(ConservativeRegridding.task_local_operator(op.inner), op.dstmap, op.srcmap,
+        GridInterface.task_local_grid(op.src), GridInterface.task_local_grid(op.dst))
 
 # The source is the subject and the destination is the clip ring. A block emits
 # weights only for the pairs both of its chunks contain.
-@inline function (op::BlockAreaOperator)(rows, cols, vals, item, src_tree, dst_tree)
+@inline function (op::BlockAreaOperator)(rows, cols, vals, item, _, _)
     i1, i2 = item
-    row = localindex(op.dstmap, i2)
-    col = localindex(op.srcmap, i1)
+    row = blocklocalindex(op.dstmap, i2)
+    col = blocklocalindex(op.srcmap, i1)
     (row == 0 || col == 0) && return nothing
-    area = op.inner(_memocell(op.srcmemo, src_tree, i1),
-        _destinationcell(op.dstcells, dst_tree, i2, row))
+    area = op.inner(GridInterface.cell_geometry(op.src, i1), GridInterface.cell_geometry(op.dst, row))
     area > 0 || return nothing
     push!(rows, row)
     push!(cols, col)
@@ -382,22 +149,17 @@ ConservativeRegridding.work_items(
     return nothing
 end
 
-@inline _destinationcell(dstcells, dst_tree, i::Int, ::Int) =
-    _memocell(dstcells, dst_tree, i)
-@inline _destinationcell(cache::DestinationCache, dst_tree, ::Int, row::Int) =
-    @inbounds cache.polygons[row]
-
 # Conservative method
 
 """
     buildweights!(coo, ::Conservative, dst_space, dst_inds, src_space, src_inds,
-                  locator = TreeLocator())
+                  locator = nothing)
 
 Append spherical intersection areas for the two chunks. Each destination
 denominator accumulates its covered area. A conservative block always carries a
 denominator, including when coverage is zero. Source and destination manifolds
 must match. Intersection discovery and clipping may run in parallel. `locator`
-chooses how candidate pairs are discovered ([`CandidateLocator`](@ref)); the
+forces how candidate pairs are discovered ([`CandidateLocator`](@ref)); the
 weights do not depend on it.
 
 This is the generic [`WeightCOO`](@ref) route, which any method may build
@@ -405,120 +167,75 @@ through. [`pairblock`](@ref)`(::Conservative, …)` is the route a conservative
 plan takes, and reaches the same weights without a coordinate list.
 """
 function buildweights!(coo::WeightCOO, ::Conservative,
-    dst_space::RegridSpace, dst_inds, src_space::RegridSpace, src_inds,
-    locator::CandidateLocator = TreeLocator())
+    dst_space, dst_inds, src_space, src_inds,
+    locator::Union{Nothing,CandidateLocator} = nothing)
     isempty(dst_inds) && return coo
     markdenominated!(coo)
     isempty(src_inds) && return coo
 
-    m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
-        indexmap(dst_inds), indexmap(src_inds),
-        _cellmemo(src_space, src_inds), _cellmemo(dst_space, dst_inds))
-    block = _intersectionareas(m, locator, dst_space, dst_inds, src_space, src_inds, op)
-
-    return _fillcoo!(coo, block)
+    return _fillcoo!(coo, _measure(locator, dst_space, dst_inds, src_space, src_inds))
 end
 
 """
-    pairblock(::Conservative, dst_space, dst_inds, src_space, src_inds[, locator]) -> WeightBlock
-    pairblock(::Conservative, dst_space, dst_cache::DestinationCache, src_space, src_inds[, locator])
-    pairblock(::Conservative, dst_space, prepared::DestinationTree, src_space, src_inds[, locator])
+    pairblock(::Conservative, dst_space, dst, src_space, src_inds[, locator]) -> WeightBlock
 
 Adopt the assembled sparse matrix of intersection areas as the block's weights,
 reading each destination's denominator off it once. Every conservative block —
 the eager whole domain and a chunk pair alike — is built here. `locator`
-([`CandidateLocator`](@ref), default [`TreeLocator`](@ref)) chooses how the
-candidate pairs are discovered and leaves the weights unchanged.
+forces how the candidate pairs are discovered ([`CandidateLocator`](@ref)) and
+leaves the weights unchanged.
 
   - The values, their CSC layout, and the denominator accumulation order are the
     generic [`WeightCOO`](@ref) route's, bit for bit.
-  - Naming the destination by index set builds its restricted tree here and
-    synthesizes its geometry through a task-local [`CellMemo`](@ref); naming it
-    by a [`DestinationTree`](@ref) reuses the tile's tree and keeps the memo;
-    naming it by a [`DestinationCache`](@ref) reuses the tile's tree and its
-    prepared polygons. The weights are the same, entry for entry.
+  - `dst` is the destination's index set, whose tree is built here, or a tile's
+    [`DestinationCache`](@ref), which brings its tree and polygons. The weights
+    are the same, entry for entry.
 """
-function pairblock(::Conservative, dst_space::RegridSpace, dst_inds,
-    src_space::RegridSpace, src_inds, locator::CandidateLocator = TreeLocator())
-    ndst = length(dst_inds)
+pairblock(::Conservative, dst_space, dst_inds, src_space, src_inds,
+    locator::Union{Nothing,CandidateLocator} = nothing) =
+    _conservativeblock(locator, dst_space, dst_inds, src_space, src_inds)
+pairblock(::Conservative, dst_space, dst::DestinationCache, src_space, src_inds,
+    locator::Union{Nothing,CandidateLocator} = nothing) =
+    _conservativeblock(locator, dst_space, dst, src_space, src_inds)
+
+function _conservativeblock(locator, dst_space, dst, src_space, src_inds)
+    dst_inds = _destinationinds(dst)
     # A degenerate side keeps the generic route's exact semantics, including
     # which of the two sides reports a denominator.
-    (ndst == 0 || isempty(src_inds)) && return invoke(pairblock,
-        Tuple{AbstractRegriddingMethod,RegridSpace,Any,RegridSpace,Any},
+    (isempty(dst_inds) || isempty(src_inds)) && return invoke(pairblock,
+        Tuple{AbstractRegriddingMethod,Any,Any,Any,Any},
         Conservative(), dst_space, dst_inds, src_space, src_inds)
-
-    m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
-        indexmap(dst_inds), indexmap(src_inds),
-        _cellmemo(src_space, src_inds), _cellmemo(dst_space, dst_inds))
-    block = _intersectionareas(m, locator, dst_space, dst_inds, src_space, src_inds, op)
-
-    return WeightBlock(block, _blockdenom(block, ndst))
+    block = _measure(locator, dst_space, dst, src_space, src_inds)
+    return WeightBlock(block, _blockdenom(block, length(dst_inds)))
 end
 
-function pairblock(::Conservative, dst_space::RegridSpace,
-    dst_cache::DestinationCache, src_space::RegridSpace, src_inds,
-    locator::CandidateLocator = TreeLocator())
-    ndst = length(dst_cache.inds)
-    (ndst == 0 || isempty(src_inds)) && return invoke(pairblock,
-        Tuple{AbstractRegriddingMethod,RegridSpace,Any,RegridSpace,Any},
-        Conservative(), dst_space, dst_cache.inds, src_space, src_inds)
-
+# The block's intersection areas, `dst` named by index set or by a tile's cache.
+function _measure(locator, dst_space, dst, src_space, src_inds)
     m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
-        dst_cache.map, indexmap(src_inds),
-        _cellmemo(src_space, src_inds), dst_cache)
-    block = _intersectionareas(m, locator, dst_space, dst_cache, src_space, src_inds, op)
-
-    return WeightBlock(block, _blockdenom(block, ndst))
-end
-
-# The tree-only preparation: the tile's tree, and a task-local memo for the
-# geometry it holds no slots for. Same assembly as the index-set spelling, one
-# tree build per tile rather than one per block.
-function pairblock(::Conservative, dst_space::RegridSpace,
-    prepared::DestinationTree, src_space::RegridSpace, src_inds,
-    locator::CandidateLocator = TreeLocator())
-    ndst = length(prepared.inds)
-    (ndst == 0 || isempty(src_inds)) && return invoke(pairblock,
-        Tuple{AbstractRegriddingMethod,RegridSpace,Any,RegridSpace,Any},
-        Conservative(), dst_space, prepared.inds, src_space, src_inds)
-
-    m = _sharedmanifold(dst_space, src_space)
-    op = BlockAreaOperator(_intersectionoperator(m),
-        prepared.map, indexmap(src_inds),
-        _cellmemo(src_space, src_inds), _cellmemo(dst_space, prepared.inds))
-    block = _intersectionareas(m, locator, dst_space, prepared, src_space, src_inds, op)
-
-    return WeightBlock(block, _blockdenom(block, ndst))
+    # The wrappers' types are known only when they are built: one dynamic dispatch per
+    # block, and no inference over the types they might have had.
+    op = Base.inferencebarrier(BlockAreaOperator)(_intersectionoperator(m, src_space, dst_space),
+        _destinationmap(dst), indexmap(src_inds),
+        _sourcecells(src_space), _destinationcells(dst_space, dst))
+    return _intersectionareas(m, locator, dst_space, dst, src_space, src_inds, op)
 end
 
 # A method that reads no prepared geometry still takes the destination a tile
 # prepared, and names its cells.
-pairblock(method::AbstractRegriddingMethod, dst_space::RegridSpace,
-    dst_cache::DestinationCache, src_space::RegridSpace, src_inds) =
-    pairblock(method, dst_space, dst_cache.inds, src_space, src_inds)
+pairblock(method::AbstractRegriddingMethod, dst_space,
+    dst::DestinationCache, src_space, src_inds) =
+    pairblock(method, dst_space, dst.inds, src_space, src_inds)
 
-pairblock(method::AbstractRegriddingMethod, dst_space::RegridSpace,
-    prepared::DestinationTree, src_space::RegridSpace, src_inds) =
-    pairblock(method, dst_space, prepared.inds, src_space, src_inds)
+pairblock(method::AbstractRegriddingMethod, dst_space,
+    dst::DestinationCache, src_space, src_inds,
+    locator::Union{Nothing,CandidateLocator}) =
+    pairblock(method, dst_space, dst.inds, src_space, src_inds, locator)
 
-pairblock(method::AbstractRegriddingMethod, dst_space::RegridSpace,
-    dst_cache::DestinationCache, src_space::RegridSpace, src_inds,
-    locator::CandidateLocator) =
-    pairblock(method, dst_space, dst_cache.inds, src_space, src_inds, locator)
-
-pairblock(method::AbstractRegriddingMethod, dst_space::RegridSpace,
-    prepared::DestinationTree, src_space::RegridSpace, src_inds,
-    locator::CandidateLocator) =
-    pairblock(method, dst_space, prepared.inds, src_space, src_inds, locator)
-
-function _sharedmanifold(dst_space::RegridSpace, src_space::RegridSpace)
-    m = manifold(dst_space)
-    m == manifold(src_space) || throw(ArgumentError(
+function _sharedmanifold(dst_space, src_space)
+    m = GOCore.best_manifold(dst_space)
+    m == GOCore.best_manifold(src_space) || throw(ArgumentError(
         "conservative weights need one manifold on both sides: destination is " *
-        "$(m), source is $(manifold(src_space))"))
+        "$(m), source is $(GOCore.best_manifold(src_space))"))
     return m
 end
 
@@ -537,56 +254,53 @@ function _blockdenom(block::SparseArrays.AbstractSparseMatrixCSC, ndst::Int)
 end
 
 """
-    _intersectionareas(manifold, locator, dst_space, dst, src_space, src_inds, op)
-    _intersectionareas(manifold, dst_tree, src_tree, op) -> SparseMatrixCSC
+    _intersectionareas(manifold, locator, dst_grid, dst, src_grid, src_inds, op)
+    _intersectionareas(manifold, dst_grid, dst_tree, src_grid, src_tree, op) -> SparseMatrixCSC
 
 Compute intersection areas, threaded when more than one thread is available
 and no outer loop is already parallel ([`OUTER_PARALLEL`](@ref)). `dst` is the
 destination's index set or its [`preparedestination`](@ref) result.
 
-A [`TreeLocator`](@ref) hands both trees to
-`ConservativeRegridding.intersection_areas`. An [`AnalyticLocator`](@ref)
-discovers the pairs itself with [`overlappairs`](@ref) and runs
-ConservativeRegridding's own clipping and assembly over them, addressing the
-spaces where the trees would stand: the operator reads cells through
-`Trees.getcell`, which every space answers. The two routes assemble the same
-matrix, entry for entry.
+Both routes run `ConservativeRegridding.intersection_areas` over the two grids
+with the block operator. A [`TreeLocator`](@ref) hands the engine the two
+grids' restricted trees, whose leaves emit the grids' indices, and the
+engine's dual-tree search names the candidate pairs. An
+[`AnalyticLocator`](@ref) discovers the pairs itself with
+[`overlappairs`](@ref) and hands them to the engine's positional-pairs form.
+Either way the operator reads cells through its own two grids and maps indices to block rows and columns. The two routes assemble the
+same matrix, entry for entry.
 """
-function _intersectionareas(m::GOCore.Manifold, ::TreeLocator, dst_space::RegridSpace,
-    dst, src_space::RegridSpace, src_inds, op)
-    return _intersectionareas(m, _destinationtree(dst_space, dst),
-        subtree(src_space, src_inds), op)
+_intersectionareas(m::GOCore.Manifold, ::Nothing, dst_space, dst, src_space, src_inds, op) =
+    _intersectionareas(m, _candidatelocator(dst_space, src_space), dst_space, dst,
+        src_space, src_inds, op)
+
+function _intersectionareas(m::GOCore.Manifold, ::TreeLocator, dst_space,
+    dst, src_space, src_inds, op)
+    return _intersectionareas(m, dst_space, _destinationtree(dst_space, dst),
+        src_space, _subtree(src_space, src_inds; leaf_capacity = GridInterface.ForSweeps()), op)
 end
 
 function _intersectionareas(m::GOCore.Manifold, locator::AnalyticLocator,
-    dst_space::RegridSpace, dst, src_space::RegridSpace, src_inds, op)
+    dst_space, dst, src_space, src_inds, op)
     threaded = _innerthreaded()
     pairs = overlappairs(locator, dst_space, _destinationinds(dst), src_space, src_inds;
         threaded = threaded isa GOCore.True)
     ValType = ConservativeRegridding.output_eltype(op, src_space, dst_space)
-    return _with_sparse_assembly_cache(ValType) do cache
-        scratch = ConservativeRegridding._assembly_cache(ValType, cache)
-        try
-            items = ConservativeRegridding.work_items(op, pairs)
-            nrows, ncols = ConservativeRegridding.output_matrix_size(op, src_space, dst_space)
-            ConservativeRegridding._assemble_sparse(
-                ConservativeRegridding.IntersectionReturnStyle(op), op, items,
-                src_space, dst_space, threaded, nrows, ncols, scratch;
-                npartitions = Threads.nthreads() * 4, progress = false)
-        finally
-            empty!(scratch)
-        end
+    return _with_sparse_scratch(ValType) do cache
+        ConservativeRegridding.intersection_areas(
+            m, threaded, dst_space, src_space, pairs;
+            intersection_operator = op, npartitions = Threads.nthreads() * 4, cache)
     end
 end
 
-function _intersectionareas(m::GOCore.Manifold, dst_tree, src_tree, op)
+function _intersectionareas(m::GOCore.Manifold, dst_space, dst_tree,
+    src_space, src_tree, op)
     threaded = _innerthreaded()
-    dst_tree, src_tree = _task_prepared_intersection_trees(
-        threaded, dst_tree, src_tree)
-    ValType = ConservativeRegridding.output_eltype(op, src_tree, dst_tree)
-    return _with_sparse_assembly_cache(ValType) do cache
+    ValType = ConservativeRegridding.output_eltype(op, src_space, dst_space)
+    return _with_sparse_scratch(ValType) do cache
         ConservativeRegridding.intersection_areas(
-            m, threaded, dst_tree, src_tree; intersection_operator = op, cache)
+            m, threaded, dst_space, src_space;
+            intersection_operator = op, dst_tree, src_tree, cache)
     end
 end
 
@@ -594,33 +308,33 @@ end
 # operation context.  The freelist grows on an empty acquire rather than
 # waiting for another build, and its retained size is therefore bounded by the
 # peak number of overlapping builds for each value type.
-struct _SparseAssemblyCacheKey{T} end
+struct _SparseScratchKey{T} end
 
-mutable struct _SparseAssemblyCachePool{T}
+mutable struct _SparseScratchPool{T}
     lock::ReentrantLock
     free::Vector{ConservativeRegridding.SparseMatrixAssemblyCache{T}}
 end
 
-_SparseAssemblyCachePool(::Type{T}) where {T} =
-    _SparseAssemblyCachePool{T}(ReentrantLock(),
+_SparseScratchPool(::Type{T}) where {T} =
+    _SparseScratchPool{T}(ReentrantLock(),
         ConservativeRegridding.SparseMatrixAssemblyCache{T}[])
 
-const _SPARSE_ASSEMBLY_POOL_LOCK = ReentrantLock()
-const _SPARSE_ASSEMBLY_POOLS = Dict{DataType,Any}()
+const _SPARSE_SCRATCH_POOL_LOCK = ReentrantLock()
+const _SPARSE_SCRATCH_POOLS = Dict{DataType,Any}()
 
-function _sparse_assembly_cache_pool(::Type{T}) where {T}
-    key = _SparseAssemblyCacheKey{T}
-    lock(_SPARSE_ASSEMBLY_POOL_LOCK)
+function _sparse_scratch_pool(::Type{T}) where {T}
+    key = _SparseScratchKey{T}
+    lock(_SPARSE_SCRATCH_POOL_LOCK)
     try
-        return get!(_SPARSE_ASSEMBLY_POOLS, key) do
-            _SparseAssemblyCachePool(T)
-        end::_SparseAssemblyCachePool{T}
+        return get!(_SPARSE_SCRATCH_POOLS, key) do
+            _SparseScratchPool(T)
+        end::_SparseScratchPool{T}
     finally
-        unlock(_SPARSE_ASSEMBLY_POOL_LOCK)
+        unlock(_SPARSE_SCRATCH_POOL_LOCK)
     end
 end
 
-function _acquire_sparse_assembly_cache(pool::_SparseAssemblyCachePool{T}) where {T}
+function _acquire_sparse_scratch(pool::_SparseScratchPool{T}) where {T}
     lock(pool.lock)
     try
         return isempty(pool.free) ?
@@ -630,7 +344,7 @@ function _acquire_sparse_assembly_cache(pool::_SparseAssemblyCachePool{T}) where
     end
 end
 
-function _release_sparse_assembly_cache!(pool::_SparseAssemblyCachePool{T},
+function _release_sparse_scratch!(pool::_SparseScratchPool{T},
     cache::ConservativeRegridding.SparseMatrixAssemblyCache{T}) where {T}
     lock(pool.lock)
     try
@@ -641,23 +355,15 @@ function _release_sparse_assembly_cache!(pool::_SparseAssemblyCachePool{T},
     return cache
 end
 
-function _with_sparse_assembly_cache(f, ::Type{T}) where {T}
-    pool = _sparse_assembly_cache_pool(T)
-    cache = _acquire_sparse_assembly_cache(pool)
+function _with_sparse_scratch(f, ::Type{T}) where {T}
+    pool = _sparse_scratch_pool(T)
+    cache = _acquire_sparse_scratch(pool)
     try
         return f(cache)
     finally
-        _release_sparse_assembly_cache!(pool, cache)
+        _release_sparse_scratch!(pool, cache)
     end
 end
-
-# CR's threaded frontier hands cursor nodes to spawned tasks, so its roots must
-# retain safe chart callables. A serial search and assembly stay in this task
-# and may hoist each raster chart once on private cursor copies.
-_task_prepared_intersection_trees(::GOCore.True, dst_tree, src_tree) =
-    (dst_tree, src_tree)
-_task_prepared_intersection_trees(::GOCore.False, dst_tree, src_tree) =
-    (_task_prepared_raster_tree(dst_tree), _task_prepared_raster_tree(src_tree))
 
 # Copy stored entries directly to avoid `findnz` allocations.
 function _fillcoo!(coo::WeightCOO, block::SparseArrays.AbstractSparseMatrixCSC)

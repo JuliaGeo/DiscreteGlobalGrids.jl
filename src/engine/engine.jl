@@ -1,57 +1,63 @@
-# The machinery no system overrides: the region containers — `PartialGrid`,
-# `CellVector`, `MultiOrderCellSet` — the tree cursor and index tree, the
-# query planner, and the halo, adjacency and neighbourhood walks over all of
+# The machinery no system overrides: the region containers `CellVector` and
+# `MultiLevelSet`, the tree cursor, the query planner, and the halo, adjacency and neighbourhood walks over all of
 # them. One implementation each, reached through the exported verbs.
 #
-# `Fallbacks` is the other half: the overridable defaults a system replaces.
-# The dependency runs one way, `Engine` on `Fallbacks`, with two methods
-# deliberately living here rather than there because their signatures name a
-# type defined here — `Fallbacks._check_wrappable(::PartialGrid)` and
-# `halo_engine(::AbstractQuadFaceGridSystem, ...)`.
+# `Fallbacks` is the other half: the grid types and the overridable defaults a
+# system replaces. The dependency runs one way, `Engine` on `Fallbacks`.
 
 module Engine
 
 import ..DiscreteGlobalGrids as DGG
-import ..DiscreteGlobalGrids: AbstractGrid, AbstractHierarchicalGridSystem,
+import ..DiscreteGlobalGrids: AbstractHierarchicalGridSystem,
     AbstractQuadFaceGridSystem,
-    AbstractCellIndex, LevelIndex, AbstractCellVector, Connectivity, Vertex, Edge,
+    AbstractCellID, CellName, LevelCell, AbstractCellVector, Connectivity, Vertex, Edge,
     Winding, CounterClockwise, Clockwise, CustomOrder, Unordered,
-    ncells, cellindex, cell_boundary, cell_corners, cell_centroid,
-    localindex, globalindex, rawid, reindex, cellindextypes,
-    cell_polygon, cell_area, cell_extent, getcell,
-    cellat, cellindices, neighbors, ring, one_ring, neighborcount,
+    ncells, cell_id, cell_boundary, cell_corners, cell_centroid,
+    localindex, globalindex, rawid, convertid, cellidtypes,
+    cell_geometry, cell_area, cell_extent,
+    cellat, neighbors, ring, one_ring, neighborcount,
     halo, border, interior, adjacency,
-    treeify, query, subcursor,
+    treeify, query,
     raster_tiles, raster_shape, raster_localindex, raster_cap,
     system, level,
-    cellindextype, levels, maxlevel, levelgrid, rootcells, children,
-    node_extent, cap_inflation, maxneighbors, maxring, winding,
+    levels, levelgrid, rootcells, children,
+    descendant_extent, cap_inflation, maxneighbors, maxring, winding,
     static_capacity, STATIC_RING_CAP, STATIC_RING_BYTES,
-    has_sorted_subtrees, has_congruent_refinement, has_direct_location,
-    ancestor, descendants, descendant_range,
-    subtree,
+    has_sorted_subtrees, has_congruent_refinement,
+    ancestor, descendants, descendant_range, descendant_grid, cell_ids,
     border_engine, interior_engine, halo_engine,
     lattice_decode, lattice_cell, face_orientation,
     hex_child_direction, seeded_border_engine
 import ..DiscreteGlobalGrids: Helpers
+import ..Hierarchy
+import ..Hierarchy: MultiLevelSet, iscontained, coarsest_contained,
+    AnyHierarchyCursor, GlobalKeys, hierarchy_tree, node_indices
 import ..Fallbacks
-import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid,
+import ..Fallbacks: AuthalicGrid, AuthalicSystem, HierarchicalLevelGrid, PartialGrid,
+    LevelGrid, PackageGrid,
+    cellkey, idkey, disc_ids, ring_ids,
     EdgeCellIterator, InnerCellIterator, collect_subtree,
     MortonCurve, quadrant_step, _SQUARE_CAP,
     checked_id, subtree_curve, nside,
-    cap_contains, cell_cap, cell_cap_is_cheap, cells_cap, full_sphere_cap,
+    cap_contains, full_sphere_cap,
     points_cap, lonlat, unit_point, query_point,
     point_in_cell, open_ring, closed_ring,
-    _canonical, _match_tolerance, _shared_vertices,
+    _canonical,
     _tangent_basis, _azimuth, _phase
 
 import GeometryOps as GO
 import GeometryOpsCore as GOCore
 import GeoInterface as GI
 import Extents
-import DE9IM
-import ConservativeRegridding: Trees
+import GridInterface: DE9IM
 import GeometryOps: SpatialTreeInterface as STI
+import GeometryOps.SpatialTreeInterface: split_weight, subtree_indices
+# The intent layer the cursors answer: `treeify(grid, hint)` and the chunk and
+# subset vocabulary the region verbs are read through.
+import GridInterface
+import GridInterface: LocalIndex, GlobalIndex, CellID
+import GridInterface: CentroidIn, QueryPredicate, LeafHint, Balanced, ForSweeps, ForQueries, leaf_capacity, grow,
+    chunks, chunkat, gridrelation, parentindices, cellshape, isglobal, index_span
 # Only for the `getindex` tie-break in `cell_vector.jl`: a neighbour list is one
 # of SmallCollections' vectors, and indexing a cell vector by one is otherwise
 # ambiguous against that package's own method.
@@ -64,16 +70,13 @@ const USPoint = GO.UnitSphericalPoint{Float64}
 const SphericalCap = GO.UnitSpherical.SphericalCap
 const Cap = GO.UnitSpherical.SphericalCap{Float64}
 
-include("partial_grid.jl")
 # The halo is the outside face of the boundary `Fallbacks`' subtree iterators
 # walk the inside of, and it reuses that file's stack vocabulary.
 include("halo.jl")
-include("cursor.jl")
-include("index_tree.jl")
+include("treeify.jl")
 # Every cursor that derives a node extent rather than storing one reads the
 # same per-task tables.
 include("extent_memo.jl")
-# The tiled raster tree packs tiles the way the index tree packs cells.
 include("tiled_raster.jl")
 include("query.jl")
 include("multiorder.jl")

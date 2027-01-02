@@ -9,9 +9,9 @@ GLMakie.activate!(inline = true)                                                
 fc = NaturalEarth.naturalearth("admin_1_states_provinces", 10)                   # hide
 california = fc.geometry[findfirst(==("California"), fc.name)]                    # hide
 sys = DGG.HEALPixSystem()                                                        # hide
-moc = DGG.query(sys, DGG.MultiOrderCoverage(california); level = 9)              # hide
+moc = DGG.MultiLevelSet(sys, california; level = 9)              # hide
 albers = "+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +datum=WGS84"     # hide
-levels = DGG.level.(moc)                                                         # hide
+levels = DGG.level.(DGG.cell_ids(moc))                                           # hide
 lo, hi = extrema(levels)                                                         # hide
 tints = cgrad(["#dcf5d7", "#9fd894", "#5cb84c", "#389826", "#2c7a1e"],           # hide
     hi - lo + 1; categorical = true)                                             # hide
@@ -48,8 +48,8 @@ fig                                                                             
 
 # ## Query California as a coverage in HEALPix
 #
-# [`MultiOrderCoverage`](@ref) is a query target. Hand it a region and the
-# finest level you will accept, and the query answers with the mixed-level set.
+# [`MultiLevelSet`](@ref) is built from a region. Hand it a region and the
+# finest level you will accept, and it answers with the mixed-level set.
 
 import DiscreteGlobalGrids as DGG
 import NaturalEarth
@@ -64,17 +64,17 @@ california = fc.geometry[findfirst(==("California"), fc.name)]
 #
 
 sys = DGG.HEALPixSystem()
-moc = DGG.query(sys, DGG.MultiOrderCoverage(california); level = 9)
+moc = DGG.MultiLevelSet(sys, california; level = 9)
 
-# `level = 9` sets the finest cell the query may emit. Inspect its typical width
-# in metres with the package's √area convention:
+# `level = 9` sets the finest cell the query may emit. Inspect its typical width,
+# in the radius unit of the system's manifold, with the package's √area convention:
 
 DGG.cellsize(sys, 9)
 
 # Every entry carries the level at which it was emitted. Counting by level shows
 # how the representation spends its cells:
 
-levels = DGG.level.(moc)
+levels = DGG.level.(DGG.cell_ids(moc))
 [l => count(==(l), levels) for l in minimum(levels):maximum(levels)]
 
 # `level_ranges` reads the set as sorted, disjoint ranges of level-9 indices.
@@ -178,12 +178,12 @@ fig
 # Cells already proven inside the state stay as they are.
 
 budgets = (10, 40, 100)
-sets = [DGG.query(sys, DGG.MultiOrderCoverage(california); maxcells = n) for n in budgets]
+sets = [DGG.MultiLevelSet(sys, california; maxcells = n) for n in budgets]
 
 # Each result can span a different range of levels. The panels use one colour
 # scale so the effect of the budget is easy to compare:
 
-levelrange = extrema(DGG.level(c) for set in sets for c in set)
+levelrange = extrema(DGG.level(c) for set in sets for c in DGG.cell_ids(set))
 
 #
 
@@ -196,7 +196,7 @@ for (k, (n, set)) in enumerate(zip(budgets, sets))
         limits = ((-127.0, -112.0), (30.0, 44.0)), title = "maxcells = $n",
         xticklabelsvisible = false, yticklabelsvisible = false,
         xgridvisible = false, ygridvisible = false)
-    dggpoly!(panel, set; color = DGG.level.(set), colormap = budgettints,
+    dggpoly!(panel, set; color = DGG.level.(DGG.cell_ids(set)), colormap = budgettints,
         colorrange = (levelrange[1] - 0.5, levelrange[2] + 0.5),
         strokecolor = "#2c7a1e", strokewidth = 0.5)
     poly!(panel, california; color = :transparent,
@@ -216,11 +216,11 @@ DGG.cellsize(igeo7, 6)
 
 #
 
-moc7 = DGG.query(igeo7, DGG.MultiOrderCoverage(california); level = 6)
+moc7 = DGG.MultiLevelSet(igeo7, california; level = 6)
 
 #
 
-levels7 = DGG.level.(moc7)
+levels7 = DGG.level.(DGG.cell_ids(moc7))
 lo7, hi7 = extrema(levels7)
 tints7 = cgrad(["#dcf5d7", "#9fd894", "#5cb84c", "#389826", "#2c7a1e"],
     hi7 - lo7 + 1; categorical = true)
@@ -240,7 +240,7 @@ fig
 # tile their parent, while IGeo7's child footprints can overlap a coarser
 # neighbour where the level changes. The leaf-level coverage guarantee remains
 # the same: every finest cell that meets the region is represented by a member
-# or one of its descendants. [`MultiOrderCoverage`](@ref) documents the
+# or one of its descendants. [`MultiLevelSet`](@ref) documents the
 # system-specific coverage traits.
 #
 # The raster regrids onto it by the same call:
@@ -292,7 +292,7 @@ DGG.coarsest_contained(sets[1])
 
 DGG.coarsest_contained(sets[2])
 
-# Cell areas over the coverage's leaves, in steradians. Equal-area systems make
+# Cell areas over the coverage's leaves, in the manifold's radius unit squared. Equal-area systems make
 # an unweighted mean over those leaves an areal mean:
 
 g9 = DGG.levelgrid(sys, 9)
@@ -336,11 +336,11 @@ function boundingcap(geom)
     return US.SphericalCap(centre, radius)
 end
 
-# `cell_polygon` returns a cell as a closed unit-sphere polygon for a cell id
+# `cell_geometry` returns a cell as a closed unit-sphere polygon for a cell id
 # at any level, given that level's grid; `levelgrid` is a lightweight view of
 # the system, so the walk asks for one at each cell it visits:
 
-cellpolygon(sys, c) = DGG.cell_polygon(DGG.levelgrid(sys, DGG.level(c)), c)
+cellpolygon(sys, c) = DGG.cell_geometry(DGG.levelgrid(sys, DGG.level(c)), c)
 
 #
 
@@ -350,7 +350,7 @@ function coverage(sys, region, maxlevel)
     prepared = GO.prepare(GO.RelateNG(; manifold = GO.Spherical()), target)
     meets(poly) = GO.relate_predicate(prepared, GO.pred_intersects(), poly)
     inside(poly) = GO.relate_predicate(prepared, GO.pred_contains(), poly)
-    out = DGG.cellindextype(sys)[]
+    out = first(DGG.cellidtypes(sys))[]
     function visit(node)
         Extents.intersects(cap, STI.node_extent(node)) || return nothing
         c = DGG.node_cell(node)   # `nothing` at the synthetic root above the base cells
@@ -374,13 +374,13 @@ end
 # Compare it with `query` at level 7:
 
 walked7 = coverage(sys, california, 7)
-queried7 = DGG.query(sys, DGG.MultiOrderCoverage(california); level = 7)
-length(walked7), length(queried7), Set(walked7) == Set(queried7)
+queried7 = DGG.MultiLevelSet(sys, california; level = 7)
+length(walked7), DGG.ncells(queried7), Set(walked7) == Set(DGG.cell_ids(queried7))
 
 # And at level 9, the coverage this page has been using:
 
 walked9 = coverage(sys, california, 9)
-length(walked9), length(moc), Set(walked9) == Set(moc)
+length(walked9), DGG.ncells(moc), Set(walked9) == Set(DGG.cell_ids(moc))
 
 # The sets agree. `query` accelerates this same traversal with subtree rejection
 # from bounding caps and a cheaper acceptance test for cells whose centroids are

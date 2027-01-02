@@ -69,8 +69,8 @@ function storage_globe_app()
     chunks = levelgrid(system, 5)
     root = cellat(chunks, -105.0, 40.0)
     adjacent = collect(neighbors(chunks, root))
-    boundary_cells = collect(border(subtree(system, root, 12); cells = true))
-    adjacent_boundaries = [collect(border(subtree(system, neighbor, 12); cells = true))
+    boundary_cells = collect(border(descendant_grid(system, root, 12); cells = true))
+    adjacent_boundaries = [collect(border(descendant_grid(system, neighbor, 12); cells = true))
         for neighbor in adjacent]
 
     pathspec = storage_camera_path()

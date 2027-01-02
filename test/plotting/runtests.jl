@@ -7,7 +7,7 @@ import GeometryOps as GO
 import Makie
 
 geographic_polygons(grid) =
-    GO.transform(GO.GeographicFromUnitSphere(), DGG.getcell(grid))
+    GO.transform(GO.GeographicFromUnitSphere(), (DGG.cell_geometry(grid, i) for i in 1:DGG.ncells(grid)))
 
 function test_conversions(actual, expected)
     @test isequal(Makie.convert_arguments(Makie.PointBased(), actual),
@@ -19,8 +19,8 @@ end
 @testset "multi-order Makie conversion" begin
     system = DGG.HEALPixSystem()
     cell = first(DGG.rootcells(system))
-    set = DGG.MultiOrderCellSet(system, [cell], [1], trues(1), DGG.level(cell))
-    polygons = GO.transform(GO.GeographicFromUnitSphere(), DGG.cell_polygons(set))
+    set = DGG.MultiLevelSet(system, [cell]; contained=trues(1))
+    polygons = GO.transform(GO.GeographicFromUnitSphere(), [DGG.cell_geometry(set, i) for i in 1:DGG.ncells(set)])
 
     @test Makie.convert_arguments(Makie.PointBased(), set) ==
         Makie.convert_arguments(Makie.PointBased(), polygons)
@@ -32,7 +32,7 @@ end
     system = DGG.HEALPixSystem()
     grid = DGG.levelgrid(system, 1)
     root = first(DGG.rootcells(system))
-    partial = DGG.subtree(system, root, 1)
+    partial = DGG.descendant_grid(system, root, 1)
     authalic = DGG.levelgrid(DGG.AuthalicSystem(system), 1)
 
     for candidate in (grid, partial, authalic)
@@ -43,7 +43,7 @@ end
 @testset "cell collection Makie conversion" begin
     system = DGG.HEALPixSystem()
     root = first(DGG.rootcells(system))
-    set = DGG.MultiOrderCellSet(system, [root], [1], trues(1), 2)
+    set = DGG.MultiLevelSet(system, [root]; reference_level=2, contained=trues(1))
     vectors = (
         DGG.CellVector(DGG.levelgrid(system, 1)),
         DGG.CellVector(DGG.levelgrid(DGG.AuthalicSystem(system), 1)),
@@ -62,14 +62,6 @@ end
     @test length(expanded) == 16
     polygons = only(Makie.convert_arguments(Makie.Poly, expanded))
     @test length(polygons) == length(expanded)
-end
-
-@testset "multi-order coverage Makie conversion" begin
-    target = GI.Polygon([GI.LinearRing([
-        (-10.0, 40.0), (10.0, 40.0), (10.0, 50.0),
-        (-10.0, 50.0), (-10.0, 40.0),
-    ])])
-    test_conversions(DGG.MultiOrderCoverage(target), target)
 end
 
 @testset "subtree iterator Makie conversion" begin

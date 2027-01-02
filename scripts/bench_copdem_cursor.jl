@@ -18,14 +18,14 @@ const NCOLS = Int(CD.ncols_at(SYS, 50))
 const NROWS = Int(CD.lat_intervals(SYS))
 const ROWS = clamp(parse(Int, get(ENV, "COPDEM_ROWS", string(NROWS))), 1, NROWS)
 
-rowband(rows) = rows == NROWS ? DGG.subtree(SYS, TILE, 1) :
-                DGG.PartialGrid(SYS, 1, [DGG.LevelIndex(1, k) for k in
-                                         CD.pixelcell(SYS, TILE, 0, 0).index .+ (0:(rows * NCOLS - 1))])
+rowband(rows) = rows == NROWS ? DGG.descendant_grid(SYS, TILE, 1) :
+                DGG.PartialGrid(SYS, 1, [DGG.LevelCell(1, k) for k in
+                                         CD.pixelcell(SYS, TILE, 0, 0).cell_number .+ (0:(rows * NCOLS - 1))])
 
 # Densify the footprint and pad it by one pixel for bowed geodesic edges.
 function footprint(chunk)
-    w1, e1, s1, n1 = CD.cell_box(SYS, DGG.cellindex(chunk, 1))
-    w2, e2, s2, n2 = CD.cell_box(SYS, DGG.cellindex(chunk, DGG.ncells(chunk)))
+    w1, e1, s1, n1 = CD.cell_box(SYS, DGG.cell_id(chunk, 1))
+    w2, e2, s2, n2 = CD.cell_box(SYS, DGG.cell_id(chunk, DGG.ncells(chunk)))
     w, e, s, n = min(w1, w2), max(e1, e2), min(s1, s2), max(n1, n2)
     w, e = w - (e - w) / NCOLS, e + (e - w) / NCOLS
     s, n = s - 1 / NROWS, n + 1 / NROWS
@@ -39,10 +39,10 @@ end
 # Destination level with closest mean cell area on a log scale.
 matched(dstsys, chunk) = argmin(
     l -> abs(log(4π / DGG.ncells(dstsys, l) /
-                 DGG.cell_area(DGG.levelgrid(SYS, 1), DGG.cellindex(chunk, 1)))),
+                 DGG.cell_area(DGG.levelgrid(SYS, 1), DGG.cell_id(chunk, 1)))),
     DGG.levels(dstsys))
 
-const TREES = ("generic `HierarchicalGridCursor`" => g -> DGG.HierarchicalGridCursor(g),
+const TREES = ("generic `HierarchyCursor`" => g -> DGG.Hierarchy.hierarchy_tree(g),
     "`Blocked{3}` — 9 children a node" => g -> CD.BlockCursor(g; strategy=CD.Blocked{3}()),
     "`Blocked{2}` — 4 children a node" => g -> CD.BlockCursor(g; strategy=CD.Blocked{2}()),
     "`Bisected`   — 2 children a node" => g -> CD.BlockCursor(g; strategy=CD.Bisected()))
@@ -55,7 +55,7 @@ for (name, dstsys) in (("IGEO7", DGG.IGeo7System()), ("HEALPix", DGG.HEALPixSyst
     L = matched(dstsys, chunk)
     push!(heads, "onto $name $L")
     dst = DGG.PartialGrid(DGG.CellVector(
-        DGG.query(dstsys, DGG.MultiOrderCoverage(footprint(chunk)); level=L); level=L))
+        DGG.MultiLevelSet(dstsys, footprint(chunk); level=L); level=L))
     warm = rowband(1)
     for (_, tree) in TREES     # every cursor type compiled before anything is timed
         CR.Regridder(MANIFOLD, dst, tree(warm))

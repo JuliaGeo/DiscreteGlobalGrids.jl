@@ -28,9 +28,10 @@ function check(name, ok; detail="")
 end
 note(text) = println("      ", text)
 
-# All package grids use the unit sphere.
-const MANIFOLD = GO.Spherical(; radius=1.0)
-const R_EARTH = 6_371_008.0                # for printing areas in m^2
+# The manifold every system below is built on: the default.
+const MANIFOLD = GO.Spherical()
+# Squared radius of a grid's manifold: `cell_area` is in this unit.
+radius2(grid) = DGG.GOCore.best_manifold(grid).radius^2
 
 const STARTED = time()
 
@@ -90,7 +91,7 @@ note("origin ($(gt[1]), $(gt[4]))  dlon $(gt[2])  dlat $(gt[6])")
 # The chunk and its `CellLookup` axis are lazy windows over level-1 ids.
 # --------------------------------------------------------------------------
 
-src = DGG.subtree(sys, tile, 1)
+src = DGG.descendant_grid(sys, tile, 1)
 
 # `vec` of the `(ncols, nrows)` raster already matches chunk index order.
 values = vec(A)
@@ -105,8 +106,8 @@ dem = DD.DimArray(values, DGG.Cells(lk))
 check("chunk holds the whole raster", DGG.ncells(src) == NCOLS * NROWS;
     detail="$(DGG.ncells(src)) cells")
 check("indices are chunk-local",
-    DGG.localindex(src, DGG.cellindex(src, 1)) == 1 &&
-    DGG.localindex(src, DGG.cellindex(src, DGG.ncells(src))) == DGG.ncells(src))
+    DGG.localindex(src, DGG.cell_id(src, 1)) == 1 &&
+    DGG.localindex(src, DGG.cell_id(src, DGG.ncells(src))) == DGG.ncells(src))
 check("the axis names level-1 cells of this system",
     DGG.level(lk) == 1 && DGG.system(lk) === sys)
 check("PartialGrid(lk) round-trips the chunk",
@@ -123,7 +124,7 @@ check("Covering(extent) selects a CellLookup sub-cube",
 check("selected values are those cells' own values",
     all(sub[k] == values[DGG.localindex(src, subids[k])] for k in eachindex(subids)))
 check("every selected cell meets the window",
-    all(Extents.intersects(DGG.cell_extent(g1, c), window) for c in subids))
+    all(Extents.intersects(DGG.Fallbacks._lonlat_extent(g1, c), window) for c in subids))
 
 # `CellVector` stores index windows, not a materialised id vector.
 note("axis memory: Base.summarysize(lk) = $(Base.summarysize(lk)) B, against " *
@@ -136,7 +137,9 @@ note("axis memory: Base.summarysize(lk) = $(Base.summarysize(lk)) B, against " *
 # Choose the destination level with closest mean cell area on a log scale.
 # --------------------------------------------------------------------------
 
-pixel_area = DGG.cell_area(g1, DGG.cellindex(src, 1))
+# `cell_area` is in the square of the manifold's radius unit; the level match
+# below compares solid angles.
+pixel_area = DGG.cell_area(g1, DGG.cell_id(src, 1)) / radius2(g1)
 matched(dstsys) = argmin(l -> abs(log(4π / DGG.ncells(dstsys, l) / pixel_area)),
     DGG.levels(dstsys))
 
@@ -144,14 +147,14 @@ const DESTINATIONS = (("IGEO7", DGG.IGeo7System()), ("HEALPix", DGG.HEALPixSyste
 const LEVELS = Dict(name => matched(dstsys) for (name, dstsys) in DESTINATIONS)
 
 println()
-println("  destination   level        cells      mean cell m2      pixel m2    ratio")
+println("  destination   level        cells        mean cell area    pixel area   ratio")
 for (name, dstsys) in DESTINATIONS
     l = LEVELS[name]
     mean_area = 4π / DGG.ncells(dstsys, l)
     ratio = mean_area / pixel_area
     println("  ", rpad(name, 13), lpad(l, 5), lpad(DGG.ncells(dstsys, l), 13),
-        lpad(round(mean_area * R_EARTH^2; digits=1), 18),
-        lpad(round(pixel_area * R_EARTH^2; digits=1), 14),
+        lpad(round(mean_area * radius2(g1); digits=1), 18),
+        lpad(round(pixel_area * radius2(g1); digits=1), 14),
         lpad(round(ratio; digits=4), 9))
     # No neighbouring level may be closer.
     k = DGG.ncells(dstsys, l + 1) / DGG.ncells(dstsys, l)
@@ -175,8 +178,8 @@ end
 "The chunk of the tile's northernmost `rows` raster rows, and its values."
 function row_band(rows)
     rows == NROWS && return (src, values)
-    base = DGG.cellindex(src, 1).index
-    ids = [DGG.LevelIndex(1, k) for k in base:(base+rows*NCOLS-1)]
+    base = DGG.cell_id(src, 1).cell_number
+    ids = [DGG.LevelCell(1, k) for k in base:(base+rows*NCOLS-1)]
     return (DGG.PartialGrid(sys, 1, ids), values[1:(rows*NCOLS)])
 end
 
@@ -185,8 +188,8 @@ The lon/lat box of a contiguous chunk, read off the first and last cell's
 `cell_box` — never off a ring, whose poleward edge bows past the box.
 """
 function chunk_box(grid)
-    w1, e1, s1, n1 = CD.cell_box(sys, DGG.cellindex(grid, 1))
-    w2, e2, s2, n2 = CD.cell_box(sys, DGG.cellindex(grid, DGG.ncells(grid)))
+    w1, e1, s1, n1 = CD.cell_box(sys, DGG.cell_id(grid, 1))
+    w2, e2, s2, n2 = CD.cell_box(sys, DGG.cell_id(grid, DGG.ncells(grid)))
     return (min(w1, w2), max(e1, e2), min(s1, s2), max(n1, n2))
 end
 
@@ -247,7 +250,7 @@ function regrid_onto(label, dstsys, L, chunk, chunkvalues)
     w, e, s, n = chunk_box(chunk)
     footprint = box_polygon(w, e, s, n;
         pad_lon=(e - w) / NCOLS, pad_lat=(TILE_N - TILE_S) / NROWS)
-    set = DGG.query(dstsys, DGG.MultiOrderCoverage(footprint); level=L)
+    set = DGG.MultiLevelSet(dstsys, footprint; level=L)
     dst = DGG.PartialGrid(DGG.CellVector(set; level=L))
     build = @elapsed r = CR.Regridder(MANIFOLD, dst, chunk)
     n_src, n_dst = DGG.ncells(chunk), DGG.ncells(dst)
@@ -258,12 +261,12 @@ function regrid_onto(label, dstsys, L, chunk, chunkvalues)
 
     # Conservation requires counter-clockwise convex clip windows. HEALPix's
     # densified chart edges are reflex, so its affected checks remain broken.
-    shape = ring_shape(DGG.cell_polygon(dstgrid, DGG.cellindex(dst, 1)))
+    shape = ring_shape(DGG.cell_geometry(dstgrid, DGG.cell_id(dst, 1)))
     convex = shape === :ccw_convex
     col_tol = convex ? 1e-9 : 1e-4
     over_tol = convex ? 1e-9 : 1e-4
     deep_tol = convex ? 1e-9 : 1e-4
-    nvert = length(DGG.cell_boundary(dstgrid, DGG.cellindex(dst, 1)))
+    nvert = length(DGG.cell_boundary(dstgrid, DGG.cell_id(dst, 1)))
     if convex
         check("$label: destination rings are convex clip windows", true;
             detail="$nvert-vertex rings, counter-clockwise, so the clip is exact " *
@@ -298,7 +301,7 @@ function regrid_onto(label, dstsys, L, chunk, chunkvalues)
         detail="$(sum(M)) vs $(sum(r.src_areas)) sr")
 
     # Compare published-quad area with exact box area; materialise for pairwise sum.
-    boxes = [DGG.cell_area(g1, DGG.cellindex(chunk, i)) for i in 1:n_src]
+    boxes = [DGG.cell_area(g1, DGG.cell_id(chunk, i)) for i in 1:n_src]
     box_sum = sum(boxes)
     ring_gap = abs(sum(r.src_areas) - box_sum) / box_sum
     check("$label: ring areas == box areas to the quad gap", ring_gap <= 1e-9;
@@ -318,15 +321,15 @@ function regrid_onto(label, dstsys, L, chunk, chunkvalues)
                "cover in $(round.(extrema(cover); digits=6))")
 
     # Separate analytic fields catch row and column flips.
-    src_lat = [lat_of(DGG.cell_centroid(g1, DGG.cellindex(chunk, i))) for i in 1:n_src]
-    src_lon = [lon_of(DGG.cell_centroid(g1, DGG.cellindex(chunk, i))) for i in 1:n_src]
+    src_lat = [lat_of(DGG.cell_centroid(g1, DGG.cell_id(chunk, i))) for i in 1:n_src]
+    src_lon = [lon_of(DGG.cell_centroid(g1, DGG.cell_id(chunk, i))) for i in 1:n_src]
     got_lat, got_lon = zeros(n_dst), zeros(n_dst)
     CR.regrid!(got_lat, r, src_lat)
     CR.regrid!(got_lon, r, src_lon)
 
     inside = findall(>(0.99), cover)
     width = rad2deg(sqrt(4π / DGG.ncells(dstsys, L)))   # one destination cell, in degrees
-    centroids = [DGG.cell_centroid(dstgrid, DGG.cellindex(dst, k)) for k in inside]
+    centroids = [DGG.cell_centroid(dstgrid, DGG.cell_id(dst, k)) for k in inside]
     lat_err = maximum(abs(got_lat[k] / cover[k] - lat_of(p))
                       for (k, p) in zip(inside, centroids))
     lon_err = maximum(abs(got_lon[k] / cover[k] - lon_of(p))
@@ -366,7 +369,7 @@ end
 
 # Copernicus DEM rings must remain convex four-corner quads.
 check("source pixel rings are convex quads",
-    all(ring_shape(DGG.cell_polygon(g1, CD.pixelcell(sys, tile, j, i))) === :ccw_convex &&
+    all(ring_shape(DGG.cell_geometry(g1, CD.pixelcell(sys, tile, j, i))) === :ccw_convex &&
         length(DGG.cell_boundary(g1, CD.pixelcell(sys, tile, j, i))) == 4
         for (j, i) in ((0, 0), (599, 400), (NROWS - 1, NCOLS - 1))))
 
@@ -406,25 +409,25 @@ note("dlon: GLO-90 $(coarse_box[2] - coarse_box[1]) deg, " *
 
 # A 256x256 GLO-30 sub-window as an ascending `PartialGrid`.
 const WIN = 256
-base30 = CD.pixelcell(sys30, tile30, 0, 0).index
+base30 = CD.pixelcell(sys30, tile30, 0, 0).cell_number
 nc30 = Int(CD.ncols_at(sys30, TILE_LAT))
 src30 = DGG.PartialGrid(sys30, 1,
-    [DGG.LevelIndex(1, base30 + Int64(j) * nc30 + i)
+    [DGG.LevelCell(1, base30 + Int64(j) * nc30 + i)
      for j in 0:(WIN-1) for i in 0:(WIN-1)])
 g1_30 = DGG.levelgrid(sys30, 1)
 igeo7 = DGG.IGeo7System()
-pixel_area30 = DGG.cell_area(g1_30, DGG.cellindex(src30, 1))
+pixel_area30 = DGG.cell_area(g1_30, DGG.cell_id(src30, 1)) / radius2(g1_30)
 L30 = argmin(l -> abs(log(4π / DGG.ncells(igeo7, l) / pixel_area30)), DGG.levels(igeo7))
 
-nw30 = CD.cell_box(sys30, DGG.cellindex(src30, 1))
-se30 = CD.cell_box(sys30, DGG.cellindex(src30, DGG.ncells(src30)))
+nw30 = CD.cell_box(sys30, DGG.cell_id(src30, 1))
+se30 = CD.cell_box(sys30, DGG.cell_id(src30, DGG.ncells(src30)))
 box30 = box_polygon(min(nw30[1], se30[1]), max(nw30[2], se30[2]),
     min(nw30[3], se30[3]), max(nw30[4], se30[4]);
     pad_lon=1 / nc30, pad_lat=1 / 3600)
-set30 = DGG.query(igeo7, DGG.MultiOrderCoverage(box30); level=L30)
+set30 = DGG.MultiLevelSet(igeo7, box30; level=L30)
 dst30 = DGG.PartialGrid(DGG.CellVector(set30; level=L30))
 build30 = @elapsed r30 = CR.Regridder(MANIFOLD, dst30, src30)
-ramp = [lat_of(DGG.cell_centroid(g1_30, DGG.cellindex(src30, i)))
+ramp = [lat_of(DGG.cell_centroid(g1_30, DGG.cell_id(src30, i)))
         for i in 1:DGG.ncells(src30)]
 out30, cover30 = zeros(DGG.ncells(dst30)), zeros(DGG.ncells(dst30))
 CR.regrid!(out30, r30, ramp)
@@ -439,7 +442,7 @@ check("GLO-30: column sums == source cell areas", col30 <= 1e-9;
 inside30 = findall(>(0.99), cover30)
 g30 = DGG.levelgrid(igeo7, L30)
 ramp_err = maximum(abs(out30[k] / cover30[k] -
-                       lat_of(DGG.cell_centroid(g30, DGG.cellindex(dst30, k))))
+                       lat_of(DGG.cell_centroid(g30, DGG.cell_id(dst30, k))))
                    for k in inside30)
 check("GLO-30: the latitude ramp lands where it started",
     ramp_err < 5 * rad2deg(sqrt(4π / DGG.ncells(igeo7, L30)));
@@ -447,8 +450,8 @@ check("GLO-30: the latitude ramp lands where it started",
 
 println()
 note("call site, verbatim:")
-note("  src = DGG.subtree(DGG.CopernicusDEMSystem(90), tile, 1)")
-note("  set = DGG.query(dstsys, DGG.MultiOrderCoverage(footprint); level = L)")
+note("  src = DGG.descendant_grid(DGG.CopernicusDEMSystem(90), tile, 1)")
+note("  set = DGG.MultiLevelSet(dstsys, footprint; level = L)")
 note("  dst = DGG.PartialGrid(DGG.CellVector(set; level = L))")
 note("  r   = CR.Regridder(GO.Spherical(; radius = 1.0), dst, src)")
 note("  CR.regrid!(field, r, vec(dem))")

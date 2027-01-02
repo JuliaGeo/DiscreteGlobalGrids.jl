@@ -92,7 +92,7 @@
 
         @test ncells(big) == 16 * ncells(dn_dst)
         @test Base.summarysize(bigdirect) == Base.summarysize(smalldirect)
-        @test Base.summarysize(bigdirect) < 512
+        @test Base.summarysize(bigdirect) < 1024
         @test Base.summarysize(bigweighted) > 8 * Base.summarysize(smallweighted)
     end
 

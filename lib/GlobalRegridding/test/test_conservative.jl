@@ -908,19 +908,19 @@ end
     end
 
     @testset "disjoint chunks keep zero denominators" begin
-        north = ToyLonLatSpace(2, 1; lat = (60.0, 90.0))
-        south = ToyLonLatSpace(2, 1; lat = (-90.0, -60.0))
-        block = conservative_block(north, 1:2, south, 1:2)
+        north = ToyLonLatSpace(3, 1; lat = (60.0, 90.0))
+        south = ToyLonLatSpace(3, 1; lat = (-90.0, -60.0))
+        block = conservative_block(north, 1:3, south, 1:3)
 
         # Disjoint conservative blocks retain zero denominators.
         @test GR.SparseArrays.nnz(block.weights) == 0
-        @test block.denom == zeros(2)
+        @test block.denom == zeros(3)
 
         # An adopted assembly with nothing in it reports them too, rather than
         # falling back on the row sums of no weights.
-        seam = GR.weightblock(Conservative(), north, 1:2, south, 1:2)
+        seam = GR.weightblock(Conservative(), north, 1:3, south, 1:3)
         @test GR.SparseArrays.nnz(seam.weights) == 0
-        @test seam.denom == zeros(2)
+        @test seam.denom == zeros(3)
         @test seam.reference === seam.denom
     end
 

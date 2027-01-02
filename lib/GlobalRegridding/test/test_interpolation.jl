@@ -715,8 +715,8 @@ t5_owners(dst, tile, src) =
     end
 
     @testset "a stencil naming one source cell twice keeps one entry" begin
-        # A one-column source: the bracket wraps onto the same cell twice.
-        src = ToyLonLatSpace(1, 4)
+        # A one-column source: both ends of the bracket are the same cell.
+        src = ToyLonLatSpace(1, 4; lon = (0.0, 170.0))
         dst = ToyLonLatSpace(1, 1; lon = (80.0, 100.0), lat = (10.0, 20.0))
         (a, wa), (b, wb) = t5_bracket(src, cellcentroid(dst, 1))
         @test a == b && 0 < wa < 1 && wa + wb ≈ 1.0

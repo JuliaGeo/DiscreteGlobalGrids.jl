@@ -675,7 +675,7 @@ end
         polar = grid(-35.0:10.0:35.0, 55.0:10.0:85.0)
         rep = GridInterfaceConformance.check_grid(polar; name = "regional to the pole")
         @test failing(rep) == String[]
-        V = GridInterface.GridAndVertices(polar)
+        V = GridInterface.GridAndCache(polar, GridInterface.nvertices)
         pole = only(v for v in 1:GridInterface.nvertices(V) if length(GridInterface.vertex_cells(V, v)) > 4)
         fan = collect(GridInterface.vertex_cells(V, pole))
         @test GridInterface.vertex_isopen(V, pole)

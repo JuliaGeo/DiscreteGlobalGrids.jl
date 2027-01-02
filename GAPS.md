@@ -14,8 +14,6 @@ Add an entry when a design question is settled "for now" and the other answer is
   once, so a tiling where most of the index space is not a real tile (Equi7) cannot be one grid.
 - **Per-task resources for a cell verb.** A Proj transformation is not safe to call from several
   tasks at once, and a grid whose geometry needs one has no hook for a copy per task.
-- **`query_candidates` through wrappers.** It is not in the wrapper forwarding list, so a wrapped
-  grid's own method is skipped. Adding it needs `AuthalicGrid` here to change at the same time.
 - **What `query_candidates` guarantees.** It returns every cell that touches the region, not every
   cell whose own extent touches it, because a tree node's extent does not cover each cell's extent.
 - **Extents of a transformed `RegularGrid`.** A block's extent visits every vertex on its border,
@@ -29,15 +27,25 @@ Add an entry when a design question is settled "for now" and the other answer is
 - **`query_candidates` at a point.** It takes a region, so a point is passed as a zero-radius cap.
 - **`neighbors` of a foreign grid by id.** There is no generic method for a typed id.
 
-## Caching (prototype, not merged)
-
-- **Sparse fill-on-read.** It allocates a slot for every cell, which a level grid with billions of
-  cells cannot afford outside a tile.
-- **Bounded holder for tree-node extents.** Held node extents grow with the nodes visited.
-- **A held tree's type is part of the wrapper's type**, which defeats a compile barrier such as the
-  untyped tree field in GlobalRegridding's destination cache.
+- **A held tree's type is part of the type of a `GridAndCache`**, which defeats a compile barrier such
+  as the untyped tree field in GlobalRegridding's destination cache.
+- **`OnRead()` on a very large grid.** It takes a page of cells only where cells are read, but its
+  page table has an entry per 1024 cells of the grid, so a level grid with trillions of cells cannot
+  be held outside a tile.
+- **A held tree replaces a grid's own `query`.** `GridAndCache` runs the generic method when it holds a
+  tree, and for a `Subset` whatever it holds. A package with a query engine must add a method for the
+  pair, as `src/engine/query.jl` does.
+- **`derivedverbs` does not tell an index from an id.** A grid with a method of a verb for its typed
+  ids has its own method for the verb, even where it leaves the index form to GridInterface.
+- **`derivedverbs` of a provider's own wrapper.** The conformance suite does not check the list, and
+  a wrapper that changes nothing must forward it by hand.
+- **Ties of a structured grid's `cellat`.** At a point on an edge the bare grid can name another of the
+  touching cells than the same grid with a held tree, which names the lowest index.
 
 ## DiscreteGlobalGrids
 
+- **Cell verbs of a level grid do not read a held polygon.** `cell_area`, `cell_extent` and
+  `cell_centroid` go through the typed id, so a `GridAndCache` that holds `cell_geometry` still
+  computes them from the system. Name each verb that is read often.
 - **`scripts/copdem_*`** call `DGG.DGGSpace`, which no longer exists.
 - **`regrid-notes/`** uses the vocabulary from before the GridInterface port.

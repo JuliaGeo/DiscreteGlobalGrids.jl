@@ -1167,6 +1167,21 @@ end
     @test_throws ArgumentError query(grid, CentroidIn(nothing))
 end
 
+@testset "query: a grid whose answers are held takes the same targets" begin
+    poly = GI.Polygon([[(5.0, 5.0), (40.0, 5.0), (40.0, 35.0), (5.0, 35.0), (5.0, 5.0)]])
+    full = levelgrid(DGG.H3System(), 2)
+    for grid in (full, GridInterface.subset(full, 1:2000), DGG.AuthalicGrid(full))
+        held = GridInterface.GridAndCache(grid, cell_geometry, GridInterface.cell_extent, GridInterface.treeify)
+        recent = GridInterface.GridAndCache(grid, cell_geometry => GridInterface.Recent(8))
+        for target in (poly, DGG.Within(poly), DGG.Disjoint(poly), DGG.CentroidIn(poly))
+            expected = DGG.query(grid, target)
+            @test !isempty(expected)
+            @test DGG.query(held, target) == expected
+            @test DGG.query(recent, target) == expected
+        end
+    end
+end
+
 @testset "query: predicate direction" begin
     # The engine prepares the TARGET and asks GeometryOps for the converse
     # relation, so a swapped mapping would be invisible to an oracle built the

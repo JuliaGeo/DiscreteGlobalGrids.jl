@@ -43,9 +43,19 @@ function _raster_column(data, name; geometrycolumn=nothing)
     end
     (_raster_issingle(data) || data === missing || data === nothing) && return [_raster_value(data, name)]
     GI.trait(data) isa GI.AbstractFeatureCollectionTrait && return [_raster_value(f, name) for f in GI.getfeature(data)]
-    applicable(iterate, data) || throw(ArgumentError("Expected GeoInterface geometry/features or a Tables table, got $(typeof(data))"))
-    parts = [_raster_column(item, name) for item in data]
+    items = _raster_elements(data)
+    items === nothing && throw(ArgumentError("Expected GeoInterface geometry/features or a Tables table, got $(typeof(data))"))
+    parts = [_raster_column(item, name) for item in items]
     return isempty(parts) ? Union{}[] : reduce(vcat, parts)
+end
+# The elements of `x`, or `nothing` where it is not an iterator.
+function _raster_elements(x)
+    try
+        return collect(x)
+    catch e
+        e isa MethodError && (e.f === iterate || e.f === length) && e.args[1] === x && return nothing
+        rethrow()
+    end
 end
 _raster_value(f, ::Nothing) = _raster_isfeature(f) ? GI.geometry(f) : f
 function _raster_value(f, name::Symbol)
@@ -59,8 +69,8 @@ function _raster_fills(data, fill, n)
     fill isa Function && return fill
     fill isa Symbol && return _raster_column(data, fill)
     _raster_issingle(data) && return [fill]
-    if !(fill isa Union{Number,AbstractString,Missing,Nothing}) && applicable(iterate, fill)
-        values = collect(fill)
+    values = fill isa Union{Number,AbstractString,Missing,Nothing} ? nothing : _raster_elements(fill)
+    if values !== nothing
         length(values) == 1 && return [only(values) for _ in 1:n]
         length(values) == n || throw(DimensionMismatch("fill must have one value per feature"))
         return values

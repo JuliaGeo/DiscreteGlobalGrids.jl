@@ -1200,11 +1200,11 @@ end
           levelgrid(DGG.HEALPixSystem(), 2)),)
 
         reference = CR.Regridder(MANIFOLD, dst,
-            GridInterface.GridAndTree(src, DGG.Hierarchy.hierarchy_tree(src))).intersections
+            GridInterface.GridAndCache(src, treeify => GridInterface.Given(DGG.Hierarchy.hierarchy_tree(src)))).intersections
         @test length(reference.nzval) > 0
         for strategy in (CD.Blocked{3}(), CD.Bisected())
             blocked = CR.Regridder(MANIFOLD, dst,
-                GridInterface.GridAndTree(src, CD.BlockCursor(src; strategy))).intersections
+                GridInterface.GridAndCache(src, treeify => GridInterface.Given(CD.BlockCursor(src; strategy)))).intersections
             @test (label, string(typeof(strategy)), blocked == reference) ==
                   (label, string(typeof(strategy)), true)
         end
@@ -1217,9 +1217,9 @@ end
          ("two twin tiles -> HEALPix 5", two_tiles, levelgrid(DGG.HEALPixSystem(), 5)))
 
         reference = CR.Regridder(MANIFOLD, dst,
-            GridInterface.GridAndTree(src, DGG.Hierarchy.hierarchy_tree(src))).intersections
+            GridInterface.GridAndCache(src, treeify => GridInterface.Given(DGG.Hierarchy.hierarchy_tree(src)))).intersections
         @test length(reference.nzval) > 0
-        tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndTree(src, treeify(src))).intersections
+        tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndCache(src, treeify => GridInterface.Given(treeify(src)))).intersections
         @test (label, tiled == reference) == (label, true)
     end
 end
@@ -1596,8 +1596,8 @@ end
         g = holding(spec)
         dst = levelgrid(DGG.HEALPixSystem(), 5)
         reference = CR.Regridder(MANIFOLD, dst,
-            GridInterface.GridAndTree(g, DGG.Hierarchy.hierarchy_tree(g))).intersections
-        tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndTree(g, treeify(g))).intersections
+            GridInterface.GridAndCache(g, treeify => GridInterface.Given(DGG.Hierarchy.hierarchy_tree(g)))).intersections
+        tiled = CR.Regridder(MANIFOLD, dst, GridInterface.GridAndCache(g, treeify => GridInterface.Given(treeify(g)))).intersections
         @test length(reference.nzval) > 0
         @test (length(spec), tiled == reference) == (length(spec), true)
     end

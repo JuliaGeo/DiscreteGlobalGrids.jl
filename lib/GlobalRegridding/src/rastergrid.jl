@@ -9,15 +9,26 @@
 struct _UnsetRasterKeyword end
 const _UNSET_RASTER_KEYWORD = _UnsetRasterKeyword()
 
+# Whether `f` has a method for `x`, by calling it. An error of any other kind is
+# `f`'s own answer at a point outside its domain.
+function _takes(f, x)
+    try
+        f(x)
+    catch e
+        return !(e isa MethodError && e.f === f)
+    end
+    return true
+end
+
 function _one_coordinate_native_to_unit_sphere(f)
-    applicable(f, (0.0, 0.0)) && return f
+    _takes(f, (0.0, 0.0)) && return f
     throw(ArgumentError(
         "native_to_unit_sphere must accept one `(x, y)` coordinate"))
 end
 
 function _one_coordinate_unit_sphere_to_native(f)
     f === nothing && return nothing
-    applicable(f, USPoint(1.0, 0.0, 0.0)) && return f
+    _takes(f, USPoint(1.0, 0.0, 0.0)) && return f
     throw(ArgumentError(
         "unit_sphere_to_native must accept one unit-sphere point coordinate"))
 end
@@ -263,6 +274,11 @@ end
 GridInterface.Structured.@structured_quadrilateral RasterGrid except = (ncells, treeify, chunks(g),
     subtree(g, ::TileIndices), cellshape, cell_boundary, cell_corners, cell_extent, maxneighbors(g, ::Vertex),
     has_analytic_location, cellat)
+
+# The verbs left to GridInterface, beside those the macro defines.
+GridInterface.derivedverbs(::RasterGrid) = (GridInterface.cell_area, GridInterface.cell_contains,
+    GridInterface.grid_extent, GridInterface.cellsat, GridInterface.query, GridInterface.query_candidates,
+    GridInterface.ring, GridInterface.halo, GridInterface.border, GridInterface.interior)
 
 const _XNAMES = (:x, :lon, :long, :longitude)
 const _YNAMES = (:y, :lat, :latitude)

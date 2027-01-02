@@ -114,6 +114,7 @@ public outputmissingval, destinationmissingval, rebuildoutput
 public residency, LazyStats, ShapedRegridArray
 public spilledfiles, has_reference
 public outputsampling, destinationdims, dimsource
+public has_own_weightblock
 
 # The execution hooks a package extends for its grids. Their contracts are in
 # `spaces.jl`, `methods.jl` and `barycentric.jl`; they stay unexported to avoid

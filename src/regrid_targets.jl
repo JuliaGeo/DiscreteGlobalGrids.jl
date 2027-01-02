@@ -50,6 +50,7 @@ struct CellAxisGrid{G,CV<:CellVector} <: GridInterface.AbstractWrappedGrid
     cells::CV
 end
 Base.parent(grid::CellAxisGrid) = grid.grid
+GridInterface.derivedverbs(grid::CellAxisGrid) = GridInterface.derivedverbs(grid.grid)
 GR.destinationdims(grid::CellAxisGrid, ::DD.Lookups.Sampling) = (Cells(CellLookup(grid.cells)),)
 
 # A `Cells` axis already names the cells a regrid would otherwise look for a

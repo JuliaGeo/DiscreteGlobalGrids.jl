@@ -81,9 +81,8 @@ end
     @test agrees(mt)
     @test sort(subtree_indices(mt)) == 1:ncells(m)
     @test agrees(subtree(m, [2, 5, 7]))
-    gt = GridAndTree(lg, t)
-    @test subtree_indices(gt) == subtree_indices(t)
-    @test split_weight(gt) == split_weight(t) == 64
+    gt = GridAndCache(lg, treeify => Given(t))
+    @test treeify(gt) === t && split_weight(t) == 64
 end
 
 @testset "chunks of a level grid" begin
@@ -258,15 +257,14 @@ end
     m = MultiLevelSet(sys, [QuadCell(1, 0), QuadCell(1, 1), QuadCell(1, 2), QuadCell(2, 12), QuadCell(2, 13), QuadCell(2, 14), QuadCell(2, 15)])
     @test leaves(treeify(m; leaf_capacity=ForSweeps())) == 1:7 && maxleaf(treeify(m; leaf_capacity=ForQueries())) == 1
     @test subtree(m, [2, 5, 7]; leaf_capacity=ForSweeps()).bucket == 8 && leaves(subtree(m, [2, 5, 7]; leaf_capacity=2)) == [2, 5, 7]
-    # GridAndTree: the stored tree for every hint and an integer
+    # a held tree: the same one for every hint and an integer
     t = treeify(g)
-    gt = GridAndTree(g, t)
+    gt = GridAndCache(g, treeify => Given(t))
     for h in (Balanced(), ForSweeps(), ForQueries(), 2)
         @test treeify(gt; leaf_capacity=h) === t
         @test treeify(gt, h) === t
     end
-    @test treeify(gt) === t && treeify(GridAndTree(g; leaf_capacity=ForSweeps())).bucket == 8
-    @test split_weight(gt) == split_weight(t) && subtree_indices(gt) == subtree_indices(t)
+    @test treeify(gt) === t && treeify(GridAndCache(g, treeify => ForSweeps())).bucket == 8
     @test issystem(sys) && !issystem(g)
     @test grid_extent(gt) == grid_extent(g) && cellat(gt, (0.3, 0.7)) == cellat(g, (0.3, 0.7))
     # mockchunks: chunks is the mock, chunkat agrees, everything else forwards
@@ -285,11 +283,11 @@ end
     @test collect(neighbors(c, 6)) == collect(neighbors(g, 6)) && collect(ring(c, 6, 2)) == collect(ring(g, 6, 2))
     @test collect(cell_boundary(c, 3)) == collect(cell_boundary(g, 3)) && cell_id(c, 2, QuadCell) == cell_id(g, 2)
     @test leaves(treeify(c)) == 1:ncells(g) && leaves(subtree(c, [2, 9])) == [2, 9]
-    # composition: GridAndTree(mockchunks(subset(g, cells), LevelChunks(k)), t)
+    # composition: a held tree on mockchunks(subset(g, cells), LevelChunks(k))
     s = subset(g, 17:48)
     cs = mockchunks(s, LevelChunks(3))
     tcs = treeify(cs; leaf_capacity=ForSweeps())     # a tree over the subset's local indices
-    gts = GridAndTree(cs, tcs)
+    gts = GridAndCache(cs, treeify => Given(tcs))
     @test treeify(gts) === tcs && leaves(treeify(gts)) == 1:32 && chunks(gts) === chunks(cs) && length(chunks(gts)) == 8
     @test ncells(gts) == 32 && cell_id(gts, 1) == cell_id(s, 1) && parentindices(gts) == 17:48
     @test gridrelation(gts) isa ParentGrid && globalindex(gts, cell_id(gts, 3)) == 19

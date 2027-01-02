@@ -33,7 +33,7 @@ import GridInterface.Trees: Balanced, fallback_treeify, grid_extent, leaf_capaci
     subtree, treeify
 import GridInterface.Location: cellat, has_analytic_location
 import GridInterface.Vertices: NonConforming, conformity
-import GridInterface.Neighbors: has_analytic_neighbors
+import GridInterface.Neighbors: Connectivity, CounterClockwise, Unordered, has_analytic_neighbors, winding
 import GridInterface.Subsets: ChunkedGrid, Subset, chunkat, chunks, mockchunks, subset_extent
 
 include("hierarchy/identity.jl")

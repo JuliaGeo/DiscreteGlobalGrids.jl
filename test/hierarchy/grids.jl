@@ -3,7 +3,7 @@
 # here with the hierarchy from GridInterface's own test grids.
 using GridInterface
 using GridInterface.Indices, GridInterface.Geometry, GridInterface.Trees, GridInterface.Location,
-    GridInterface.Neighbors, GridInterface.Vertices, GridInterface.Subsets
+    GridInterface.Neighbors, GridInterface.Vertices, GridInterface.Subsets, GridInterface.Caches
 using GridInterface: AbstractWrappedGrid, split_weight, subtree_indices
 using GridInterface: parentindices   # Base exports a parentindices too: name ours explicitly
 import DiscreteGlobalGrids.Hierarchy as H

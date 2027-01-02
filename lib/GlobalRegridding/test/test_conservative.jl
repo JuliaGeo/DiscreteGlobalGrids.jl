@@ -91,8 +91,17 @@ GR.outputsampling(::T5SeamOnly) = DD.Lookups.Points()
 GR.weightblock(::DD.Lookups.Points, ::T5SeamOnly, dst, dst_inds,
     src, src_inds) =
     WeightBlock(fill(3.0, length(dst_inds), length(src_inds)), nothing)
+GR.has_own_weightblock(::DD.Lookups.Points, ::T5SeamOnly) = true
 
 # Helpers
+
+# Which of a tile's rows hold a polygon.
+filledrows(cache::GR.DestinationCache) =
+    reduce(vcat, map(cache.cells.entries.cell_geometry.pages) do slot
+        page = @atomic slot.page
+        n = GridInterface.Caches.PAGE
+        page === nothing ? falses(n) : page.states .== GridInterface.Caches.FILLED
+    end)[eachindex(cache.inds)]
 
 conservative_block(dst, dst_inds, src, src_inds) =
     WeightBlock(
@@ -332,7 +341,7 @@ end
         m = manifold(dst)
         # One operator per call: the inner one carries a mutable clipping cache.
         blockop() = GR.BlockAreaOperator(CR.DefaultIntersectionOperator(m),
-            GR.indexmap(1:ndst), GR.indexmap(1:nsrc))
+            GR.indexmap(1:ndst), GR.indexmap(1:nsrc), src, dst)
         assemble(threaded) = WeightBlock(
             GR._fillcoo!(WeightCOO(ndst),
                 CR.intersection_areas(m, threaded, dst, src;
@@ -463,25 +472,27 @@ end
 
         cache = GR.DestinationCache(dst, inds)
         @test cache.inds === inds
-        @test length(cache.polygons) == length(inds)
-        @test !any(cache.filled)
+        @test length(filledrows(cache)) == length(inds)
+        @test !any(filledrows(cache))
         @test dst.builds[] == 1
         built = dst.cells[]
 
-        sh1 = GR.pairblock(Conservative(), dst, cache, src, s1)
-        sh2 = GR.pairblock(Conservative(), dst, cache, src, s2)
+        # One task: two that read an empty row at once both synthesize it.
+        sh1, sh2 = Base.ScopedValues.@with GR.OUTER_PARALLEL => true (
+            GR.pairblock(Conservative(), dst, cache, src, s1),
+            GR.pairblock(Conservative(), dst, cache, src, s2))
 
         # One restricted tree for the tile, whatever its block count.
         @test dst.builds[] == 1
         # One synthesis per prepared row, over both blocks together.
-        @test dst.cells[] - built == count(cache.filled)
+        @test dst.cells[] - built == count(filledrows(cache))
         # Every row a block weighs was prepared.
-        @test all(cache.filled[r] for r in GR.SparseArrays.rowvals(sh1.weights))
-        @test all(cache.filled[r] for r in GR.SparseArrays.rowvals(sh2.weights))
+        @test all(filledrows(cache)[r] for r in GR.SparseArrays.rowvals(sh1.weights))
+        @test all(filledrows(cache)[r] for r in GR.SparseArrays.rowvals(sh2.weights))
         # Rows the tile holds but neither source chunk reaches are never
         # synthesized.
-        @test count(cache.filled) == 12
-        @test !any(cache.filled[1:4])
+        @test count(filledrows(cache)) == 12
+        @test !any(filledrows(cache)[1:4])
 
         # Fresh preparations per block: the unprepared reference.
         b1 = dst.builds[]
@@ -516,9 +527,9 @@ end
         blocks = [fetch(t)::WeightBlock for t in tasks]
 
         @test dst.builds[] == 1
-        @test dst.cells[] - built == count(cache.filled)
-        # The whole tile is covered here, so every row was prepared exactly once.
-        @test count(cache.filled) == length(inds)
+        @test dst.cells[] - built >= count(filledrows(cache))
+        # The whole tile is covered here, so every row was prepared.
+        @test count(filledrows(cache)) == length(inds)
 
         for (block, sinds) in zip(blocks, chunkinds)
             reference = GR.pairblock(Conservative(), dst, inds, src, sinds)
@@ -568,20 +579,20 @@ end
         # still has its tree hoisted: the tree is a function of the index set
         # alone, every block of the tile clips against the same one, and
         # rebuilding it per block is the cost preparing exists to remove.
-        @test GR.preparedestination(Conservative(), cells, 1:ncell, 1 << 10) isa
-              GR.DestinationTree
+        @test GR.preparedestination(Conservative(), cells, 1:ncell, 1 << 10).cells.entries.cell_geometry isa
+              GridInterface.RecentCache
         @test GR.preparedestination(Conservative(), cells, 1:ncell,
-            GR.DEFAULT_BUDGET) isa GR.DestinationCache
+            GR.DEFAULT_BUDGET).cells.entries.cell_geometry isa GridInterface.OnReadCache
         # A cheap destination and a point method keep no polygon at any budget,
         # and still share the tile's tree.
         @test GR.preparedestination(Conservative(), raster, 1:24,
-            GR.DEFAULT_BUDGET) isa GR.DestinationTree
+            GR.DEFAULT_BUDGET).cells.entries.cell_geometry isa GridInterface.RecentCache
         @test GR.preparedestination(BarycentricPoint(), cells, 1:ncell,
-            GR.DEFAULT_BUDGET) isa GR.DestinationTree
+            GR.DEFAULT_BUDGET).cells.entries.cell_geometry isa GridInterface.RecentCache
         # Either preparation answers with the tree it holds, built once.
         for prep in (GR.preparedestination(Conservative(), cells, 1:ncell, 1 << 10),
             GR.preparedestination(Conservative(), cells, 1:ncell, GR.DEFAULT_BUDGET))
-            @test GR._destinationtree(prep) === prep.tree
+            @test GR._destinationtree(cells, prep) === prep.tree
             @test prep.inds == 1:ncell
         end
         # An empty tile has no cell to probe, and prepares nothing.
@@ -597,7 +608,7 @@ end
 
         # A budget too small for the polygons still hoists the tree.
         prepared = GR.preparedestination(Conservative(), dst, inds, 1 << 10)
-        @test prepared isa GR.DestinationTree
+        @test prepared.cells.entries.cell_geometry isa GridInterface.RecentCache
 
         block = GR.pairblock(Conservative(), dst, prepared, src, sinds)
         reference = GR.pairblock(Conservative(), dst, inds, src, sinds)
@@ -628,7 +639,7 @@ end
         @test block.weights == reference.weights
         @test all(block.denom .=== reference.denom)
         # It names the tile's cells through the space, and fills no slot.
-        @test !any(cache.filled)
+        @test !any(filledrows(cache))
     end
 
     @testset "a prepared destination adds nothing to the clipping loop" begin
@@ -638,18 +649,14 @@ end
         m = manifold(dst)
 
         cache = GR.DestinationCache(dst, inds)
-        pairs = [(i1, i2) for i1 in sinds, i2 in inds]
-        CR.work_items(GR.BlockAreaOperator(GR._intersectionoperator(m, src, dst), cache.map,
-            GR.indexmap(sinds), nothing, cache), pairs)
-        @test count(cache.filled) == length(inds)
+        foreach(row -> GridInterface.cell_geometry(cache.cells, row), eachindex(inds))
+        @test count(filledrows(cache)) == length(inds)
 
-        cachedop = CR.task_local_operator(
+        operator(dstcells) = CR.task_local_operator(
             GR.BlockAreaOperator(GR._intersectionoperator(m, src, dst), cache.map,
-                GR.indexmap(sinds), GR._cellmemo(src, sinds), cache))
-        memoop = CR.task_local_operator(
-            GR.BlockAreaOperator(GR._intersectionoperator(m, src, dst), GR.indexmap(inds),
-                GR.indexmap(sinds), GR._cellmemo(src, sinds),
-                GR._cellmemo(dst, inds)))
+                GR.indexmap(sinds), GR._sourcecells(src), dstcells))
+        cachedop = operator(cache.cells)
+        memoop = operator(GR._destinationcells(dst, inds))
         rows, cols, vals = Int[], Int[], Float64[]
         sizehint!(rows, 8)
         sizehint!(cols, 8)
@@ -737,20 +744,22 @@ end
         @test threaded == serial
     end
 
-    @testset "cell memos change nothing, and hits return the built value" begin
+    @testset "recent cells change nothing, and hits return the built value" begin
         space = ToyLonLatSpace(16, 8)
-        memo = GR._cellmemo(space, 1:ncells(space))
-        @test memo isa GR.CellMemo
-        a = GR._memocell(memo, space, 5)
+        cells = GR._sourcecells(space)
+        slots = cells.entries.cell_geometry.n
+        a = getcell(cells, 5)
         @test a == getcell(space, 5)
         # A hit returns the stored object; a colliding key rebuilds.
-        @test GR._memocell(memo, space, 5) === a
-        b = GR._memocell(memo, space, 5 + length(memo.keys))
-        @test b == getcell(space, 5 + length(memo.keys))
-        @test GR._memocell(memo, space, 5) == a
-        # The memo-free operator spelling still assembles (covered above by the
-        # threaded-vs-serial testset, whose reference uses it).
-        @test GR.BlockAreaOperator(1, 2, 3).srcmemo === nothing
+        @test getcell(cells, 5) === a
+        @test getcell(cells, 5 + slots) == getcell(space, 5 + slots)
+        @test getcell(cells, 5) !== a
+        @test getcell(cells, 5) == a
+        # A raster's cheap cells are held too, and read through its chunking.
+        raster = RasterGrid(DD.DimArray(zeros(12, 6), (DD.X(range(-165.0, 165.0; length = 12)),
+            DD.Y(range(-75.0, 75.0; length = 6)))))
+        @test getcell(GR._sourcecells(GR._withchunks(raster)), 7) == getcell(raster, 7)
+        @test GR._sourcecells(GR._withchunks(raster)).entries.cell_geometry isa GridInterface.RecentCache
     end
 
     @testset "every conservative block adopts the assembled matrix unchanged" begin

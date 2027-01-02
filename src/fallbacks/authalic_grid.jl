@@ -224,6 +224,7 @@ cellat(grid::AuthalicGrid, p::GO.UnitSphericalPoint) =
 
 # GridInterface's own methods, run on the warped cells.
 for (f, Ts) in ((:cell_contains, (Integer, Any)), (:cellat, (Any,)), (:cellsat, (Any,)),
+        (:query_candidates, (Any,)),
         (:subtree, (AbstractVector{<:Integer},)), (:subtree, (GridInterface.Subset,)),
         (:grid_extent, ()), (:chunkat, (Integer,)),
         (:dual, ()), (:vertex_table, ()), (:vertexat, (Any,)))
@@ -234,6 +235,10 @@ for (f, Ts) in ((:cell_contains, (Integer, Any)), (:cellat, (Any,)), (:cellsat, 
 end
 GridInterface.cell_boundary!(buf::AbstractVector, grid::AuthalicGrid, i::Integer) =
     invoke(GridInterface.cell_boundary!, Tuple{AbstractVector,Any,Integer}, buf, grid, i)
+
+# Of those, the verbs a `GridInterface.GridAndCache` computes from what it holds.
+GridInterface.derivedverbs(::AuthalicGrid) = (GridInterface.cell_contains, GridInterface.cellsat,
+    GridInterface.query_candidates, GridInterface.subtree, GridInterface.grid_extent)
 
 # A partition is the wrapped grid's, into subsets of this one.
 chunks(grid::AuthalicGrid, spec) = [GridInterface.Subset(grid, GridInterface.parentindices(c))

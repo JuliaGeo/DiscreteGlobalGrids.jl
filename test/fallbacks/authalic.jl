@@ -148,7 +148,7 @@ end
         :vertex_key, :vertex_index, :vertex_numbering)
     own = (:cell_boundary, :cell_geometry, :cell_corners, :cell_centroid, :cell_area,
         :cell_extent, :cell_contains, :treeify, :subtree, :grid_extent, :cellat, :cellsat,
-        :query, :dual, :vertex_point, :vertex_table, :vertexat, :chunks, :chunkat)
+        :query, :query_candidates, :dual, :vertex_point, :vertex_table, :vertexat, :chunks, :chunkat)
     # The declared winding is the wrapped grid's; the order it is measured in is not.
     mixed = (:winding,)
 
@@ -161,6 +161,30 @@ end
             @test (f, Ts, isforwarded) == (f, Ts, f in forwarded)
             @test xor(f in forwarded, f in own)
         end
+    end
+end
+
+# The warp moves a point at 45 degrees by about 14 km, more than a level-10 cell is
+# wide: candidates read from the wrapped grid's tree would miss the region.
+@testset "candidates and held answers are in the geodetic frame" begin
+    for base in (HEALPixSystem(), IGeo7System())
+        g = AuthalicGrid(levelgrid(base, 10))
+        i = cellat(g, FB.unit_point(20.0, 45.0))
+        region = US.SphericalCap(cell_centroid(g, i), 1e-5)
+        @test i in GridInterface.query_candidates(g, region)
+        pair = GridInterface.GridAndCache(g, GridInterface.treeify => GridInterface.ForQueries())
+        @test sort(GridInterface.query_candidates(pair, region)) == sort(GridInterface.query_candidates(g, region))
+        @test sort(GridInterface.cellsat(pair, region.point)) == sort(GridInterface.cellsat(g, region.point)) == [i]
+
+        small = AuthalicGrid(levelgrid(base, 2))
+        held = GridInterface.GridAndCache(small, cell_geometry, GridInterface.cell_extent, GridInterface.treeify)
+        for k in 1:7:ncells(small)
+            p = cell_centroid(small, k)
+            @test GridInterface.cell_geometry(held, k) == GridInterface.cell_geometry(small, k)
+            @test GridInterface.cell_extent(held, k) == GridInterface.cell_extent(small, k)
+            @test GridInterface.cell_contains(held, k, p) && cellat(held, p) == cellat(small, p) == k
+        end
+        @test sort(GridInterface.subtree_indices(GridInterface.subtree(held, 3:3:30))) == 3:3:30
     end
 end
 

@@ -106,7 +106,7 @@ end
 
 @testset "has_nonfallback_method on systems and level grids" begin
     @test has_nonfallback_method(cellat, quad, (0.5, 0.5))
-    @test has_nonfallback_method(cell_area, GridAndTree(quad), 1)
+    @test has_nonfallback_method(cell_area, GridAndCache(quad, treeify), 1)
     @test has_nonfallback_method(children, cube, CubeCell(0, 0))
     @test !has_nonfallback_method(ancestor, cube, CubeCell(1, 0), 0)                # the generic parent loop
     @test !(:cell_area in fallback_verbs(quad))

@@ -95,6 +95,7 @@ GR.outputsampling(method::T4TileMethod) = method.sampling
 GR.weightblock(::DD.Lookups.Points, ::T4TileMethod, dst, dst_inds,
     src, src_inds) =
     WeightBlock(fill(0.5, length(dst_inds), length(src_inds)), nothing)
+GR.has_own_weightblock(::DD.Lookups.Points, ::T4TileMethod) = true
 
 """
     T4PlaceCount()

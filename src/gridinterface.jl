@@ -59,6 +59,10 @@ has_expensive_cell_geometry(grid::HierarchicalLevelGrid) = !(system(grid) isa Co
 cellshape(::HierarchicalLevelGrid) = SimpleCells()
 tessellation(::HierarchicalLevelGrid) = Tessellating()
 
+# The verbs left to GridInterface, which a `GridInterface.GridAndCache` computes from what it holds.
+GridInterface.derivedverbs(::HierarchicalLevelGrid) = (cell_contains, subtree, GridInterface.grid_extent,
+    GridInterface.cellsat, GridInterface.query_candidates, GridInterface.Structured.blockextent)
+
 # --- geometry, by index ---------------------------------------------------
 
 for f in (:cell_boundary, :cell_corners, :cell_centroid, :cell_area)

@@ -44,7 +44,7 @@ rawid(h::SubsetIndexedCell) = rawid(h.cell)
 # wherever the cell it prints does. The collection slot is typed to this
 # package's own grid-like types (grids, systems, cell vectors, multi-order
 # sets), never `Any`: an untyped slot collides with GridInterface's methods on
-# its wrappers and subsets (`localindex(GridAndTree(g), h)` was ambiguous).
+# its wrappers and subsets (`localindex(GridAndCache(g, treeify), h)` was ambiguous).
 # The `CellLookup` forms widen their own cell slot (`dimensionaldata.jl`).
 const _HandleHost = Union{PackageGrid, AbstractCellVector, AbstractHierarchicalGridSystem,
     MultiLevelSet}

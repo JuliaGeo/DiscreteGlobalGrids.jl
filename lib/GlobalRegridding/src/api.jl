@@ -287,8 +287,8 @@ path is [`weightblock`](@ref)'s, so the eager domain and a chunk pair are built
 the same way.
 
 The whole domain is one block, so it prepares no destination geometry
-([`preparedestination`](@ref)): with no second block to share it, a task-local
-memo is cheaper than a slot per destination cell.
+([`preparedestination`](@ref)): with no second block to share it, a few recent
+cells are cheaper than a slot per destination cell.
 """
 wholeblock(method::AbstractRegriddingMethod, dst_space, src_space,
     locator::Union{Nothing,CandidateLocator} = nothing) =

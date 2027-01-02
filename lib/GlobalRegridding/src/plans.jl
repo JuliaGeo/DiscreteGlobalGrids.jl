@@ -922,8 +922,8 @@ Build the weights destination cells `dst_inds` take from source cells
     [`blockfor`](@ref).
   - Without a `locator` the build goes to the six-argument sampling seam and
     from there to the five-argument [`pairblock`](@ref). A forced one goes to
-    the six-argument `pairblock` when the seam is the generic one, and to the
-    seam, without the locator, when a sampling has specialized it.
+    the six-argument `pairblock`, or to the seam, without the locator, where
+    [`has_own_weightblock`](@ref) says that it is specialized.
 """
 weightblock(method::AbstractRegriddingMethod, dst_space, dst_inds,
     src_space, src_inds, locator::Union{Nothing,CandidateLocator} = nothing) =
@@ -941,19 +941,20 @@ weightblock(::DD.Lookups.Sampling, method::AbstractRegriddingMethod,
 function weightblock(sampling::DD.Lookups.Sampling, method::AbstractRegriddingMethod,
     dst_space, dst_inds, src_space, src_inds,
     locator::CandidateLocator)
-    _hasownseam(sampling, method, dst_space, dst_inds, src_space, src_inds) &&
+    has_own_weightblock(sampling, method) &&
         return weightblock(sampling, method, dst_space, dst_inds, src_space, src_inds)
     return pairblock(method, dst_space, dst_inds, src_space, src_inds, locator)
 end
 
-# Whether a sampling has specialized the six-argument seam for these arguments,
-# in which case that build must be taken and there is nowhere to hand a locator.
-_hasownseam(sampling, method, dst_space, dst_inds, src_space, src_inds) =
-    which(weightblock, (typeof(sampling), typeof(method), typeof(dst_space),
-        typeof(dst_inds), typeof(src_space), typeof(src_inds))) !== _GENERIC_SEAM
+"""
+    has_own_weightblock(sampling, method) -> Bool
 
-const _GENERIC_SEAM = which(weightblock, Tuple{DD.Lookups.Sampling,
-    AbstractRegriddingMethod, Any, Any, Any, Any})
+Whether the six-argument [`weightblock`](@ref) has a method of its own for `sampling` and `method`.
+
+Define it as `true` beside such a method. That method takes no locator, so a build with a forced
+[`CandidateLocator`](@ref) calls it without one. The default is `false`.
+"""
+has_own_weightblock(::DD.Lookups.Sampling, ::AbstractRegriddingMethod) = false
 
 """
     pairblock(method, dst_space, dst_inds, src_space, src_inds[, locator]) -> WeightBlock

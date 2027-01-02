@@ -680,6 +680,9 @@ for G in (:HierarchicalLevelGrid, :PartialGrid, :AuthalicGrid)
     @eval query(grid::$G, pred::QueryPredicate) = _query(grid, pred)
 end
 query(grid::AuthalicGrid, region) = query(grid, DE9IM.Intersects(region))
+# GridInterface runs its own `query` on a grid whose tree is held, which takes
+# unit-sphere targets only. This one descends the held tree and reads the held cells.
+query(pair::GridInterface.GridAndCache{<:PackageGrid}, pred::QueryPredicate) = _query(pair, pred)
 
 # The same descent over any GridInterface grid on the sphere.
 function _query(grid, pred::QueryPredicate)

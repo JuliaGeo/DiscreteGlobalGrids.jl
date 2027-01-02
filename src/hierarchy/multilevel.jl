@@ -210,12 +210,18 @@ edgekind(s::MultiLevelSet) = edgekind(_refgrid(s))
 has_expensive_cell_geometry(s::MultiLevelSet) = has_expensive_cell_geometry(_refgrid(s))
 tessellation(s::MultiLevelSet) = has_congruent_refinement(s.system) ? Tessellating() : Overlapping()
 conformity(s::MultiLevelSet) = NonConforming()
+winding(s::MultiLevelSet, ::Connectivity) = tessellation(s) isa Tessellating ? CounterClockwise() : Unordered()
 # Members of different levels have no neighbour arithmetic in common.
 has_analytic_neighbors(::MultiLevelSet) = false
 # Analytic through the reference level. Under non-congruent refinement members
 # overlap and this is the hierarchy's answer (one containing member, not
 # necessarily the lowest index); the PRD lets an analytic answer win there.
 has_analytic_location(s::MultiLevelSet) = s.sorted && has_analytic_location(_refgrid(s))
+
+# The verbs left to GridInterface, which a `GridInterface.GridAndCache` computes from what it holds.
+GridInterface.derivedverbs(::MultiLevelSet) = (GridInterface.cellsize, grid_extent, GridInterface.cellsat,
+    GridInterface.query, GridInterface.query_candidates, GridInterface.halo, GridInterface.border,
+    GridInterface.interior, GridInterface.Structured.blockextent)
 
 # Geometry: one forwarding step, type stable iff `levelgrid(sys, ::Int)` has one
 # concrete return type for every level.
